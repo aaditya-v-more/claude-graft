@@ -207,9 +207,12 @@ func checkAccessibility(_ window: NSWindow, surface: String, _ place: String) ->
         // every item still visible, until its next pass; late in a run on a
         // slow machine that pass can be seconds away.
         let deadline = Date().addingTimeInterval(10)
+        let began = Date()
+        let shownAtFirst = toolbarOverflow(window).shown
         while toolbarOverflow(window).shown && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
+        if shownAtFirst { print("WAITED \(place) \(Int(Date().timeIntervalSince(began) * 1000))ms") }
         let overflow = toolbarOverflow(window)
         check(!overflow.shown && overflow.folded.isEmpty,
               "\(place): the toolbar fits without an overflow button (folded into it: \(overflow.folded))")
