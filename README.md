@@ -69,8 +69,9 @@ bar or taskbar, and which one is answering the chat in front of you.
 **Auto-start.** An account's next five-hour window opens as soon as the last one
 closes, or at times of day you choose.
 
-**Dictation in any app.** Hold the right Command key, speak, and the words are
-typed wherever your cursor is.
+**Claude's own dictation, outside Claude.** The high-quality dictation built
+into Claude Desktop, in any app on your Mac: hold the right Command key, speak,
+and the words are typed wherever your cursor is.
 
 **Artifacts, projects and chats** from every account, in one place.
 
