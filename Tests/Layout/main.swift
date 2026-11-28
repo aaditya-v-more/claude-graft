@@ -369,6 +369,217 @@ func sampleProjects(_ accounts: ArtifactCenter) -> ProjectCenter {
 }
 let pageProjects = sampleProjects(pageArtifacts)
 
+// MARK: - Toolbar timing
+
+// Diagnostic only. Watches the toolbar of a freshly opened window from the
+// moment it is put up, to tell a toolbar still laying out from one with no
+// room: what the toolbar draws every 20 ms, and what a reader from outside
+// finds at the moment the checks read it and after.
+func toolbarProbe(runs: Int, phase: String) {
+    let language = Bundle.main.preferredLocalizations.first ?? "?"
+    print("TOOLBAR \(phase) \(language) \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    func axString(_ element: AXUIElement, _ name: String) -> String {
+        switch axValue(element, name) {
+        case let value as String: return value
+        case let value as NSNumber: return value.stringValue
+        default: return ""
+        }
+    }
+    func axFrame(_ element: AXUIElement) -> CGRect {
+        var origin = CGPoint.zero, size = CGSize.zero
+        if let value = axValue(element, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &origin) }
+        if let value = axValue(element, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
+        return CGRect(origin: origin, size: size)
+    }
+    /// Controls outside the scrollers that this app did not identify.
+    func strays(_ window: NSWindow) -> [String] {
+        let app = AXUIElementCreateApplication(getpid())
+        let windows = axValue(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        guard let top = windows.first(where: { axString($0, kAXTitleAttribute).hasPrefix(window.title) }) else {
+            return ["<no window>"]
+        }
+        var found: [String] = []
+        func walk(_ element: AXUIElement) {
+            let role = axString(element, kAXRoleAttribute)
+            guard role != kAXScrollBarRole else { return }
+            if controlRoles.contains(role), !windowButtons.contains(axString(element, kAXSubroleAttribute)),
+               !axString(element, "AXIdentifier").hasPrefix("window.") {
+                let frame = axFrame(element)
+                found.append("\(role)“\(axString(element, kAXDescriptionAttribute))\(axString(element, kAXTitleAttribute))”@\(Int(frame.minX - window.frame.minX))w\(Int(frame.width))")
+            }
+            for child in axValue(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child) }
+        }
+        walk(top)
+        return found
+    }
+    func className(_ view: NSView) -> String { String(describing: type(of: view)) }
+    func isOverflow(_ view: NSView) -> Bool {
+        let name = className(view)
+        return name.contains("Clipped") || name.contains("Overflow")
+    }
+    func toolbarView(_ window: NSWindow) -> NSView? {
+        window.contentView?.superview.map(descendants)?.first { className($0) == "NSToolbarView" }
+    }
+    func shownOverflow(_ window: NSWindow) -> [NSView] {
+        (toolbarView(window).map(descendants) ?? []).filter { isOverflow($0) && !$0.isHiddenOrHasHiddenAncestor }
+    }
+    /// What the toolbar draws, asking the toolbar itself nothing.
+    func drawn(_ window: NSWindow, _ split: NSSplitView?) -> String {
+        guard let bar = toolbarView(window) else { return "no toolbar view, toolbar=\(window.toolbar == nil ? "none" : "set")" }
+        let parts = descendants(bar).filter { view in
+            let name = className(view)
+            return !view.isHiddenOrHasHiddenAncestor
+                && (name.hasSuffix("Viewer") || isOverflow(view) || name == "NSToolbarTitleView" || name == "_NSToolbarTitleField"
+                    || name.contains("PopUp"))
+        }.map { view -> String in
+            let frame = view.convert(view.bounds, to: nil)
+            return "\(className(view))@\(Int(frame.minX))w\(Int(frame.width))"
+        }
+        let sidebar = split?.arrangedSubviews.first?.frame.width ?? -1
+        return "bar=\(Int(bar.frame.width)) sidebar=\(Int(sidebar)) window=\(Int(window.frame.width)) [\(parts.joined(separator: " "))] subtitle=\"\(window.subtitle)\""
+    }
+    func items(_ window: NSWindow) -> String {
+        guard let toolbar = window.toolbar else { return "no toolbar" }
+        let visible = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier.rawValue))
+        return toolbar.items.map { item in
+            let id = item.itemIdentifier.rawValue.split(separator: ".").suffix(2).joined(separator: ".")
+            let width = item.view.map { Int($0.frame.width) } ?? -1
+            return "\(visible.contains(item.itemIdentifier.rawValue) ? "" : "HIDDEN:")\(id)(\(width))"
+        }.joined(separator: " ")
+    }
+    func dumpChrome(_ window: NSWindow, _ tag: String) {
+        print("CHROME \(tag)")
+        for view in toolbarView(window).map(descendants) ?? [] {
+            let frame = view.convert(view.bounds, to: nil)
+            print("    \(className(view)) x\(Int(frame.minX)) w\(Int(frame.width)) h\(Int(frame.height))\(view.isHidden ? " hidden" : "")\(view.alphaValue < 0.01 ? " clear" : "")")
+        }
+    }
+    let many: [Shortcut] = (2...20).map { number in
+        var one = Shortcut(name: "Claude \(number)", source: .own)
+        one.installedName = one.name
+        return one
+    }
+    func figures(_ name: String, _ profile: URL, _ id: UUID?, _ index: Int) -> UsageMonitor.Entry {
+        UsageMonitor.Entry(name: name, profile: profile,
+                           usage: Graft.Usage(fiveHour: (index * 7) % 100, week: (index * 13) % 100,
+                                              organization: nil, sampled: taken,
+                                              fiveHourReset: taken.addingTimeInterval(Double(index + 1) * 600),
+                                              weekReset: taken.addingTimeInterval(Double(index + 1) * 7200),
+                                              fable: index % 3 == 0 ? 50 : nil,
+                                              fableReset: taken.addingTimeInterval(4 * 86400)),
+                           isRunning: index % 4 == 0, shortcut: id, isLive: true, plan: "Max", refreshed: taken)
+    }
+    let crowd = [figures("Claude", Graft.mainProfile, nil, 0)]
+        + many.enumerated().map { figures($1.name, $1.profileDir, $1.id, $0 + 1) }
+    func open(_ scenario: String, run: Int) {
+        let root: AnyView
+        switch scenario {
+        case "twenty", "accounts":
+            root = AnyView(ContentView(selection: ContentView.accountsID, artifacts: pageArtifacts, projects: pageProjects))
+        case "ten":
+            root = AnyView(ContentView(selection: ContentView.mainProfileID, artifacts: pageArtifacts, projects: pageProjects,
+                                       listsClaudes: true))
+        default:
+            root = AnyView(ContentView(selection: ContentView.mainProfileID, artifacts: pageArtifacts, projects: pageProjects))
+        }
+        let controller = NSHostingController(rootView: root
+            .environmentObject(Shared.store)
+            .environmentObject(Shared.settings)
+            .environmentObject(Shared.usage))
+        controller.sizingOptions = []
+        if #available(macOS 14, *) { controller.sceneBridgingOptions = .all }
+        let window = LayoutWindow(contentRect: NSRect(x: 100, y: 100, width: 820, height: 560),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 820, height: 560))
+        window.title = "Claude Graft"
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        let start = Date()
+        window.orderBack(nil)
+        // Odd runs also ask the toolbar for its visible items every sample.
+        let asks = run % 2 == 1
+        let tag = "\(phase) \(scenario) \(language) #\(run)\(asks ? " asking" : "")"
+        var last = ""
+        var firstOverflow: Int?
+        var lastOverflow: Int?
+        var dumped = false
+        func ms() -> Int { Int(Date().timeIntervalSince(start) * 1000) }
+        func watch(until deadline: Double) {
+            while Date().timeIntervalSince(start) < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                let now = drawn(window, descendants(controller.view).compactMap { $0 as? NSSplitView }.first)
+                    + (asks ? " items=[\(items(window))]" : "")
+                if !shownOverflow(window).isEmpty {
+                    if firstOverflow == nil { firstOverflow = ms() }
+                    lastOverflow = ms()
+                    if !dumped { dumpChrome(window, "\(tag) t=\(ms())"); dumped = true }
+                }
+                if now != last {
+                    print("PROBE \(tag) t=\(ms()) \(now)")
+                    last = now
+                }
+            }
+        }
+        func read(_ label: String) {
+            let began = ms()
+            let found = strays(window)
+            print("READ \(tag) \(label) t=\(began) took=\(ms() - began)ms strays=\(found) items=[\(items(window))]")
+            if found.contains(where: { $0.hasPrefix(kAXPopUpButtonRole) }), !dumped {
+                dumpChrome(window, "\(tag) at \(label)")
+                dumped = true
+            }
+        }
+        // Each window's own sequence in the checks, with the settles watched.
+        switch scenario {
+        case "twenty":
+            watch(until: 0.3)
+            Shared.usage.setEntriesForTesting(crowd, accounts: accountFigures)
+            watch(until: 0.6)
+            controller.view.layoutSubtreeIfNeeded()
+        case "ten":
+            watch(until: 0.3)
+            controller.view.layoutSubtreeIfNeeded()
+            watch(until: 0.6)
+        default:
+            watch(until: 0.6)
+        }
+        read("check")
+        for mark in [1.0, 2.0, 4.0] {
+            watch(until: mark)
+            read("at-\(mark)s")
+        }
+        print("SUMMARY \(tag) firstOverflow=\(firstOverflow.map(String.init) ?? "-") lastOverflow=\(lastOverflow.map(String.init) ?? "-")")
+        if !dumped { dumpChrome(window, "\(tag) settled") }
+        window.orderOut(nil)
+    }
+    let saved = Shared.store.shortcuts
+    for run in 1...runs {
+        for scenario in ["twenty", "ten", "accounts", "claude"] {
+            switch scenario {
+            case "twenty":
+                Shared.store.shortcuts = many
+                Shared.usage.setEntriesForTesting(crowd, accounts: accountFigures)
+            case "ten":
+                Shared.store.shortcuts = Array(many.prefix(9))
+            default:
+                Shared.store.shortcuts = saved
+                Shared.usage.setEntriesForTesting(pageFigures, accounts: accountFigures)
+            }
+            open(scenario, run: run)
+            settle()
+        }
+    }
+    Shared.store.shortcuts = saved
+    Shared.usage.setEntriesForTesting(pageFigures, accounts: accountFigures)
+}
+let toolbarProbeRuns = ProcessInfo.processInfo.environment["GRAFT_TOOLBAR_PROBE"].flatMap(Int.init) ?? 0
+if toolbarProbeRuns > 0 { toolbarProbe(runs: 2, phase: "start") }
+
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
     let root = ContentView(selection: page.selection, artifacts: pageArtifacts, projects: pageProjects,
@@ -1728,6 +1939,8 @@ do {
     }
     Shared.store.shortcuts = saved
 }
+
+if toolbarProbeRuns > 0 { toolbarProbe(runs: toolbarProbeRuns, phase: "end") }
 
 // MARK: - Twenty Claudes
 

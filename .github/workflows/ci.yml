@@ -46,6 +46,8 @@ jobs:
 
       - name: Window layout in English and Russian
         run: ./test-layout.sh
+        env:
+          GRAFT_TOOLBAR_PROBE: "5"
 
       # build.sh joins the slices with lipo and says nothing if it was handed
       # only one, and a bundle missing a slice reports nothing more useful than
