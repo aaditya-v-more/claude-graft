@@ -247,6 +247,17 @@ saw still and moving text begin on the same row and column as 2.0.1's. Only 1x
 has been measured on a screen. At 2x the picture is in the button's own pixels,
 so the same reading holds, unchecked on glass.
 
+The suite's own check of this draws a plain button on whatever screen is the
+main one, and until 28 November 2026 had only ever run at 1x. With a 2x
+wide-gamut panel as the main screen it failed twice over: the green it looks
+for is kept there with its red near a half, which the test took for no green
+at all, and the plain button drew its picture half a point, one pixel of that
+screen, above where the copy found it (4.5 against 5.0, the column 119.0
+against 119.5). The check now knows the green on such a screen and allows that
+one pixel of row at 2x, as it allows a point of column, and holds the row
+exactly at 1x. Which of the two a status item agrees with at 2x is the part
+still not looked at on glass.
+
 The walk dates each
 record with one `lstat` on a string path (`Graft.modificationDate(atPath:)`),
 since `attributesOfItem` builds a dictionary of every attribute: over the 699
