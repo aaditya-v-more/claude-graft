@@ -224,9 +224,12 @@ complete sample of that organization is the figure, and gaps neither read as
 reading may become the default for the other. In November 2026 this machine's
 own histories held no sample without `fh`.
 
-Claude Code's command line keeps **one** login for the whole machine in the
-keychain, so `CLAUDE_CONFIG_DIR` does not isolate accounts. That is why Start
-Session goes through each profile's own borrowed token rather than the CLI.
+Claude Code's command line keeps **a login per config folder**: the keychain
+item is `Claude Code-credentials`, with `-` and the first eight hex digits of
+the SHA-256 of `CLAUDE_CONFIG_DIR` added once that is set, so a fresh folder
+starts signed out (checked with 2.1.332 on 29 November 2026). Start Session
+still borrows each profile's own token, which needs no command line sign-in per
+account.
 
 ## Topic guides
 
