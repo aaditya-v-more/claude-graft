@@ -38,6 +38,9 @@ Graft.applicationSupportOverride = temporary
 Installer.installDirectoryOverride = temporary.appending(path: "Applications")
 Installer.registersWithLaunchServices = false
 Graft.runningClaudesOverride = { [] }
+// Claude Code's own settings and login stay out of reach, as Graft's state does.
+CommandLineEnvironment.settingsFileOverride = temporary.appending(path: "claude-settings.json")
+Graft.claudeConfigFileOverride = temporary.appending(path: "claude.json")
 Shared.usage.mayPromptUnasked = false
 // Claude 2 is created, borrows Claude's chats and draws on two accounts,
 // which is the fullest a shortcut's pane gets; Claude 3 is a draft. A bundle
@@ -61,6 +64,7 @@ try JSONEncoder().encode([lentAccount]).write(to: UsagePool.accountsFile)
 try JSONEncoder().encode(UsageSharing(lenders: [
     UsagePoolController.mainKey: [UsagePoolController.key(for: shortcut), lentAccount.id],
     UsagePoolController.key(for: shortcut): [UsagePoolController.mainKey, lentAccount.id],
+    UsagePoolController.commandLineKey: [UsagePoolController.mainKey, lentAccount.id],
 ])).write(to: UsagePool.settingsFile)
 Shared.usagePool.attach(store: Shared.store, usage: Shared.usage)
 let app = NSApplication.shared
@@ -319,8 +323,10 @@ let pages = [
     Page(name: "dictation", selection: ContentView.dictationID, profile: nil),
     Page(name: "settings", selection: ContentView.settingsID, profile: nil),
     Page(name: "guide", selection: ContentView.guideID, profile: nil),
+    Page(name: "command-line", selection: ContentView.commandLineID, profile: nil),
 ]
-let ownPages = [ContentView.accountsID, ContentView.dictationID, ContentView.settingsID, ContentView.guideID]
+let ownPages = [ContentView.accountsID, ContentView.dictationID, ContentView.settingsID, ContentView.guideID,
+                ContentView.commandLineID]
 // The account signed in here, with figures of its own, as one the usage
 // endpoint answers for has them.
 let accountFigures = [
@@ -483,7 +489,7 @@ for page in pages {
                     let claudesRow = element("\(ControlSurface.window).sidebar.claudes", in: tree)
                     check(claudesRow?.pressable == true && (claudesRow?.frame.height ?? 99) <= 24,
                           "\(place): every Claude is behind one line among the pages, and it opens without a pointer (\(claudesRow?.frame.height ?? -1))")
-                    for row in ["accounts", "dictation", "settings", "guide"] {
+                    for row in ["accounts", "dictation", "settings", "guide", "command-line"] {
                         check(element("\(ControlSurface.window).sidebar.\(row)", in: tree) != nil,
                               "\(place): the sidebar leads to \(row)")
                     }
@@ -510,6 +516,13 @@ for page in pages {
                           "\(place): each subject of the guide can be chosen by name")
                     check((1...4).allSatisfy { element("window.guide.step.\($0)", in: tree) != nil },
                           "\(place): a subject is told in four steps")
+                } else if page.selection == ContentView.commandLineID {
+                    check(element("window.command-line.login", in: tree)?.value.isEmpty == false,
+                          "\(place): the command line's page says whose login it runs on, or that it has none")
+                    check(element("window.shared-usage.add", in: tree) != nil,
+                          "\(place): adding an account for the command line can be asked for by name")
+                    check(element("window.command-line.order.change", in: tree)?.pressable == true,
+                          "\(place): the order of use is one press away, on the Accounts page")
                 }
                 if page.profile == nil, !ownPages.contains(page.selection) {
                     // One sign-in for all three: each page heads itself with
@@ -951,6 +964,43 @@ if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
     conversations.appearance = nil
 }
 conversations.orderOut(nil)
+
+// The menu bar's second item, from figures too: one conversation in Claude and
+// one from the command line whose chosen account had no room.
+let commandLine = UsagePoolController.commandLineKey
+let item = hosted(ConversationsView(openMainWindow: { _ in }, chats: [
+    UsagePoolController.Chat(id: "desktop-session", title: "Plan the next release", claude: UsagePoolController.mainKey,
+                             servedBy: claude2, assigned: nil, choices: [UsagePoolController.mainKey, claude2],
+                             lastAt: now, passedOver: false),
+    UsagePoolController.Chat(id: "terminal-session", title: "Tidy the relay's logs", claude: commandLine,
+                             servedBy: commandLine, assigned: lentAccount.id,
+                             choices: [commandLine, UsagePoolController.mainKey, lentAccount.id],
+                             lastAt: now.addingTimeInterval(-300), passedOver: true),
+]).environment(\.controlSurface, ControlSurface.conversations), title: "Conversations item check")
+let itemTree = checkAccessibility(item, surface: ControlSurface.conversations, "the conversations item")
+check(ConversationSource.allCases.allSatisfy {
+          element("conversations.conversations.source.\($0.rawValue)", in: itemTree)?.pressable == true },
+      "the conversations item offers All, Desktop and CLI, each by name")
+check(element("conversations.conversation.terminal-session.account", in: itemTree)?.name
+        == L10n.format("Account answering “%@”", "Tidy the relay's logs"),
+      "a conversation from the command line is moved as one in Claude is, by a menu that says which")
+check(element("conversations.conversation.terminal-session", in: itemTree)?.value
+        == L10n.format("%@ had no room", "lent@example.com"),
+      "and it says when the account chosen for it had no room")
+check(element("conversations.conversation.desktop-session", in: itemTree)?.value == L10n.format("in %@", "Claude"),
+      "a conversation in Claude says which Claude it is in")
+check((item.contentView?.fittingSize.width ?? 0) <= 381,
+      "the conversations item keeps to its width (\(Int(item.contentView?.fittingSize.width ?? 0)))")
+check((item.contentView?.fittingSize.height ?? 999) < 320,
+      "and is only as tall as what it lists, not as the screen (\(Int(item.contentView?.fittingSize.height ?? 0)))")
+if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+    let language = Bundle.main.preferredLocalizations.first ?? "en"
+    capture(item, as: "\(language)-conversations-item-light", in: directory)
+    item.appearance = NSAppearance(named: .darkAqua)
+    capture(item, as: "\(language)-conversations-item-dark", in: directory)
+    item.appearance = nil
+}
+item.orderOut(nil)
 // The by-Claude list with figures in it, for a picture alone: the dropdown
 // above is drawn before any account in here has been heard from.
 if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {

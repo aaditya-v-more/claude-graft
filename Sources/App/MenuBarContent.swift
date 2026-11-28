@@ -279,6 +279,7 @@ extension MenuBarContent {
 /// stay put and the list gives up the height instead.
 struct DropdownColumn<Head: View, Rows: View, Foot: View>: View {
     let maxHeight: CGFloat
+    var width: CGFloat = 320
     @ViewBuilder let head: Head
     @ViewBuilder let list: Rows
     @ViewBuilder let foot: Foot
@@ -306,7 +307,7 @@ struct DropdownColumn<Head: View, Rows: View, Foot: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) { foot }.measured(.foot)
         }
-        .frame(width: 320)
+        .frame(width: width)
         .onPreferenceChange(DropdownPartHeights.self) { heights = $0 }
     }
 

@@ -126,7 +126,9 @@ struct ConversationsView: View {
     var body: some View {
         let listed = chats ?? pool.conversations()
         let shown = listed.filter(source.includes)
-        VStack(spacing: 0) {
+        // Held to the screen as the first item's dropdown is: the list keeps the
+        // height it asks for, and scrolls only once the screen runs out.
+        DropdownColumn(maxHeight: maxHeight, width: 380) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Conversations")
@@ -146,36 +148,34 @@ struct ConversationsView: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
             Divider()
+        } list: {
             if shown.isEmpty {
                 empty
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(shown) { chat in
-                            ConversationRow(chat: chat)
-                        }
+                VStack(spacing: 0) {
+                    ForEach(shown) { chat in
+                        ConversationRow(chat: chat)
                     }
-                    .padding(.vertical, 4)
                 }
-                .frame(maxHeight: max(160, min(460, maxHeight - 140)))
+                .padding(.vertical, 4)
             }
+        } foot: {
             Divider()
             HStack(spacing: 8) {
-                Text("A move applies from the conversation's next request.")
+                Text("A move applies from the next message.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .help("A move applies from the conversation's next request.")
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 Button("Open Claude Graft") { openMainWindow(nil) }
                     .buttonStyle(.borderless)
                     .controlSize(.small)
+                    .fixedSize()
                     .identified("conversations.open")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
-        .frame(width: 380)
     }
 
     private var commandLineDrawsOnNobody: Bool {
@@ -191,6 +191,7 @@ struct ConversationsView: View {
                 .accessibilityHidden(true)
             Text("No conversations yet")
                 .font(.callout.weight(.medium))
+                .identified("conversations.empty")
             Text(emptyDetail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -206,7 +207,6 @@ struct ConversationsView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
         .padding(.horizontal, 28)
-        .identified("conversations.empty")
     }
 
     private var emptyDetail: String {
@@ -288,7 +288,8 @@ private struct ConversationRow: View {
                     Text(detail)
                         .font(.caption)
                         .foregroundStyle(chat.passedOver ? Color.orange : Color.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .spoken(title, value: detail)
@@ -300,7 +301,7 @@ private struct ConversationRow: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
-                AccountChip(chat: chat, title: title)
+                AnsweringChip(chat: chat, title: title)
             }
         }
         .padding(.horizontal, 10)
@@ -337,15 +338,33 @@ private struct ConversationRow: View {
 
     static func ago(_ date: Date, now: Date) -> String {
         guard now.timeIntervalSince(date) >= 60 else { return L10n.text("Just now") }
+        // Short, not abbreviated: Russian's abbreviated form drops "ago" for a minus sign.
         let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
+        formatter.unitsStyle = .short
         return formatter.localizedString(for: date, relativeTo: now)
     }
 }
 
+/// The command line's mark, drawn rather than taken as a symbol: a symbol in a
+/// menu's label is read out in place of the menu's own name, hidden or not.
+private enum TerminalMark {
+    static let image: NSImage = {
+        let symbol = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            guard let symbol else { return false }
+            symbol.draw(in: NSRect(x: rect.midX - symbol.size.width / 2, y: rect.midY - symbol.size.height / 2,
+                                   width: symbol.size.width, height: symbol.size.height))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
 /// The account answering a conversation, as a chip whose menu moves it. The
 /// menu holds only the accounts the conversation's own Claude draws on.
-private struct AccountChip: View {
+private struct AnsweringChip: View {
     let chat: UsagePoolController.Chat
     let title: String
     @ObservedObject private var pool = Shared.usagePool
@@ -368,7 +387,10 @@ private struct AccountChip: View {
             }
         } label: {
             HStack(spacing: 4) {
-                if let key = UsagePoolController.answeringKey(chat), let icon = FrontIcon.image(for: pool.preset(of: key)) {
+                if UsagePoolController.answeringKey(chat) == UsagePoolController.commandLineKey {
+                    Image(nsImage: TerminalMark.image).frame(width: 14, height: 14)
+                } else if let key = UsagePoolController.answeringKey(chat),
+                          let icon = FrontIcon.image(for: pool.preset(of: key)) {
                     Image(nsImage: icon).resizable().frame(width: 14, height: 14)
                 }
                 Text(answering).font(.caption.weight(.medium))

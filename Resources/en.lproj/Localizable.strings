@@ -699,7 +699,7 @@
 "CLI" = "CLI";
 "Last 24 hours" = "Last 24 hours";
 "%ld conversations" = "%ld conversations";
-"A move applies from the conversation's next request." = "A move applies from the conversation's next request.";
+"A move applies from the next message." = "A move applies from the next message.";
 "No conversations yet" = "No conversations yet";
 "Set Up Claude Code CLI…" = "Set Up Claude Code CLI…";
 "Claude Code in a terminal draws on no other account yet." = "Claude Code in a terminal draws on no other account yet.";
