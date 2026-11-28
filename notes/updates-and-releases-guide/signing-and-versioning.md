@@ -75,7 +75,10 @@ needs no `windows/release-notes/<VERSION>.md` and must not have one,
 `windows-release.yml` ends before its build, and `release.sh` says to wait for
 no Windows files. The Windows links stay pinned to the last release with a
 setup, as above, and what Windows has gained on main since goes out with the
-next version that is not on the list.
+next version that is not on the list. Distribution Checks reads the list as well
+when given a tag: 2.3.0's staged check failed for want of a setup and a Windows
+feed it was never going to carry, and a listed version now fails only if it
+does carry one.
 
 The Mac's update feed and cask name their version explicitly, so a release
 that carries only Windows packages offers the Mac nothing, and Velopack passes

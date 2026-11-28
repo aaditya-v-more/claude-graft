@@ -118,7 +118,9 @@ Under **Accounts** the clock beside the switch gives an account times of day
 instead: its window is then opened at each of those times, if none is open,
 and at no other time.
 
-<img src="docs/images/03-dropdown.png" width="346" alt="Graft's menu bar dropdown with each account's usage">
+<img src="docs/images/03-dropdown.png" width="320" alt="Graft's menu bar dropdown with each account's five-hour, weekly and Fable usage">
+
+<img src="docs/images/04-accounts.png" width="820" alt="The Accounts page, with the order accounts are used in and Auto-start beside each">
 
 ## Dictation in any app
 
@@ -135,6 +137,8 @@ and what you said can be left on the clipboard as well if you ask for that.
 **History**, off until you turn it on, keeps the words of your last ten to a
 thousand dictations on your Mac to find and copy again; the sound is never kept.
 macOS asks for Accessibility and the microphone when you switch it on.
+
+<img src="docs/images/13-dictation.png" width="820" alt="The Dictation page, with its switch, its key and how to use it">
 
 ## Artifacts, projects and chats
 

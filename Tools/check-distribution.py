@@ -252,7 +252,12 @@ def main():
             fail(f"{args.tag} carries no appcast-staged.xml")
         cask_url = f"https://raw.githubusercontent.com/aaditya-v-more/homebrew-claude-graft/release-{version}/Casks/claude-graft.rb"
         check_cask(fetch(cask_url).decode(), version)
-        check_windows(release, version)
+        if version in (ROOT / "windows/mac-only.txt").read_text().split():
+            # Listed there, the tag builds no Windows setup, and one here would be a stray.
+            stray = sorted(name for name in assets if name == "releases.win.json" or name.endswith(".exe"))
+            (fail if stray else ok)(f"{args.tag} ships for the Mac alone and carries no Windows files")
+        else:
+            check_windows(release, version)
     else:
         mac = check_appcast(fetch(feed_url), None)
         cask = check_cask(fetch("https://raw.githubusercontent.com/aaditya-v-more/homebrew-claude-graft/HEAD/Casks/claude-graft.rb").decode(), None)

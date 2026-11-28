@@ -51,7 +51,8 @@
         "Run multiple Claude Desktop accounts at the same time, each signed in on a profile of its own",
         "Share usage, so Claude Code carries on with another account when one hits its limit",
         "See each account's five-hour and weekly usage in the Mac menu bar or the Windows taskbar flyout",
-        "Artifacts, projects and chats from every account in one place"
+        "Artifacts, projects and chats from every account in one place",
+        "Dictate into any app on the Mac with Claude's dictation: hold a key, speak, and the words are typed where the cursor is"
       ],
       "screenshot": [
         "https://graft.aadityamore.com/images/00-shared-usage.png",
@@ -854,6 +855,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
       <a href="#menu-bar">Usage display</a>
       <a href="#claudes">Shortcuts</a>
       <a href="#everything">Artifacts</a>
+      <a href="#dictation">Dictation</a>
       <a href="#safe">Safety</a>
     </nav>
     <div class="nav-cta">
@@ -869,7 +871,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
 
 <section class="hero" id="top">
   <div class="wrap hero-copy">
-    <a class="pill" href="#shared"><span class="tag">New in 2.0</span><span class="txt">Claude Code carries on when an account runs out</span><svg class="i"><use href="#i-arrow"/></svg></a>
+    <a class="pill" href="#dictation"><span class="tag">New in 2.3</span><span class="txt">Claude's dictation, in any app on your Mac</span><svg class="i"><use href="#i-arrow"/></svg></a>
     <h1><b>Claude Graft:</b> run multiple Claude accounts on Mac and Windows</h1>
     <p class="display">1× is less but 5× is <em>too&nbsp;much.</em></p>
     <p class="aside">Or 20× is less, lol.</p>
@@ -1170,6 +1172,30 @@ html.js .reveal.in { opacity: 1; transform: none; }
         <p class="cap">Search every account's chats and Claude Code sessions at once, and filter by where a
         session ran or whether a chat is archived. A search goes out when you press Return, never as you type.</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec dark" id="dictation">
+  <div class="wrap split">
+    <div class="copy-col reveal">
+      <p class="kicker">Dictation on the Mac</p>
+      <h2>Speak into <em>any app.</em></h2>
+      <p class="lead">Claude's dictation, outside Claude. Hold the right Command key and speak: the words
+      show in a small panel as you say them, and when you let go they are typed wherever your cursor is,
+      in a document, a browser or a chat.</p>
+      <p>Tap the key twice to keep recording with your hands free, and press it once more when you are
+      done. Escape throws the recording away, the key is yours to choose, and nothing is ever typed into
+      a password field.</p>
+      <p>It listens only while you hold or have double-tapped its key. What it hears goes to Anthropic to
+      be written down, with the login of a Claude you are signed in to. Graft never keeps the sound, and
+      keeps the words only if you turn on History, which stays on your Mac.</p>
+    </div>
+    <div class="visual reveal">
+      <figure class="shot">
+        <img src="shots/dictation-dark.webp" width="820" height="560" loading="lazy" decoding="async"
+             alt="Graft's Dictation page: a switch for Dictate into any app, the dictation key, copying to the clipboard and History, above pictures of holding the key to speak, tapping it twice and pressing Escape.">
+      </figure>
     </div>
   </div>
 </section>
