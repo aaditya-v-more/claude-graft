@@ -70,6 +70,23 @@ Running or Not running, which a Mac without Claude cannot be anyway. A
 failing fit check prints every row's position (`ROWS …`), so a page over on a
 machine nobody can sit at says which row grew.
 
+The toolbar is not short of room. At 820 by 560 the title area over the detail
+column is 540 points wide on macOS 26 and 548 on 27, where the title and
+subtitle take at most 154 of them in English and 143 in Russian; New Shortcut
+is one 36-point button. What the checks met on the hosted runner as an unnamed
+"more toolbar items" control was AppKit's overflow button on a toolbar still
+laying out. On macOS 26 a toolbar's first layout shows it in the sidebar's half
+of the toolbar, with every item still among `visibleItems`, and the next pass
+takes it away. Timed on the runner, that pass came 30 to 110 ms later at the
+start of a run and up to 1.4 seconds later near its end, where a fresh window's
+first pass took 0.7 to 4.7 seconds; a window read after a fixed 0.6 seconds was
+read in time by luck, and the settle added to the ten Claudes window after it
+failed there did nothing for the twenty, which failed next. macOS 27 lays the
+toolbar out whole from the first pass, loaded or not. `checkAccessibility`
+waits up to ten seconds for the button to go before it reads a window with a
+toolbar, and fails naming what is folded if it stays, as a toolbar with no
+room would.
+
 Settings is a grouped form too, and a grouped form scrolls, so it asks for no
 height and a window sized from it opens as a bare titlebar. It is held to its
 rows with `fixedSize(horizontal: false, vertical: true)`.

@@ -183,12 +183,37 @@ let controlRoles: Set<String> = [
 let windowButtons: Set<String> = [kAXCloseButtonSubrole, kAXMinimizeButtonSubrole,
                                   kAXZoomButtonSubrole, kAXFullScreenButtonSubrole]
 
+/// Whether AppKit is showing the toolbar's overflow button, and which items
+/// it has folded into it. Spaces and the sidebar's separator draw nothing and
+/// are never among the visible items.
+func toolbarOverflow(_ window: NSWindow) -> (shown: Bool, folded: [String]) {
+    guard let toolbar = window.toolbar else { return (false, []) }
+    let chrome = window.contentView?.superview?.subviews.filter { $0 !== window.contentView } ?? []
+    let shown = chrome.flatMap(descendants).contains {
+        String(describing: type(of: $0)) == "NSToolbarClippedItemsIndicator" && !$0.isHiddenOrHasHiddenAncestor
+    }
+    let visible = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier))
+    return (shown, toolbar.items.filter { $0.view != nil && !visible.contains($0.itemIdentifier) }.map(\.label))
+}
+
 /// The rules every surface is held to in every state it is drawn in. A
 /// control says what it is, can be asked for by a name this app gave it, and
 /// is the only thing answering to that name; a picture is either part of
 /// something that says what it shows or kept out of VoiceOver's way.
 @discardableResult
 func checkAccessibility(_ window: NSWindow, surface: String, _ place: String) -> [Seen] {
+    if window.toolbar != nil {
+        // On macOS 26 a toolbar's first layout shows the overflow button with
+        // every item still visible, until its next pass; late in a run on a
+        // slow machine that pass can be more than a second away.
+        let deadline = Date().addingTimeInterval(10)
+        while toolbarOverflow(window).shown && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        let overflow = toolbarOverflow(window)
+        check(!overflow.shown && overflow.folded.isEmpty,
+              "\(place): the toolbar fits without an overflow button (folded into it: \(overflow.folded))")
+    }
     guard let elements = seen(window), elements.count > 1 else {
         check(false, "\(place): the window can be read the way VoiceOver reads it, which needs Accessibility allowed for whatever runs this suite")
         return []
@@ -1835,8 +1860,6 @@ do {
     ten.orderBack(nil)
     settle()
     listed.view.layoutSubtreeIfNeeded()
-    // On macOS 26 the toolbar shows its overflow button until a second pass.
-    settle()
     let tenTree = checkAccessibility(ten, surface: ControlSurface.window, "ten Claudes")
     let rows = tenTree.filter {
         $0.identifier.hasPrefix("window.sidebar.") && !$0.identifier.hasSuffix(".back")
