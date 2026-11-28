@@ -307,11 +307,14 @@ struct Page {
     let name: String
     let selection: UUID
     let profile: URL?
+    /// The window opens on Claude among the pages; any other Claude is
+    /// reached through the list of Claudes, so it is shown with it.
+    var listsClaudes = false
 }
 let pages = [
     Page(name: "claude", selection: ContentView.mainProfileID, profile: Graft.mainProfile),
-    Page(name: "claude-2", selection: shortcut.id, profile: shortcut.profileDir),
-    Page(name: "claude-3-draft", selection: draft.id, profile: draft.profileDir),
+    Page(name: "claude-2", selection: shortcut.id, profile: shortcut.profileDir, listsClaudes: true),
+    Page(name: "claude-3-draft", selection: draft.id, profile: draft.profileDir, listsClaudes: true),
     Page(name: "artifacts", selection: ContentView.artifactsID, profile: nil),
     Page(name: "projects", selection: ContentView.projectsID, profile: nil),
     Page(name: "search", selection: ContentView.searchID, profile: nil),
@@ -368,9 +371,8 @@ let pageProjects = sampleProjects(pageArtifacts)
 
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
-    // A Claude's page is reached through the list of Claudes, so it is shown with it.
     let root = ContentView(selection: page.selection, artifacts: pageArtifacts, projects: pageProjects,
-                           listsClaudes: page.profile != nil)
+                           listsClaudes: page.listsClaudes)
         .environmentObject(Shared.store)
         .environmentObject(Shared.settings)
         .environmentObject(Shared.usage)
@@ -449,13 +451,15 @@ for page in pages {
                           "\(place): the profile folder is read out under its own name")
                     check(element(scope + "open", in: tree)?.role == kAXButtonRole,
                           "\(place): Open can be asked for by the profile it opens")
-                    for claude in [Graft.mainProfile, shortcut.profileDir, draft.profileDir] {
-                        check(element("\(ControlSurface.window).sidebar.\(claude.lastPathComponent)", in: tree) != nil,
-                              "\(place): \(claude.lastPathComponent) can be asked for by its profile in the list of Claudes")
+                    if page.listsClaudes {
+                        for claude in [Graft.mainProfile, shortcut.profileDir, draft.profileDir] {
+                            check(element("\(ControlSurface.window).sidebar.\(claude.lastPathComponent)", in: tree) != nil,
+                                  "\(place): \(claude.lastPathComponent) can be asked for by its profile in the list of Claudes")
+                        }
+                        check(element("\(ControlSurface.window).sidebar.back", in: tree)?.pressable == true
+                                && element("\(ControlSurface.window).sidebar.new-shortcut", in: tree) != nil,
+                              "\(place): the list of Claudes has the way back to the pages and a new shortcut under it")
                     }
-                    check(element("\(ControlSurface.window).sidebar.back", in: tree)?.pressable == true
-                            && element("\(ControlSurface.window).sidebar.new-shortcut", in: tree) != nil,
-                          "\(place): the list of Claudes has the way back to the pages and a new shortcut under it")
                     if page.profile != draft.profileDir {
                         check(element(scope + "week", in: tree)?.role == kAXProgressIndicatorRole,
                               "\(place): the week's figure is drawn")
@@ -479,7 +483,7 @@ for page in pages {
                               "\(place): an account signed in here shows what it has used and when that starts again (\(lentFigures))")
                     }
                 }
-                if page.profile == nil {
+                if !page.listsClaudes {
                     let claudesRow = element("\(ControlSurface.window).sidebar.claudes", in: tree)
                     check(claudesRow?.pressable == true && (claudesRow?.frame.height ?? 99) <= 24,
                           "\(place): every Claude is behind one line among the pages, and it opens without a pointer (\(claudesRow?.frame.height ?? -1))")

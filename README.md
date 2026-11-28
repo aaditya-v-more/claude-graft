@@ -26,7 +26,7 @@
 
 <br>
 
-<img src="docs/images/00-shared-usage.png" width="820" alt="Claude Graft's window, with a Claude drawing Claude Code usage from Claude 2 and another account">
+<img src="docs/images/00-shared-usage.png" width="820" alt="Claude Graft's window as it opens, with its pages in the sidebar and a Claude drawing Claude Code usage from Claude 2 and another account">
 
 </div>
 
