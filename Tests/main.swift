@@ -2537,6 +2537,24 @@ do {
     check(!UsageMonitor.prefersLocal(liveFetched: fetched, localSampled: nil),
           "and no record at all leaves the live answer standing")
 
+    // That record guesses its resets from when it sampled; the service's stand.
+    let said = UsageAPI.Reading(fiveHour: 10, week: 40, fiveHourReset: fetched.addingTimeInterval(3_600),
+                                weekReset: fetched.addingTimeInterval(86_400), fable: 7,
+                                fableReset: fetched.addingTimeInterval(86_400))
+    let own = Graft.Usage(fiveHour: 12, week: 41, organization: "org", sampled: fetched.addingTimeInterval(30),
+                          fiveHourReset: nil, weekReset: fetched.addingTimeInterval(6 * 86_400))
+    let kept = UsageMonitor.keepingResets(of: said, in: own)
+    check(kept.week == 41 && kept.fiveHour == 12 && kept.sampled == own.sampled,
+          "a newer record of the profile's own keeps its figures")
+    check(kept.weekReset == said.weekReset && kept.fiveHourReset == said.fiveHourReset,
+          "and takes its resets from what the service last said, not from when it happened to sample")
+    check(kept.fable == 7 && kept.fableReset == said.fableReset,
+          "with the one model's week it never records")
+    var later = own
+    later.sampled = fetched.addingTimeInterval(2 * 86_400)
+    check(UsageMonitor.keepingResets(of: said, in: later).weekReset == own.weekReset,
+          "a reset the service named that has since passed gives way to the record's own")
+
     // Switching to a Claude is switching to that account.
     let main = Graft.mainProfile
     let two = Graft.applicationSupport.appending(path: "Claude-2")
@@ -6859,6 +6877,13 @@ do {
         check(PoolLineage.launchers(of: sideChat) == [asked, before] && PoolLineage.launchers(of: asked).isEmpty
                 && PoolLineage.launchers(of: "../\(sideChat)").isEmpty,
               "it is read from the transcript filed under the session's own id, and nothing is read for an id that is not one")
+        let fork = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f"
+        let turn = #"{"type":"user","message":{"role":"user","content":""# + String(repeating: "x", count: 64 * 1024) + #""}}"#
+        let long = [came(fork, [["id": asked, "via": "fork"], ["id": asked, "via": "launch", "started": fork]])]
+            + Array(repeating: turn, count: Int(PoolLineage.reach) / (64 * 1024) + 8)
+        try! Data((long.joined(separator: "\n") + "\n").utf8).write(to: lineage.appending(path: "\(fork).jsonl"))
+        check(PoolLineage.launchers(of: fork) == [asked],
+              "a fork's line is written first, and is still found with more of the conversation after it than is read back")
     }
     func home(_ accounts: [PoolPolicy.Account], prefer: [String] = [], first: [String] = []) -> [String] {
         PoolPolicy.order(own: "own", accounts: accounts, prefer: prefer, first: first, ownFirst: true, now: now)
@@ -8128,10 +8153,11 @@ do {
     let truth = button.bitmapImageRepForCachingDisplay(in: button.bounds)!
     button.cacheDisplay(in: button.bounds, to: truth)
     let scale = window.backingScaleFactor
+    // A wide-gamut screen keeps this green with its red near a half.
     let solidCorner = (0..<truth.pixelsHigh).lazy.compactMap { row -> NSPoint? in
         let filled = (0..<truth.pixelsWide).filter { column in
             truth.colorAt(x: column, y: row)?.usingColorSpace(.sRGB).map {
-                $0.greenComponent > 0.7 && $0.redComponent < 0.3 && $0.blueComponent < 0.3 } ?? false
+                $0.greenComponent > 0.7 && $0.redComponent < 0.6 && $0.blueComponent < 0.5 } ?? false
         }
         return filled.count >= Int(moving.image.size.width * scale) - 2
             ? NSPoint(x: CGFloat(filled[0]) / scale, y: CGFloat(row) / scale) : nil
@@ -8142,9 +8168,11 @@ do {
     let laid = moving.strip?.frame ?? .zero
     let laidTop = button.isFlipped ? laid.minY : button.bounds.height - laid.maxY
     // A plain button rounds a centred title to whole pixels as it draws
-    // itself, which a status item's does not, so the column may be a point out.
+    // itself, which a status item's does not, so the column may be a point out,
+    // and at 2x the row a pixel of the screen's.
+    let rowSlack = scale > 1 ? 1 / scale : 0
     check(moving.strip?.isHidden == false && laid.size == moving.image.size && solidCorner != nil
-            && abs(laid.minX - (solidCorner?.x ?? -9)) <= 1 && laidTop == solidCorner?.y,
+            && abs(laid.minX - (solidCorner?.x ?? -9)) <= 1 && abs(laidTop - (solidCorner?.y ?? -9)) <= rowSlack,
           "the moving text lies on the row where AppKit draws a picture of its size, in a title an icon makes taller")
     let frontSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/App/FrontClaude.swift"), encoding: .utf8)) ?? ""

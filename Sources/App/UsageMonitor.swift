@@ -206,6 +206,20 @@ final class UsageMonitor: ObservableObject {
         return localSampled > liveFetched
     }
 
+    /// A Claude's own record works its resets out from when it happened to
+    /// sample, days out at worst, and the relay ranks accounts by them. What
+    /// the service last said stands while it is still ahead of the sample.
+    static func keepingResets(of live: UsageAPI.Reading, in local: Graft.Usage) -> Graft.Usage {
+        var kept = local
+        if let reset = live.weekReset, reset > local.sampled { kept.weekReset = reset }
+        if let reset = live.fiveHourReset, reset > local.sampled, local.fiveHour != nil { kept.fiveHourReset = reset }
+        if kept.fable == nil, let reset = live.fableReset, reset > local.sampled {
+            kept.fable = live.fable
+            kept.fableReset = reset
+        }
+        return kept
+    }
+
     /// Which profile a Claude process belongs to, from its command line. The
     /// main profile is the one launched with no `--user-data-dir` at all.
     static func profile(launchedBy command: String, among profiles: [URL]) -> URL? {
@@ -471,6 +485,7 @@ final class UsageMonitor: ObservableObject {
                         L10n.format("%@ · figure from %@", $0, Self.clock(fetched))
                     }
                 } else if let onDisk {
+                    if let live = outcome.reading { entry.usage = Self.keepingResets(of: live, in: onDisk) }
                     entry.note = outcome.failure.map {
                         L10n.format("%@ · own record from %@", $0, Self.clock(onDisk.sampled))
                     }
