@@ -448,6 +448,7 @@ struct PoolMember: Codable, Equatable {
 enum PoolLineage {
     /// Further back than a first message and whatever was attached to it.
     static let reach: UInt64 = 4 * 1024 * 1024
+    static let opening = 256 * 1024
 
     /// The sessions `session` was started from, nearest first. A side chat's
     /// transcript is its conversation's with one `derived-from` line of its
@@ -485,7 +486,11 @@ enum PoolLineage {
             defer { try? handle.close() }
             let size = (try? handle.seekToEnd()) ?? 0
             try? handle.seek(toOffset: size > reach ? size - reach : 0)
-            return launchers(of: session, transcript: handle.readDataToEndOfFile())
+            let found = launchers(of: session, transcript: handle.readDataToEndOfFile())
+            // A fork writes its line first and the conversation after it.
+            guard found.isEmpty, size > reach else { return found }
+            try? handle.seek(toOffset: 0)
+            return launchers(of: session, transcript: (try? handle.read(upToCount: opening)) ?? Data())
         }
         return []
     }

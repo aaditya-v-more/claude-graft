@@ -117,6 +117,14 @@ something has answered. Sessions forked or resumed under a new id carry
 `derived-from` lines too, with other `via`s, and are left alone: nothing was
 asked of them.
 
+A conversation forked from the app names its source both ways, `fork` and
+`launch` with its own id as `started`, and writes that line first, with the
+copy of the conversation after it. On 28 November 2026 a fork of an 11
+megabyte conversation answered on Claude 2 was sent by the ranking and stayed
+with its sender, Claude: its line was at byte 619 and only the last four
+megabytes were read. When the end holds no such line and the transcript is
+longer than was read, the first 256 kilobytes are read as well.
+
 **A conversation stays with the account that answered it,** whatever its model
 and however long it sat, until that account has no room, and then stays
 wherever it went. It is keyed by `X-Claude-Code-Session-Id`. Through 2.2.1 it

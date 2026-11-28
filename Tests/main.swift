@@ -6877,6 +6877,13 @@ do {
         check(PoolLineage.launchers(of: sideChat) == [asked, before] && PoolLineage.launchers(of: asked).isEmpty
                 && PoolLineage.launchers(of: "../\(sideChat)").isEmpty,
               "it is read from the transcript filed under the session's own id, and nothing is read for an id that is not one")
+        let fork = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f"
+        let turn = #"{"type":"user","message":{"role":"user","content":""# + String(repeating: "x", count: 64 * 1024) + #""}}"#
+        let long = [came(fork, [["id": asked, "via": "fork"], ["id": asked, "via": "launch", "started": fork]])]
+            + Array(repeating: turn, count: Int(PoolLineage.reach) / (64 * 1024) + 8)
+        try! Data((long.joined(separator: "\n") + "\n").utf8).write(to: lineage.appending(path: "\(fork).jsonl"))
+        check(PoolLineage.launchers(of: fork) == [asked],
+              "a fork's line is written first, and is still found with more of the conversation after it than is read back")
     }
     func home(_ accounts: [PoolPolicy.Account], prefer: [String] = [], first: [String] = []) -> [String] {
         PoolPolicy.order(own: "own", accounts: accounts, prefer: prefer, first: first, ownFirst: true, now: now)
