@@ -4,8 +4,10 @@ Where the usage figures come from, how the token is read out of Claude's safe st
 
 ## Credentials and the keychain
 
-Only the access token is decrypted, never the refresh token: Anthropic rotates
-those and using one signs Claude Desktop out. Claude's safe-storage key does seal two things of Graft's making, both for
+**Credentials are borrowed, never taken.** Only the access token is decrypted,
+never the refresh token: Anthropic rotates those and using one signs Claude
+Desktop out. Nothing is written back to Claude's config, cookies or keychain.
+Claude's safe-storage key does seal two things of Graft's making, both for
 [shared usage](shared-usage.md): the Code environment it writes into a closed
 profile, and the logins signed in from the pane, kept in Graft's own
 `pool/accounts.json`. A token goes to `api.anthropic.com` and nowhere else. The
