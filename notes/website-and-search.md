@@ -40,6 +40,12 @@ instead of to the address the site names as its own.
 - The title, heading, social metadata and software markup name both Mac and
   Windows. The home page includes platform-specific install instructions so
   links from the portfolio can take visitors to the right download.
+- The window pictures are the layout suite's, taken on a test Mac with
+  `GRAFT_LAYOUT_WINDOWS=<folder> ./test-layout.sh`, so they show sample
+  accounts, never a real one. The hero, the README's top picture and the social
+  image are `en-dark-claude`: Claude's page as the window opens, with the pages
+  in the sidebar. The suite once drew it beside the list of Claudes, and the 2.3
+  site went out with a hero that hid Dictation and every other page.
 
 ## What people search for
 
