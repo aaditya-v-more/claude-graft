@@ -80,7 +80,8 @@ struct MenuBarContent: View {
                                 start: { startSession(account) },
                                 refresh: { refresh(account.id) })
             }
-            SharedChats()
+            // The conversations item lists them, and moves them, on its own.
+            if !ConversationsBarController.isReachable { SharedChats() }
         } foot: {
             Divider().padding(.vertical, 6)
 

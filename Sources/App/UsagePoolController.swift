@@ -235,6 +235,20 @@ final class UsagePoolController: ObservableObject {
 
     static let mainKey = "main"
     static let accountPrefix = "account:"
+    /// Claude Code run outside Claude, which borrows like a Claude and has no
+    /// profile: every copy of it on this Mac shares one login.
+    static let commandLineKey = "cli"
+
+    enum CommandLineState: Equatable {
+        case off
+        case on
+        /// Wanted, and the relay is not answering: the lines wait for it.
+        case waiting
+        /// The settings already send Claude Code through a proxy, or trust a
+        /// certificate, of the person's own, which Graft leaves alone.
+        case conflict(String)
+        case unreadable
+    }
 
     static func key(for shortcut: Shortcut) -> String { shortcut.id.uuidString }
 
@@ -274,6 +288,13 @@ final class UsagePoolController: ObservableObject {
     private var claudeLogins: [String: Allowance] = [:]
     /// The same for the accounts signed in here.
     private var accountNames: [String: String] = [:]
+    /// The command line's own login, as `~/.claude.json` names it.
+    @Published private(set) var commandLine: CommandLineLogin.Account?
+    @Published private(set) var commandLineState: CommandLineState = .off
+    /// Touched on `queue` alone: the last read of the command line's token,
+    /// and whether its settings held the lines when they last read.
+    private var lastCommandLineToken: (token: CommandLineLogin.Token, at: Date)?
+    private var commandLineHeld = false
 
     private weak var store: ShortcutStore?
     private weak var usage: UsageMonitor?
@@ -502,9 +523,9 @@ final class UsagePoolController: ObservableObject {
         forgetUnusedAccounts()
     }
 
-    /// The Claudes drawing on an account.
+    /// The Claudes drawing on an account, and the command line.
     func borrowers(of lender: String) -> [String] {
-        claudes.filter { lenders(of: $0).contains(lender) }
+        (claudes + [Self.commandLineKey]).filter { lenders(of: $0).contains(lender) }
     }
 
     private func forgetUnusedAccounts() {
@@ -735,7 +756,16 @@ final class UsagePoolController: ObservableObject {
     }
 
     func figures(of key: String) -> Graft.Usage? {
-        key.hasPrefix(Self.accountPrefix) ? entry(forAccount: key)?.usage
+        if key == Self.commandLineKey {
+            // Its own figures are a Claude's or an account's on the same login,
+            // or what the relay heard on its answers.
+            if let claude = claude(sameAccountAs: key) { return figures(of: claude) }
+            if let uuid = accountUuid(of: key), let account = accounts.first(where: { accountUuid(of: $0.id) == uuid }) {
+                return figures(of: account.id)
+            }
+            return status?.members.first { $0.id == key }?.limits.map { Self.usage(from: $0) }
+        }
+        return key.hasPrefix(Self.accountPrefix) ? entry(forAccount: key)?.usage
             : profile(of: key).flatMap { usage?.entry(for: $0) }?.usage
     }
 
@@ -821,7 +851,7 @@ final class UsagePoolController: ObservableObject {
     /// A shortcut deleted, or a draft discarded, leaves its id behind here with
     /// nothing to stand for, as a borrower and as a lender alike.
     private func prune(against store: ShortcutStore, now: Date = Date()) {
-        let known = Set([Self.mainKey] + store.shortcuts.map(Self.key(for:)) + accounts.map(\.id))
+        let known = Set([Self.mainKey, Self.commandLineKey] + store.shortcuts.map(Self.key(for:)) + accounts.map(\.id))
         var next = sharing
         for (claude, list) in next.lenders {
             let kept = known.contains(claude) ? list.filter(known.contains) : []
@@ -875,6 +905,7 @@ final class UsagePoolController: ObservableObject {
 
     func name(of key: String) -> String {
         if key == Self.mainKey { return "Claude" }
+        if key == Self.commandLineKey { return L10n.text("Claude Code CLI") }
         if let account = accounts.first(where: { $0.id == key }) {
             return account.title(among: accounts) ?? L10n.text("Signed-in account")
         }
@@ -997,6 +1028,16 @@ final class UsagePoolController: ObservableObject {
             .prefix(5)
             .map(chat(for:))
     }
+
+    /// Every conversation the conversations bar lists: each the relay carried
+    /// in the last day, from a Claude or the command line that draws on
+    /// another account, newest first.
+    func conversations() -> [Chat] {
+        guard let status else { return [] }
+        return status.sessions.filter(isShown).sorted { $0.lastAt > $1.lastAt }.prefix(50).map(chat(for:))
+    }
+
+    static func isCommandLine(_ chat: Chat) -> Bool { chat.claude == commandLineKey }
 
     /// A conversation archived or deleted in its sidebar has been put away,
     /// and the menu bar stops naming it; so has one in a Claude that no
@@ -1151,6 +1192,11 @@ final class UsagePoolController: ObservableObject {
                 return Input(key: key, name: account.title(among: accounts) ?? key, profile: nil, account: account,
                              borrowsFrom: [], limits: knownLimits(of: key))
             }
+            if key == Self.commandLineKey {
+                guard Self.isSupported else { return nil }
+                return Input(key: key, name: name(of: key), profile: nil, account: nil,
+                             borrowsFrom: sharing.lenders[key] ?? [], limits: nil)
+            }
             guard let profile = profile(of: key),
                   seen.insert(PoolEnvironment.key(for: profile)).inserted else { return nil }
             var limits: PoolLimits?
@@ -1173,10 +1219,12 @@ final class UsagePoolController: ObservableObject {
         let assignments = sharing.assignments.mapValues(\.to)
         let holders = sharing.holders?.mapValues(\.to)
         let first = sharing.first
+        let wantsCommandLine = inputs.contains { $0.key == Self.commandLineKey }
 
         queue.async {
             var lending: [String: Lending] = [:]
             let signedInto = Self.readAccounts(claudeProfiles)
+            let commandLine = CommandLineLogin.account()
             // Shut is not missing: no item at all is a Mac with no logins to
             // lend, while a shut one has them and this build may not read them
             // yet, which every update does to an ad-hoc signed app.
@@ -1193,11 +1241,13 @@ final class UsagePoolController: ObservableObject {
                 }
                 logins[input.key] = login
             }
+            if wantsCommandLine { logins[Self.commandLineKey] = self.commandLineLogin() }
             var claudeLogins: [String: Allowance] = [:]
             for (claude, account) in signedInto {
                 claudeLogins[claude] = Allowance(account: account,
                                                  organization: logins[claude]?.organization ?? inUse[claude])
             }
+            if let commandLine { claudeLogins[Self.commandLineKey] = commandLine.allowance }
             var known = claudeLogins
             for account in accounts { known[account.id] = account.allowance }
             let allowances = Allowance.names(known)
@@ -1221,9 +1271,17 @@ final class UsagePoolController: ObservableObject {
             let configuration = PoolConfiguration(enabled: true, members: members, assignments: assignments,
                                                   holders: holders, first: first)
             let journal = PoolEnvironment.readJournal()
-            let wanted = !members.isEmpty || !journal.profiles.isEmpty
+            // Read before the relay is told anything: lines still in, or a
+            // Claude Code that read them before they came out, need it up.
+            let commandLineReading = CommandLineEnvironment.read()
+            let commandLineHeld = commandLineReading?.holding ?? self.commandLineHeld
+            let wanted = !members.isEmpty || !journal.profiles.isEmpty || commandLineHeld
+                || CommandLineEnvironment.stillPointing()
             let paused = keyShut && !members.isEmpty
             var (status, problem) = self.deliver(configuration, wanted: wanted, complete: !keyShut)
+            let commandLineState = Self.settleCommandLine(wanted: wantsCommandLine, relayReady: status != nil,
+                                                          reading: commandLineReading)
+            self.commandLineHeld = CommandLineEnvironment.read()?.holding ?? commandLineHeld
 
             var environment: [String: ClaudeCodeEnvironment.State] = [:]
             if let key, wanted {
@@ -1255,6 +1313,8 @@ final class UsagePoolController: ObservableObject {
                 self.learnAccounts(claudeLogins)
                 // Only what changed: every assignment redraws whatever is
                 // watching, and most passes change nothing.
+                if self.commandLine != commandLine { self.commandLine = commandLine }
+                if self.commandLineState != commandLineState { self.commandLineState = commandLineState }
                 if self.lending != lending { self.lending = lending }
                 if self.lendingPaused != paused { self.lendingPaused = paused }
                 if self.status != status { self.status = status }
@@ -1299,6 +1359,65 @@ final class UsagePoolController: ObservableObject {
             return (.signedOut, [], nil, nil)
         } catch {
             return (.unreadable, [], nil, nil)
+        }
+    }
+
+    /// Read again at most every 25 seconds, since each read starts a process;
+    /// a read that fails keeps the last token found for ten minutes. Nothing
+    /// is lent: the command line only borrows. On `queue`.
+    private func commandLineLogin(now: Date = Date()) -> Login {
+        let kept = lastCommandLineToken
+        var token: CommandLineLogin.Token
+        if let kept, now.timeIntervalSince(kept.at) < 25, !Self.expiring(kept.token, now: now) {
+            token = kept.token
+        } else {
+            token = CommandLineLogin.token()
+            if token == .unreadable, let kept, case .found = kept.token, now.timeIntervalSince(kept.at) < 600 {
+                token = kept.token
+            } else {
+                lastCommandLineToken = (token, now)
+            }
+        }
+        switch token {
+        case .found(let digest, let expires):
+            return ((expires ?? .distantFuture) > now ? .ready : .expired, [digest], nil, nil)
+        case .signedOut:
+            return (.signedOut, [], nil, nil)
+        case .unreadable:
+            return (.unreadable, [], nil, nil)
+        }
+    }
+
+    /// Around the time Claude Code replaces it; a token long expired is one
+    /// nothing is running to renew, and is read at the usual pace.
+    private static func expiring(_ token: CommandLineLogin.Token, now: Date) -> Bool {
+        guard case .found(_, let expires?) = token else { return false }
+        return (-60..<120).contains(expires.timeIntervalSince(now))
+    }
+
+    /// The lines go in only while the relay answers, and come out the moment
+    /// they are not wanted or it does not: a command line pointed at a relay
+    /// that is not there cannot reach the service at all.
+    static func settleCommandLine(wanted: Bool, relayReady: Bool,
+                                  reading: CommandLineEnvironment.Reading?) -> CommandLineState {
+        guard wanted else {
+            if reading?.holding != false { CommandLineEnvironment.takeOut() }
+            return .off
+        }
+        guard let reading else { return .unreadable }
+        if let name = reading.conflict {
+            if reading.holding { CommandLineEnvironment.takeOut() }
+            return .conflict(name)
+        }
+        guard relayReady else {
+            if reading.holding { CommandLineEnvironment.takeOut() }
+            return .waiting
+        }
+        switch CommandLineEnvironment.putIn() {
+        case .written, .unchanged:
+            return .on
+        case .refused:
+            return CommandLineEnvironment.read().flatMap { $0.conflict.map(CommandLineState.conflict) } ?? .unreadable
         }
     }
 

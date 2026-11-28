@@ -18,6 +18,7 @@ enum ControlSurface {
     static let dropdown = "dropdown"
     static let window = "window"
     static let settings = "settings"
+    static let conversations = "conversations"
 }
 
 private struct SurfaceKey: EnvironmentKey { static let defaultValue = "" }

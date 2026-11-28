@@ -63,6 +63,11 @@ profile of its own. Sign in once and it stays signed in.
 next one in your order, in the same conversation. Only the answers move; your
 chats and files stay where they are.
 
+**Claude Code CLI too.** Claude Code run from a terminal, an editor or an app
+like T3 Code can draw on the same accounts. A second menu bar item lists recent
+conversations, from Claude and from the command line, with the account each is
+using, and moves one to another of its own accounts from its next message.
+
 **Usage at a glance.** Every account's five-hour and weekly usage in the menu
 bar or taskbar, and which one is answering the chat in front of you.
 
@@ -80,12 +85,14 @@ typed wherever your cursor is.
   <img src="docs/images/04-accounts.png" width="520" alt="The Accounts page, with the order accounts are used in and Auto-start beside each">
 </p>
 
-<p align="center"><sub>Shared usage needs macOS 15 on the Mac. Auto-start and dictation are on the Mac for now.</sub></p>
+<p align="center"><sub>Shared usage needs macOS 15 on the Mac. Auto-start, dictation and Claude Code CLI are on the Mac for now.</sub></p>
 
 ## Privacy
 
 Graft borrows each Claude's login rather than copying it, and its tokens go to
-Anthropic alone. Dictation listens only while you hold or have double-tapped its
+Anthropic alone. While Claude Code CLI draws on other accounts, Graft adds two
+lines to Claude Code's settings, takes them out when it quits, and reads the
+command line's login only to recognise its requests. Dictation listens only while you hold or have double-tapped its
 key; what it hears goes to Anthropic to be written down, with the login of a
 Claude you are signed in to. Graft never keeps the sound, and keeps the words
 only if you turn on its history, which stays on your Mac and is deleted when you
