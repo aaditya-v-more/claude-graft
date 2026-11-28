@@ -15,8 +15,8 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://graft.aadityamore.com/">
 <meta property="og:image" content="https://graft.aadityamore.com/images/00-shared-usage.png">
-<meta property="og:image:width" content="1640">
-<meta property="og:image:height" content="1120">
+<meta property="og:image:width" content="820">
+<meta property="og:image:height" content="560">
 <meta property="og:image:alt" content="Claude Graft on macOS showing three Claude accounts and their shared usage">
 <meta property="og:site_name" content="Claude Graft">
 <meta property="og:locale" content="en_US">
@@ -51,6 +51,7 @@
         "Run multiple Claude Desktop accounts at the same time, each signed in on a profile of its own",
         "Share usage, so Claude Code carries on with another account when one hits its limit",
         "See each account's five-hour and weekly usage in the Mac menu bar or the Windows taskbar flyout",
+        "Open each account's five-hour window automatically on the Mac, as soon as the last one closes or at set times of day",
         "Artifacts, projects and chats from every account in one place",
         "Dictate into any app on the Mac with Claude's dictation: hold a key, speak, and the words are typed where the cursor is"
       ],
@@ -87,6 +88,11 @@
           "@type": "Question",
           "name": "What happens when Claude Code hits its usage limit?",
           "acceptedAnswer": { "@type": "Answer", "text": "Add your other accounts under Shared usage. When the account answering is nearly out of its five hours or its week, Claude Code carries on with one that has room, in the same Claude and the same conversation. You can also pick the account yourself. On Mac, sharing needs macOS 15 or later." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Claude Graft start my five-hour window for me?",
+          "acceptedAnswer": { "@type": "Answer", "text": "On Mac, yes. Turn on Auto-start for an account and its next five-hour window opens as soon as the last one closes. Under Accounts you can give it times of day instead, and a window opens at each of them. Start Session opens one whenever you like." }
         },
         {
           "@type": "Question",
@@ -425,7 +431,7 @@ p:last-child { margin-bottom: 0; }
 }
 .scene .win img { display: block; width: 100%; height: auto; }
 .scene .pop {
-  position: absolute; top: calc(25 * var(--u)); right: calc(118 * var(--u)); width: calc(346 * var(--u));
+  position: absolute; top: calc(25 * var(--u)); right: calc(118 * var(--u)); width: calc(320 * var(--u));
   filter: drop-shadow(0 calc(18 * var(--u)) calc(30 * var(--u)) rgba(0, 0, 0, .5));
   transition: left .25s ease;
 }
@@ -623,7 +629,7 @@ section.sec { padding: clamp(4.5rem, 10vw, 8rem) 0; position: relative; }
 }
 .point .pi svg.i { width: 20px; height: 20px; }
 .point p { color: var(--ink-soft); font-size: .97rem; }
-.drop-shot { position: relative; justify-self: center; width: min(100%, 346px); }
+.drop-shot { position: relative; justify-self: center; width: min(100%, 320px); }
 .drop-shot img { display: block; width: 100%; filter: drop-shadow(0 30px 50px rgba(0, 0, 0, .6)); }
 .drop-shot figcaption { margin-top: 1rem; text-align: center; color: var(--ink-faint); font-size: .88rem; }
 
@@ -853,6 +859,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
     <nav class="nav-links" aria-label="Sections">
       <a href="#shared">Shared usage</a>
       <a href="#menu-bar">Usage display</a>
+      <a href="#accounts">Accounts</a>
       <a href="#claudes">Shortcuts</a>
       <a href="#everything">Artifacts</a>
       <a href="#dictation">Dictation</a>
@@ -920,9 +927,9 @@ html.js .reveal.in { opacity: 1; transform: none; }
         </div>
       </div>
       <picture class="win">
-        <img src="shots/claude-dark.webp" width="1640" height="1120" alt="Claude Graft's window, with a Claude drawing on Claude 2 and another account under Shared usage" fetchpriority="high">
+        <img src="shots/claude-dark.webp" width="820" height="560" alt="Claude Graft's window, with a Claude drawing on Claude 2 and another account under Shared usage" fetchpriority="high">
       </picture>
-      <div class="pop" data-pop><img src="shots/dropdown.webp" width="692" height="1242" alt="Claude Graft's menu bar dropdown, with each account's five-hour and weekly usage"></div>
+      <div class="pop" data-pop><img src="shots/dropdown.webp" width="320" height="484" alt="Claude Graft's menu bar dropdown listed by Claude, with each account's five-hour, weekly and Fable usage and an Auto-start switch"></div>
       <div class="mini-dock" aria-hidden="true">
         <span class="on"><img src="assets/presets/original.webp" alt=""></span>
         <span class="on"><img src="assets/presets/blue.webp" alt=""></span>
@@ -983,12 +990,12 @@ html.js .reveal.in { opacity: 1; transform: none; }
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-gauge"/></svg></span>
         <h3>Picks the account with room</h3>
-        <p>One under 98% of its five hours and 99% of its week, and the soonest weekly reset first.</p>
+        <p>The first in your order that is under 98% of its five hours and 99% of its week. Left alone, the soonest weekly reset goes first.</p>
       </div>
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-pin"/></svg></span>
         <h3>Keeps a conversation where it is</h3>
-        <p>A conversation stays with the account answering it while its cache lives, so nothing cached is spent twice.</p>
+        <p>A conversation stays on the account it started on until that account runs out, so it keeps its cache and reasoning from turn to turn.</p>
       </div>
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-hand"/></svg></span>
@@ -1066,9 +1073,34 @@ html.js .reveal.in { opacity: 1; transform: none; }
         </div>
       </div>
       <figure class="drop-shot reveal">
-        <img src="shots/dropdown.webp" width="692" height="1242" loading="lazy" decoding="async"
-             alt="Graft's dropdown: Claude Desktop is up to date, and Claude and Claude 2 each show five-hour and weekly usage with their reset times, Start Session and Open buttons, then switches for Open at Login, Show in Menu Bar and the Claude in front.">
-        <figcaption>Every account's five-hour and weekly usage, kept current while its Claude is closed.</figcaption>
+        <img src="shots/dropdown-by-claude.webp" width="320" height="770" loading="lazy" decoding="async"
+             alt="Graft's dropdown with By account and By Claude at the top, listed by Claude: Claude, Claude 2 and Claude 3 each with the accounts they draw on, every account's five-hour, weekly and Fable usage with Auto-start beside it, and below them three Claude Code conversations, each with the account answering it.">
+        <figcaption>Every account's five-hour, weekly and Fable usage, by Claude or by account, kept current while its Claude is closed.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="sec band" id="accounts">
+  <div class="wrap split">
+    <div class="copy-col reveal">
+      <p class="kicker">Accounts on the Mac</p>
+      <h2>Your five hours, <em>on your schedule.</em></h2>
+      <p class="lead">Every account has a page of its own: what it has used and when its windows reset,
+      which Claudes draw on it, and when its login runs out, with Sign In Again beside one that has.</p>
+      <p>Turn on Auto-start and an account's next five-hour window opens as soon as the last one closes,
+      so it is already running down when you sit down to work. Or give it times of day, and a window opens
+      at each of them, if none is open then, and at no other time.</p>
+      <p>The same page sets the order Shared usage spends your accounts in. Move any of them up or down,
+      or leave the one whose week ends soonest first.</p>
+    </div>
+    <div class="visual reveal">
+      <figure class="shot">
+        <picture>
+          <source srcset="shots/accounts-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="shots/accounts-light.webp" width="820" height="560" loading="lazy" decoding="async"
+               alt="Graft's Accounts page: three accounts in the order they are used, each with its week's usage and an Auto-start switch, and below them one account's five-hour and weekly usage, the Claudes that use it, when its login lasts until, and Sign In Again.">
+        </picture>
       </figure>
     </div>
   </div>
@@ -1105,7 +1137,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
           <figure class="shot">
             <picture>
               <source srcset="shots/claude-2-dark.webp" media="(prefers-color-scheme: dark)">
-              <img src="shots/claude-2-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+              <img src="shots/claude-2-light.webp" width="820" height="560" loading="lazy" decoding="async"
                    alt="Graft's window with Claude 2 selected: it reads Main Claude's chats, shared both ways, shows its plan usage, and draws on Claude and another account under Shared usage.">
             </picture>
           </figure>
@@ -1114,7 +1146,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
           <figure class="shot">
             <picture>
               <source srcset="shots/new-claude-dark.webp" media="(prefers-color-scheme: dark)">
-              <img src="shots/new-claude-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+              <img src="shots/new-claude-light.webp" width="820" height="560" loading="lazy" decoding="async"
                    alt="A new Claude named Claude 3, set to read its own chats, with a Create Shortcut button.">
             </picture>
           </figure>
@@ -1143,19 +1175,19 @@ html.js .reveal.in { opacity: 1; transform: none; }
         <figure class="shot">
           <picture>
             <source srcset="shots/artifacts-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="shots/artifacts-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+            <img src="shots/artifacts-light.webp" width="820" height="560" loading="lazy" decoding="async"
                  alt="The Artifacts pane listing artifacts from two accounts, each with controls for who can open it, sharing, copying its link, opening it and more.">
           </picture>
         </figure>
         <p class="cap">Open any artifact, copy its link, make it private or public, rename, duplicate or delete it,
         and export it as Markdown, PDF, Word or page source. Share one with a group you keep in Graft, each
-        person as a viewer, commenter or editor.</p>
+        person as a viewer, commenter or editor. An address in more than one organization picks which one to show.</p>
       </div>
       <div class="panel" role="tabpanel" id="p-proj" aria-labelledby="t-proj" hidden>
         <figure class="shot">
           <picture>
             <source srcset="shots/projects-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="shots/projects-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+            <img src="shots/projects-light.webp" width="820" height="560" loading="lazy" decoding="async"
                  alt="The Projects pane listing projects from two accounts, with a filter and a button to open each one.">
           </picture>
         </figure>
@@ -1165,7 +1197,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
         <figure class="shot">
           <picture>
             <source srcset="shots/search-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="shots/search-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+            <img src="shots/search-light.webp" width="820" height="560" loading="lazy" decoding="async"
                  alt="Search Chats with results from two accounts: chats, a Claude Code session on this Mac, and one gone from claude.ai.">
           </picture>
         </figure>
@@ -1264,6 +1296,12 @@ html.js .reveal.in { opacity: 1; transform: none; }
         <p>Add your other accounts under Shared usage. When the account answering is nearly out of its
         five hours or its week, Claude Code carries on with one that has room, in the same Claude and the
         same conversation. You can also pick the account yourself. On Mac, sharing needs macOS 15 or later.</p>
+      </div>
+      <div class="qa reveal">
+        <h3>Can Claude Graft start my five-hour window for me?</h3>
+        <p>On Mac, yes. Turn on Auto-start for an account and its next five-hour window opens as soon as the
+        last one closes. Under Accounts you can give it times of day instead, and a window opens at each of
+        them. Start Session opens one whenever you like.</p>
       </div>
       <div class="qa reveal">
         <h3>Does it share usage for chats too, or only Claude Code?</h3>
