@@ -83,6 +83,18 @@ wanted. The switch is gone and the app sends no `ownFirst`. The relay and
 still exercises; a relay that is told nothing goes by the order. It shipped in
 no release.
 
+**A reset the relay ranks by is the service's, never a guess.** A Claude's own
+record, `plan-usage-history.json`, has no reset in it: `Graft.usage` works one
+out as a week after the last drop it happened to sample, days late at worst.
+When that record was newer than the last answer from the usage endpoint it was
+shown instead, guess and all, and handed to the relay with the newer time, so
+the guess replaced the real reset there until the endpoint was asked again. On
+28 November 2026 a Claude just opened read 5 December for a week ending on 29
+November, the other read 3 December for the 30th, and an Opus conversation
+begun half a minute later started on the wrong one of the two. The figures of
+the newer record still stand, but its resets are the ones the service last
+named while they are still ahead of the sample (`UsageMonitor.keepingResets`).
+
 **A side chat begins where its conversation is answered.** Asked for on 26
 November 2026. A question asked with `/btw` is a session of its own, so the
 relay took it for a new conversation and sent it by the rules above, though its

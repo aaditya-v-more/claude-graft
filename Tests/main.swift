@@ -2537,6 +2537,24 @@ do {
     check(!UsageMonitor.prefersLocal(liveFetched: fetched, localSampled: nil),
           "and no record at all leaves the live answer standing")
 
+    // That record guesses its resets from when it sampled; the service's stand.
+    let said = UsageAPI.Reading(fiveHour: 10, week: 40, fiveHourReset: fetched.addingTimeInterval(3_600),
+                                weekReset: fetched.addingTimeInterval(86_400), fable: 7,
+                                fableReset: fetched.addingTimeInterval(86_400))
+    let own = Graft.Usage(fiveHour: 12, week: 41, organization: "org", sampled: fetched.addingTimeInterval(30),
+                          fiveHourReset: nil, weekReset: fetched.addingTimeInterval(6 * 86_400))
+    let kept = UsageMonitor.keepingResets(of: said, in: own)
+    check(kept.week == 41 && kept.fiveHour == 12 && kept.sampled == own.sampled,
+          "a newer record of the profile's own keeps its figures")
+    check(kept.weekReset == said.weekReset && kept.fiveHourReset == said.fiveHourReset,
+          "and takes its resets from what the service last said, not from when it happened to sample")
+    check(kept.fable == 7 && kept.fableReset == said.fableReset,
+          "with the one model's week it never records")
+    var later = own
+    later.sampled = fetched.addingTimeInterval(2 * 86_400)
+    check(UsageMonitor.keepingResets(of: said, in: later).weekReset == own.weekReset,
+          "a reset the service named that has since passed gives way to the record's own")
+
     // Switching to a Claude is switching to that account.
     let main = Graft.mainProfile
     let two = Graft.applicationSupport.appending(path: "Claude-2")
