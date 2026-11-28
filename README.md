@@ -93,10 +93,13 @@ turn it off.
 
 <br>
 
+<p align="center">
+  Made by <a href="https://aadityamore.com/">Aaditya More</a>, with thanks to
+  <a href="https://github.com/snowtyler">Tyler (snowtyler)</a> and
+  <a href="https://github.com/jamesql">James (jamesql)</a> for their help bringing Graft to Windows.
+</p>
+
 <p align="center"><sub>
-  Made by <a href="https://aadityamore.com/">Aaditya More</a>. Windows port by
-  <a href="https://github.com/snowtyler">Tyler</a>, with parts of
-  <a href="https://github.com/jamesql">James</a>'s.<br>
   <a href="https://github.com/aaditya-v-more/claude-graft/issues/new">Report a problem</a>
   &nbsp;·&nbsp;
   <a href="https://ko-fi.com/aadityavmore">Tip jar</a>
