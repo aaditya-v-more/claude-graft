@@ -61,7 +61,7 @@
 
 ### Usage and credentials — [notes/usage-and-credentials.md](../../notes/usage-and-credentials.md)
 
-- **A token goes to `api.anthropic.com` alone;** `platform.claude.com` sees only a pane sign-in's one-time code, and claude.ai sees only an artifact sign-in made in Graft's own window, which Graft never reads.
+- **Credentials are borrowed, never taken,** unless a feature absolutely requires taking them, and none does yet. Only the access token is decrypted; nothing is written back; a token goes to `api.anthropic.com` alone, `platform.claude.com` sees only a pane sign-in's one-time code, and claude.ai sees only an artifact sign-in made in Graft's own window, which Graft never reads.
 - **A borrowed token touches no cache:** it goes out through `UsageAPI.session`, ephemeral with no `URLCache`; nothing names `URLSession.shared`, and a launch empties its cache.
 - **The keychain is asked once, and only when asking is the way through** — `ClaudeCredentials.mayRaiseDialog`, made silent by `SecKeychainSetUserInteractionAllowed`. A pass told no asks no other profile (`UsageMonitor.prompting`), and Start Session's follow-up refresh asks nobody.
 - **A session starts on a press, or for an account with Auto-start on.** The suite fails on a caller beyond the three buttons and the pool's `startSession(account:)`, or one wired to `onAppear`, `onReceive` or a timer. `SessionStarter.startUnasked` has one caller, `AutoSessions.consider`, reached only by its own minute timer and a switch being turned on; it raises no dialog, and `due` and `next` say when.
