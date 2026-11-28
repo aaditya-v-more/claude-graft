@@ -131,11 +131,15 @@ conversations do not count toward the bar's figure for accounts spent.
 
 ## Checking it
 
-As of 29 November 2026 none of this has been built or run; it was written from
-Claude Code 2.1.332 and T3 Code (Beta) as installed. The suite covers the
-settings edits, the relay's reading of programs, the login parser and the
+It was written from Claude Code 2.1.332 and T3 Code (Beta) as installed. On 29
+November 2026 it built, and passed the suite, the relay suite and the layout
+suite in both languages, from a commit on a macOS 27 test Mac. The suite covers
+the settings edits, the relay's reading of programs, the login parser and the
 settle states, and `Tests/relay.py` gives its relays scratch settings with
-`--command-line-settings`, so a run never edits the real file. Still to check on
-a test Mac: a terminal `claude` borrowing through the relay, a T3 Code session,
-a Code tab in a profile that shares nothing still working with the lines in,
-the lines coming out on quit, and the conversations item.
+`--command-line-settings`, so a run never edits the real file. The layout suite
+opens the page and hosts the conversations item with a chat from Claude and one
+from the command line. What needs a signed-in Claude Code has not run yet: a
+terminal `claude` borrowing through the relay, a T3 Code session, a Code tab in
+a profile that shares nothing still working with the lines in, and the lines
+coming out on quit. That is
+[`Tests/manual/claude-code-cli.md`](../../Tests/manual/claude-code-cli.md).
