@@ -707,3 +707,7 @@
 "A conversation shows here once a Claude that draws on other accounts sends its first request." = "Разговор появится здесь, когда Claude, использующий другие аккаунты, отправит первый запрос.";
 "Just now" = "Только что";
 "Accounts %@ draws on" = "Аккаунты, которые использует %@";
+"Change Order…" = "Изменить порядок…";
+"Choose the order accounts are used in, on the Accounts page" = "Выбрать порядок использования аккаунтов на странице «Учётные записи»";
+"My order: the first account in the list with room answers" = "Свой порядок: отвечает первый аккаунт в списке, у которого есть место";
+"By weekly reset: the account whose week starts again soonest answers" = "По недельному сбросу: отвечает аккаунт, чья неделя начнётся заново раньше всех";

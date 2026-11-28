@@ -5,6 +5,8 @@ import SwiftUI
 /// T3 Code — drawing on other accounts the way a Claude's Code tab does. Every
 /// copy of it on this Mac shares one login, so this is one page, not one per app.
 struct CommandLineView: View {
+    /// Switches the window to another page, by its sidebar id.
+    var showPage: (UUID) -> Void = { _ in }
     @ObservedObject private var pool = Shared.usagePool
 
     private static let note = L10n.text("""
@@ -40,6 +42,23 @@ struct CommandLineView: View {
             SharedUsageSection(claude: UsagePoolController.commandLineKey)
 
             Section {
+                // The order is one for every Claude and the command line, so it
+                // is changed where it is kept rather than copied here.
+                LabeledContent {
+                    Button("Change Order…") { showPage(ContentView.accountsID) }
+                        .help("Choose the order accounts are used in, on the Accounts page")
+                        .identified("command-line.order.change")
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Order of use")
+                        Text(orderLine)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .spoken(L10n.text("Order of use"), value: orderLine)
+                    .identified("command-line.order")
+                }
                 Text("""
                     New sessions use these accounts as they start; one already running \
                     keeps what it started with. Move a conversation from the \
@@ -64,6 +83,13 @@ struct CommandLineView: View {
                 ?? L10n.format("Signed in as %@", email)
         }
         return L10n.text("Signed in")
+    }
+
+    /// In the words of the two choices the Accounts page offers.
+    private var orderLine: String {
+        pool.orderIsSet
+            ? L10n.text("My order: the first account in the list with room answers")
+            : L10n.text("By weekly reset: the account whose week starts again soonest answers")
     }
 
     @ViewBuilder

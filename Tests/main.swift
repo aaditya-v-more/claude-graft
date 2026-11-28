@@ -7466,6 +7466,9 @@ do {
     pool.removeLender(main, from: cli)
     pool.removeLender("second", from: cli)
     check(pool.sharing.lenders.isEmpty, "and given nothing it has no entry left either")
+    check(reading("CommandLineView.swift").contains("showPage(ContentView.accountsID)")
+            && reading("ContentView.swift").contains("CommandLineView(showPage: { selection = $0 })"),
+          "its page opens the Accounts page, where the order every account is used in is changed")
 
     func account(_ id: String, uuid: String?, sealed: String) -> PoolAccount {
         PoolAccount(id: id, accountUuid: uuid, email: "\(uuid ?? "x")@example.com", organizationName: nil,

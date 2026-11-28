@@ -707,3 +707,7 @@
 "A conversation shows here once a Claude that draws on other accounts sends its first request." = "A conversation shows here once a Claude that draws on other accounts sends its first request.";
 "Just now" = "Just now";
 "Accounts %@ draws on" = "Accounts %@ draws on";
+"Change Order…" = "Change Order…";
+"Choose the order accounts are used in, on the Accounts page" = "Choose the order accounts are used in, on the Accounts page";
+"My order: the first account in the list with room answers" = "My order: the first account in the list with room answers";
+"By weekly reset: the account whose week starts again soonest answers" = "By weekly reset: the account whose week starts again soonest answers";

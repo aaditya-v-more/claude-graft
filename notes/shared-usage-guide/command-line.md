@@ -5,7 +5,9 @@ starts it such as T3 Code — borrows like a Claude under the key `cli`. It has 
 profile: every such copy on the Mac reads one login and one settings file, so it
 is one page in the sidebar and one list of lenders, chosen with the section a
 Claude's page uses, pane sign-ins included. It only borrows; its token is never
-sent to the relay, so it lends to nobody.
+sent to the relay, so it lends to nobody. The order its lenders are tried in is
+the one every borrower shares, so the page names which of the two orders is in
+force and opens the Accounts page to change it rather than keeping one of its own.
 
 ## The route
 

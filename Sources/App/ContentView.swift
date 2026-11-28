@@ -142,7 +142,7 @@ struct ContentView: View {
         } else if selection == Self.guideID {
             GuideView()
         } else if selection == Self.commandLineID {
-            CommandLineView()
+            CommandLineView(showPage: { selection = $0 })
         } else if let selection, let index = store.shortcuts.firstIndex(where: { $0.id == selection }) {
             ShortcutDetail(shortcut: $store.shortcuts[index],
                            requestDelete: { requestDeletion(of: selection) })
