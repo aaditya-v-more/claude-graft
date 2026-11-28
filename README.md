@@ -75,9 +75,9 @@ typed wherever your cursor is.
 **Artifacts, projects and chats** from every account, in one place.
 
 <p align="center">
-  <img src="docs/images/03-dropdown.png" width="248" alt="The menu bar dropdown listed by Claude, with each account's five-hour, weekly and Fable usage">
+  <img src="docs/images/03-dropdown.png" width="236" alt="The menu bar dropdown listed by Claude, with each account's five-hour, weekly and Fable usage">
   &nbsp;&nbsp;
-  <img src="docs/images/04-accounts.png" width="550" alt="The Accounts page, with the order accounts are used in and Auto-start beside each">
+  <img src="docs/images/04-accounts.png" width="520" alt="The Accounts page, with the order accounts are used in and Auto-start beside each">
 </p>
 
 <p align="center"><sub>Shared usage needs macOS 15 on the Mac. Auto-start and dictation are on the Mac for now.</sub></p>
