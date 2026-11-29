@@ -976,6 +976,10 @@ let item = hosted(ConversationsView(openMainWindow: { _ in }, chats: [
                              servedBy: commandLine, assigned: lentAccount.id,
                              choices: [commandLine, UsagePoolController.mainKey, lentAccount.id],
                              lastAt: now.addingTimeInterval(-300), passedOver: true),
+    UsagePoolController.Chat(id: "long-session", title: "Rework the settings import so a damaged file is set aside whole",
+                             claude: commandLine, servedBy: commandLine, assigned: nil,
+                             choices: [commandLine, UsagePoolController.mainKey],
+                             lastAt: now.addingTimeInterval(-600), passedOver: false),
 ]).environment(\.controlSurface, ControlSurface.conversations), title: "Conversations item check")
 let itemTree = checkAccessibility(item, surface: ControlSurface.conversations, "the conversations item")
 check(ConversationSource.allCases.allSatisfy {
@@ -989,6 +993,10 @@ check(element("conversations.conversation.terminal-session", in: itemTree)?.valu
       "and it says when the account chosen for it had no room")
 check(element("conversations.conversation.desktop-session", in: itemTree)?.value == L10n.format("in %@", "Claude"),
       "a conversation in Claude says which Claude it is in")
+let longTitle = element("conversations.conversation.long-session", in: itemTree)
+let longChip = element("conversations.conversation.long-session.account", in: itemTree)
+check((longTitle?.frame.maxX ?? 0) > (longChip?.frame.minX ?? .infinity),
+      "a long title runs on above its account's chip rather than stopping where the chip begins")
 check((item.contentView?.fittingSize.width ?? 0) <= 381,
       "the conversations item keeps to its width (\(Int(item.contentView?.fittingSize.width ?? 0)))")
 check((item.contentView?.fittingSize.height ?? 999) < 320,

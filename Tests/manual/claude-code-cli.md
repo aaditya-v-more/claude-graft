@@ -42,8 +42,11 @@ this case starts. Run each `claude` in a new, empty scratch folder.
    Expect: the answer arrives from Test A's own account, with no error about a
    proxy or a certificate, although Test A shares nothing.
 6. Where T3 Code is installed, start a Claude session in it and send
-   `Reply with the word ready.`
-   Expect: the answer arrives, and the conversation is listed under CLI.
+   `Reply with the word ready.` If its Providers page says `claude` was not
+   found on PATH, first give Claude's Binary path there the full path to
+   `claude`.
+   Expect: the answer arrives, and the conversation is listed under CLI once,
+   by the name T3 Code gives the thread, with no untitled row beside it.
 7. Leave the step 3 `claude` running. Quit Graft from Quit in its dropdown.
    Expect: `diff ~/claude-settings-before.json ~/.claude/settings.json` prints
    nothing; a file Graft made is left holding `{}`. The step 3 session still

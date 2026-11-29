@@ -8128,6 +8128,24 @@ do {
     check(first.filed["s-deleted"]?.title == "Throwaway",
           "a stash beside the store is not read as a record")
 
+    // The command line keeps no records, so its transcripts say what it holds.
+    try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-terminal"}"# + "\n")
+        .write(to: projects.appending(path: "s-terminal.jsonl"), atomically: true, encoding: .utf8)
+    let terminalPool = UsagePoolController()
+    let fromCommandLine = ["s-terminal", "s-titling"].map {
+        PoolSession(id: $0, from: UsagePoolController.commandLineKey, servedBy: "main", lastAt: now, requests: 1,
+                    model: nil, passedOver: [])
+    }
+    let unrecorded = PoolSession(id: "s-unrecorded", from: "main", servedBy: "main", lastAt: now, requests: 1,
+                                 model: nil, passedOver: [])
+    let commandLine = terminalPool.lookUpRecords(fromCommandLine + [unrecorded], profiles: profiles, now: now)
+    check(commandLine.filed["s-terminal"]?.noTranscript == false,
+          "a conversation from the command line that kept a transcript is listed")
+    check(commandLine.filed["s-titling"]?.noTranscript == true,
+          "a call that kept none, as an app makes to name a thread, is no conversation to list")
+    check(commandLine.filed["s-unrecorded"]?.noTranscript == false,
+          "and a conversation in Claude is not judged by its transcript")
+
     gone(mainProfile, "r-deleted")
     gone(mainProfile, "r-mirrored")
     let second = pool.lookUpRecords(sessions, profiles: profiles, now: now)

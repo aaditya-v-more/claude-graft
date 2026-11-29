@@ -273,35 +273,39 @@ private struct ConversationRow: View {
 
     var body: some View {
         let title = chat.title ?? L10n.text("Untitled conversation")
-        HStack(alignment: .center, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                icon
-                    .frame(width: 18, height: 18)
-                    .padding(.top, 1)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+        // Each line pairs with its own neighbour, so the title gives way only
+        // to the time and not to a chip that names a long account.
+        HStack(alignment: .top, spacing: 10) {
+            icon
+                .frame(width: 18, height: 18)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title)
                         .fontWeight(.medium)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(title)
+                        .spoken(title, value: detail)
+                        .identified("conversation.\(chat.id)")
+                    Spacer(minLength: 8)
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(Self.ago(chat.lastAt, now: context.date))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                HStack(alignment: .center, spacing: 8) {
                     Text(detail)
                         .font(.caption)
                         .foregroundStyle(chat.passedOver ? Color.orange : Color.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 8)
+                    AnsweringChip(chat: chat, title: title)
                 }
-            }
-            .spoken(title, value: detail)
-            .identified("conversation.\(chat.id)")
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 4) {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Text(Self.ago(chat.lastAt, now: context.date))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
-                AnsweringChip(chat: chat, title: title)
             }
         }
         .padding(.horizontal, 10)

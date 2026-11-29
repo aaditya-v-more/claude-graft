@@ -139,6 +139,7 @@ final class UsagePoolController: ObservableObject {
         var archived = false
         var gone = false
         var focusedAt: Date?
+        var noTranscript = false
     }
 
     /// The conversation Claude last brought on screen in one profile, read
@@ -1043,7 +1044,8 @@ final class UsagePoolController: ObservableObject {
     /// and the menu bar stops naming it; so has one in a Claude that no
     /// longer draws on anybody.
     private func isShown(_ session: PoolSession) -> Bool {
-        !lenders(of: session.from).isEmpty && filed[session.id].map { !$0.archived && !$0.gone } != false
+        !lenders(of: session.from).isEmpty
+            && filed[session.id].map { !$0.archived && !$0.gone && !$0.noTranscript } != false
     }
 
     private func chat(for session: PoolSession) -> Chat {
@@ -1626,6 +1628,9 @@ final class UsagePoolController: ObservableObject {
             if vanished { missing.insert(session) }
             filed.gone = markers.contains(session) || vanished && missingBefore.contains(session)
             if filed.title == nil { filed.title = transcriptTitle(session, now: now) }
+            // An app's call with persistence off, such as T3 Code naming a
+            // thread, keeps no transcript and is no conversation to come back to.
+            filed.noTranscript = from[session] == Self.commandLineKey && transcriptURLs[session] == nil
             found[session] = filed
         }
         if !unreadable { missingBefore = missing }
@@ -1643,6 +1648,7 @@ final class UsagePoolController: ObservableObject {
         if let known = transcriptURLs[session], fm.fileExists(atPath: known.path) {
             url = known
         } else {
+            transcriptURLs[session] = nil
             if let missed = transcriptMisses[session], now.timeIntervalSince(missed) < 60 { return nil }
             guard let found = Self.transcript(of: session) else {
                 transcriptMisses[session] = now

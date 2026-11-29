@@ -21,7 +21,9 @@ Desktop's; the variables a host-managed session drops from settings never
 include a proxy; and it hands its settings environment to the programs it
 starts. T3 Code (Beta) runs the Agent SDK 0.3.321, which passes
 `--setting-sources` only when an app names some, and T3 Code names none for its
-sessions, so user settings load there as in a terminal; the SDK's
+sessions, so user settings load there as in a terminal. It starts the `claude`
+its Providers page names, by default the one on the login shell's `PATH`, which
+a native install's `~/.local/bin` need not be on; the SDK's
 `claude-agent-sdk-darwin-arm64/claude` is named like every other copy. An
 address was ruled out for the reasons
 [Reaching Claude Code](../shared-usage.md#reaching-claude-code) gives.
@@ -113,7 +115,10 @@ item is never taken for the login. Without the file, exit 44 is signed out. A
 test Mac signed in over SSH on 29 November 2026 showed the cost of missing it:
 the page said Sharing and the terminal's requests reached the relay, but with no
 digest to know them by they went out on the command line's own account and
-showed in no list.
+showed in no list. The file does not last: a Claude Code started in the desktop
+session moves the login into the keychain and deletes it. There Claude's own
+Code tab did so at its first session; Graft went on knowing the command line,
+and a `claude` run over SSH afterwards found no login.
 
 The account, address and organization come from `oauthAccount` in
 `~/.claude.json`. The command line's own five-hour and weekly figures come from
@@ -128,6 +133,11 @@ under All, Desktop or CLI, each row with its Claude or the command line, the
 account answering it, and a menu of its Claude's own accounts: a conversation
 moves only within what its Claude draws on, from its next request. While the
 item is reachable the first item leaves out its Shared chats section.
+
+A command line session that left no transcript is not listed. T3 Code names
+each thread with a second call run with persistence off, and listed, that call
+was an untitled row beside every thread. Each row pairs its title with the time
+and its Claude with the chip, so a long account name never cuts the title short.
 
 ## Limits
 
@@ -150,8 +160,14 @@ the settings edits, the relay's reading of programs, the login parser and the
 settle states, and `Tests/relay.py` gives its relays scratch settings with
 `--command-line-settings`, so a run never edits the real file. The layout suite
 opens the page and hosts the conversations item with a chat from Claude and one
-from the command line. What needs a signed-in Claude Code has not run yet: a
-terminal `claude` borrowing through the relay, a T3 Code session, a Code tab in
-a profile that shares nothing still working with the lines in, and the lines
-coming out on quit. That is
-[`Tests/manual/claude-code-cli.md`](../../Tests/manual/claude-code-cli.md).
+from the command line.
+
+The signed-in case,
+[`Tests/manual/claude-code-cli.md`](../../Tests/manual/claude-code-cli.md),
+passed the same day on that Mac with T3 Code 0.1.11. A terminal `claude` was
+answered by the lending Claude and, moved, by its own account from the next
+message; Claude's own Code tab kept working with the lines in; a T3 Code thread
+was answered and listed under CLI; quitting put the file back as it was while
+running sessions still answered; and with the lender removed the relay left
+within seconds. Test A could not be set up for want of disk space, so a Code tab
+in a profile that shares nothing is still to be seen.
