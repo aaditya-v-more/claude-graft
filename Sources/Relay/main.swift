@@ -36,6 +36,9 @@ final class Relay {
     private var watch: DispatchSourceTimer?
     private var missing = 0
     private var remembered: PoolEnvironment.Journal?
+    /// The last time the command line's settings were seen holding the
+    /// lines: a Claude Code started before then may still point here.
+    private var commandLineSeen: Date?
 
     init(options: Options) {
         self.options = options
@@ -185,6 +188,11 @@ final class Relay {
                 // Kept for the zap that follows an uninstall, which takes the
                 // journal with it while the Claudes it describes are still open.
                 if let journal = PoolEnvironment.journalOnDisk() { self.remembered = journal }
+                if CommandLineEnvironment.read()?.holding == true {
+                    self.commandLineSeen = Date()
+                } else if let out = CommandLineEnvironment.takenOut(), out > (self.commandLineSeen ?? .distantPast) {
+                    self.commandLineSeen = out
+                }
                 return
             }
             self.missing += 1
@@ -193,7 +201,9 @@ final class Relay {
                 Task { await self.state.configure(PoolConfiguration(enabled: false, members: [])) }
             }
             let left = PoolEnvironment.takeOutLines(self.remembered, running: Graft.isRunning(profile:))
-            guard left.isEmpty else { return }
+            if CommandLineEnvironment.takeOut() == .written { self.commandLineSeen = Date() }
+            let pointing = self.commandLineSeen.map(PoolPeer.claudeCodeStarted(before:)) ?? false
+            guard left.isEmpty, !pointing else { return }
             Task {
                 guard await self.state.inFlight == 0 else { return }
                 self.control?.stop()
@@ -296,10 +306,14 @@ final class Relay {
     private func trusts(_ connection: NWConnection) -> Bool {
         guard case .hostPort(_, let port) = connection.endpoint else { return true }
         let claude = options.claude ?? Graft.claudeApp.path + "/Contents/"
-        let programs = PoolPeer.holders(local: port.rawValue, remote: options.port)
-            .filter { $0 != getpid() }.map(PoolPeer.lineage(of:))
+        let certificate = UsagePool.certificateFile.path
+        let holders = PoolPeer.holders(local: port.rawValue, remote: options.port).filter { $0 != getpid() }
+        let programs = holders.map(PoolPeer.lineage(of:))
         guard let first = programs.first,
-              !programs.contains(where: { PoolPeer.isOpened($0) { $0.hasPrefix(claude) } }) else { return true }
+              !zip(holders, programs).contains(where: { pid, lineage in
+                  PoolPeer.isOpened(lineage) { $0.hasPrefix(claude) }
+                      && PoolPeer.trustsRelay(PoolPeer.startingEnvironment(of: pid), certificate: certificate)
+              }) else { return true }
         Diagnostics.note("relay left unopened", ["program": first.first.map { ($0 as NSString).lastPathComponent } ?? "?"])
         return false
     }
@@ -410,6 +424,8 @@ while let argument = arguments.next() {
         options.claude = arguments.next()
     case "--projects":
         if let path = arguments.next() { Graft.claudeProjectsOverride = URL(fileURLWithPath: path) }
+    case "--command-line-settings":
+        if let path = arguments.next() { CommandLineEnvironment.settingsFileOverride = URL(fileURLWithPath: path) }
     #endif
     case "--removal-check":
         if let value = arguments.next().flatMap(TimeInterval.init), value > 0 { options.removalCheck = value }

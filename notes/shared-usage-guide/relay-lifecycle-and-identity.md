@@ -109,8 +109,8 @@ executable of each of its parents. Claude Code is started by Claude's own
 up. A program it started meets the bundle two or more steps up and is passed
 through as bytes, logged as `relay left unopened`, unless it is the same
 executable as the one just below the bundle, which is Claude Code starting
-itself. A connection nobody can be found holding, or one not traced to Claude
-at all, is opened as before. Measured on the Mac Mini on 26 November 2026
+itself; the [command line](command-line.md) is read the same way. Anything else
+is opened as before. Measured on the Mac Mini on 26 November 2026
 against the real bundle path: `curl` run by a Code session reached the service
 and got its 404 with no authority, and `curl` started directly below the
 helper, where Claude Code sits, was still opened.

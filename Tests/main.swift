@@ -69,6 +69,8 @@ Installer.iconSourceOverride = stockPNG
 // would answer differently depending on whether somebody had Claude open while
 // the suite ran.
 Graft.runningClaudesOverride = { [] }
+// Claude Code's own settings take the relay's lines, so they are kept out of reach too.
+CommandLineEnvironment.settingsFileOverride = root.appending(path: "claude-settings.json")
 
 defer {
     Installer.iconSourceOverride = nil
@@ -7211,6 +7213,41 @@ do {
     check(opened([code, "/bin/zsh", code] + started), "unless it is Claude Code again")
     check(opened(["/usr/bin/curl", "/bin/zsh", "/sbin/launchd"]) && opened([]),
           "and one not traced to Claude at all is opened as it always was")
+    let terminal = ["/bin/zsh", "/usr/bin/login", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"]
+    let cask = "/opt/homebrew/Caskroom/claude-code@latest/2.1.332/claude"
+    let native = "/Users/x/.local/share/claude/versions/2.1.332"
+    let bundled = "/Applications/Editor.app/Contents/Resources/node_modules/"
+        + "@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"
+    check(opened([cask] + terminal) && opened([native] + terminal)
+            && opened([bundled, "/Applications/Editor.app/Contents/MacOS/Editor"]),
+          "Claude Code started from a terminal or by another app is opened, however it was installed")
+    check(!opened(["/usr/bin/curl", "/bin/zsh", cask] + terminal) && !opened(["/usr/bin/python3", native] + terminal),
+          "and a program it starts is passed through, as under Claude")
+    check(opened([native, "/bin/zsh", cask] + terminal), "unless that is Claude Code again")
+    check(!PoolPeer.isClaudeCode("/Applications/Claude.app/Contents/MacOS/Claude")
+            && !PoolPeer.isClaudeCode("/opt/homebrew/bin/node") && !PoolPeer.isClaudeCode("/Users/x/claude/notes"),
+          "Claude itself, node, and a folder that only sounds like Claude Code are not taken for it")
+    let relayCertificate = UsagePool.certificateFile.path
+    check(PoolPeer.trustsRelay(nil, certificate: relayCertificate) && PoolPeer.trustsRelay([:], certificate: relayCertificate)
+            && PoolPeer.trustsRelay(["NODE_EXTRA_CA_CERTS": relayCertificate], certificate: relayCertificate),
+          "Claude Code started with no certificate of its own, or with the relay's, takes the relay's from its settings")
+    check(!PoolPeer.trustsRelay(["NODE_EXTRA_CA_CERTS": "/Users/x/corporate.pem"], certificate: relayCertificate),
+          "and one started with another takes none from them, so it is passed through")
+    func kernelTable(_ arguments: [String], _ environment: [String]) -> [UInt8] {
+        var bytes = withUnsafeBytes(of: Int32(arguments.count).littleEndian) { Array($0) }
+        bytes += Array("/opt/homebrew/bin/claude".utf8) + [0, 0, 0, 0]
+        for text in arguments + environment { bytes += Array(text.utf8) + [0] }
+        return bytes + [0] + Array("executable_path=/opt/homebrew/bin/claude".utf8) + [0]
+    }
+    let table = kernelTable(["claude", "--resume"], ["HOME=/Users/x", "NODE_EXTRA_CA_CERTS=/certs/a=b.pem", "STRAY"])
+    check(PoolPeer.environment(inArguments: table) == ["HOME": "/Users/x", "NODE_EXTRA_CA_CERTS": "/certs/a=b.pem"],
+          "the environment a program started with is read past its path and arguments, up to the first gap")
+    check(PoolPeer.environment(inArguments: Array(table.prefix(30))) == nil && PoolPeer.environment(inArguments: []) == nil,
+          "and a table cut short says nothing rather than something wrong")
+    check(PoolPeer.startingEnvironment(of: getpid())?["PATH"] == ProcessInfo.processInfo.environment["PATH"],
+          "this process's own is read from the kernel")
+    check(!PoolPeer.claudeCodeStarted(before: Date(timeIntervalSince1970: 0)),
+          "and no Claude Code running began before there were any")
     let listening = socket(AF_INET, SOCK_STREAM, 0), calling = socket(AF_INET, SOCK_STREAM, 0)
     var loopback = sockaddr_in()
     loopback.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -7249,6 +7286,182 @@ do {
     check(UsagePool.certificateFile.path.hasSuffix("ClaudeGraft/pool/relay-ca.pem"),
           "which is kept with Graft's state")
 
+    // Claude Code run outside Claude reads the same two lines from its own settings.
+    let settings = root.appending(path: "home/.claude/settings.json")
+    CommandLineEnvironment.settingsFileOverride = settings
+    func settingsText() -> String { (try? String(contentsOf: settings, encoding: .utf8)) ?? "" }
+    func lay(_ text: String) { try! Data(text.utf8).write(to: settings) }
+    let proxy = PoolEnvironment.proxyValue, authority = PoolEnvironment.certificateValue
+    check(CommandLineEnvironment.read() == .empty && CommandLineEnvironment.takeOut() == .unchanged
+            && !fm.fileExists(atPath: settings.path),
+          "a Mac where Claude Code was never set up has no settings, and taking the lines out makes none")
+    check(CommandLineEnvironment.putIn() == .written && settingsText() == """
+        {
+          "env": {
+            "HTTPS_PROXY": "\(proxy)",
+            "NODE_EXTRA_CA_CERTS": "\(authority)"
+          }
+        }
+
+        """,
+          "putting them in makes the folder and the file, holding the two lines alone")
+    check(CommandLineEnvironment.read() == CommandLineEnvironment.Reading(holding: true, complete: true, conflict: nil)
+            && CommandLineEnvironment.putIn() == .unchanged,
+          "and lines already in place are not written again")
+    lay("""
+        {
+          "spinnerTipsEnabled": false,
+          "env": {
+            "DISABLE_TELEMETRY": "1",
+            "HTTPS_PROXY": "\(proxy)"
+          },
+          "permissions": {"allow": ["Bash(ls:*)"], "deny": []},
+          "note": "caf\\u00e9",
+          "cleanupPeriodDays": 30
+        }
+        """)
+    check(CommandLineEnvironment.read() == CommandLineEnvironment.Reading(holding: true, complete: false, conflict: nil),
+          "one line of the two is read as Graft's, and not yet enough")
+    let others = """
+          "permissions": {
+            "allow": [
+              "Bash(ls:*)"
+            ],
+            "deny": []
+          },
+          "note": "caf\\u00e9",
+          "cleanupPeriodDays": 30
+        }
+        """
+    check(CommandLineEnvironment.putIn() == .written && settingsText() == """
+        {
+          "spinnerTipsEnabled": false,
+          "env": {
+            "DISABLE_TELEMETRY": "1",
+            "HTTPS_PROXY": "\(proxy)",
+            "NODE_EXTRA_CA_CERTS": "\(authority)"
+          },
+
+        """ + others,
+          "both go in beside the person's own, and every other setting keeps its place and its text")
+    check(CommandLineEnvironment.takeOut() == .written && settingsText() == """
+        {
+          "spinnerTipsEnabled": false,
+          "env": {
+            "DISABLE_TELEMETRY": "1"
+          },
+
+        """ + others,
+          "and taking them out leaves the person's own")
+    lay("{\"spinnerTipsEnabled\": false}\n")
+    CommandLineEnvironment.putIn()
+    CommandLineEnvironment.takeOut()
+    check(settingsText() == "{\n  \"spinnerTipsEnabled\": false\n}\n", "a block left empty goes with them")
+
+    let theirs = "{\"env\": {\"https_proxy\": \"http://proxy.example.com:8080\"}}"
+    lay(theirs)
+    check(CommandLineEnvironment.read()?.conflict == PoolEnvironment.proxyName
+            && CommandLineEnvironment.putIn() == .refused && settingsText() == theirs,
+          "a proxy of the person's own, in either spelling, is left alone and nothing goes in beside it")
+    lay("{\"env\": {\"HTTPS_PROXY\": \"\(proxy)\", \"NODE_EXTRA_CA_CERTS\": \"/Users/x/corporate.pem\"}}")
+    let mixed = CommandLineEnvironment.read()
+    check(mixed?.conflict == PoolEnvironment.certificateName && mixed?.holding == true,
+          "a certificate of the person's own beside Graft's proxy is read as both")
+    check(UsagePoolController.settleCommandLine(wanted: true, relayReady: true, reading: mixed)
+            == .conflict(PoolEnvironment.certificateName)
+            && settingsText() == "{\n  \"env\": {\n    \"NODE_EXTRA_CA_CERTS\": \"/Users/x/corporate.pem\"\n  }\n}",
+          "and the command line is not shared there, with Graft's own line taken back out")
+    let commented = "{\n  // mine\n  \"env\": {}\n}\n"
+    lay(commented)
+    check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
+            && CommandLineEnvironment.takeOut() == .refused && settingsText() == commented,
+          "a file with comments in it, which a strict reader refuses, is never rewritten")
+    lay("{\"env\": \"HTTPS_PROXY\"}")
+    check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
+            && UsagePoolController.settleCommandLine(wanted: true, relayReady: true, reading: nil) == .unreadable,
+          "nor one whose environment is not a block of names, which the page says it could not read")
+
+    lay("{}\n")
+    func settled(wanted: Bool, relayReady: Bool) -> UsagePoolController.CommandLineState {
+        UsagePoolController.settleCommandLine(wanted: wanted, relayReady: relayReady,
+                                              reading: CommandLineEnvironment.read())
+    }
+    check(settled(wanted: true, relayReady: false) == .waiting && CommandLineEnvironment.read() == .empty,
+          "while the relay is not answering the lines stay out, since a command line sent to it could reach nothing")
+    check(settled(wanted: true, relayReady: true) == .on && CommandLineEnvironment.read()?.complete == true,
+          "they go in once it answers")
+    check(settled(wanted: true, relayReady: false) == .waiting && CommandLineEnvironment.read() == .empty,
+          "and come out again the moment it stops")
+    CommandLineEnvironment.putIn()
+    check(settled(wanted: false, relayReady: true) == .off && CommandLineEnvironment.read() == .empty,
+          "or once the command line draws on nobody")
+
+    let dotfiles = root.appending(path: "dotfiles/claude-settings.json")
+    try? fm.createDirectory(at: dotfiles.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! Data("{}\n".utf8).write(to: dotfiles)
+    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dotfiles.path)
+    try? fm.removeItem(at: settings)
+    try! fm.createSymbolicLink(at: settings, withDestinationURL: dotfiles)
+    CommandLineEnvironment.putIn()
+    check((try? fm.destinationOfSymbolicLink(atPath: settings.path)) == dotfiles.path
+            && CommandLineEnvironment.read()?.complete == true
+            && ((try? fm.attributesOfItem(atPath: dotfiles.path))?[.posixPermissions] as? Int) == 0o600,
+          "a settings file kept as a link stays one, and the file it points at keeps its permissions")
+    try? fm.createDirectory(at: UsagePool.directory, withIntermediateDirectories: true)
+    try? fm.removeItem(at: CommandLineEnvironment.recordFile)
+    CommandLineEnvironment.takeOut(now: Date(timeIntervalSince1970: 1_000))
+    check(CommandLineEnvironment.takenOut() == Date(timeIntervalSince1970: 1_000),
+          "taking the lines out notes when, for any Claude Code that read them before then")
+    check(!CommandLineEnvironment.stillPointing() && CommandLineEnvironment.takenOut() == nil,
+          "and the note goes once nothing that old is running")
+    try? fm.removeItem(at: settings)
+    CommandLineEnvironment.settingsFileOverride = root.appending(path: "claude-settings.json")
+    check(CommandLineEnvironment.quoted("a \"b\" \\ c\n\u{01}") == "\"a \\\"b\\\" \\\\ c\\n\\u0001\""
+            && CommandLineEnvironment.decoded(CommandLineEnvironment.quoted("é ✓ \u{01}")) == "é ✓ \u{01}",
+          "a value is written as JSON.stringify writes it, and reads back as it was")
+
+    let secret = Data(("{\"claudeAiOauth\":{\"accessToken\":\"access-for-the-command-line\",\"refreshToken\":\"r\","
+        + "\"expiresAt\":1767225600000,\"scopes\":[\"user:inference\"]}}\n").utf8)
+    check(CommandLineLogin.token(in: secret) == .found(digest: UsagePool.digest("access-for-the-command-line"),
+                                                        expires: Date(timeIntervalSince1970: 1_767_225_600)),
+          "the command line's login is known by its token's digest alone, with when it runs out")
+    check(CommandLineLogin.token(in: Data("{\"claudeAiOauth\":{}}".utf8)) == nil
+            && CommandLineLogin.token(in: Data("not json".utf8)) == nil,
+          "and an item holding no token is no login")
+    let credentials = CommandLineLogin.credentialsFile
+    try! Data("{\"claudeAiOauth\":{\"accessToken\":\"kept-in-a-file\",\"expiresAt\":1767225600000}}".utf8)
+        .write(to: credentials)
+    check(CommandLineLogin.token(fromKeychain: (44, Data())) == .found(digest: UsagePool.digest("kept-in-a-file"),
+                                                                     expires: Date(timeIntervalSince1970: 1_767_225_600)),
+          "a login Claude Code kept in its file, with no keychain item, is read from the file")
+    check(CommandLineLogin.token(fromKeychain: (0, secret)) == CommandLineLogin.token(in: secret),
+          "and an item in the keychain wins over the file, as Claude Code reads them")
+    check(CommandLineLogin.token(fromKeychain: (36, Data())) == .unreadable
+            && CommandLineLogin.token(fromKeychain: nil) == .unreadable,
+          "a keychain that cannot be read decides nothing, whatever the file holds")
+    try? fm.removeItem(at: credentials)
+    check(CommandLineLogin.token(fromKeychain: (44, Data())) == .signedOut,
+          "with neither an item nor a file, the command line is signed out")
+    let commandLineConfig = root.appending(path: "home/.claude.json")
+    Graft.claudeConfigFileOverride = commandLineConfig
+    try! JSONSerialization.data(withJSONObject: ["oauthAccount": [
+        "accountUuid": "cli-account", "organizationUuid": "cli-org",
+        "emailAddress": "cli@example.com", "organizationName": "Team",
+    ]]).write(to: commandLineConfig)
+    check(CommandLineLogin.account() == CommandLineLogin.Account(account: "cli-account", organization: "cli-org",
+                                                                 email: "cli@example.com", organizationName: "Team"),
+          "its account is read off its own config, with the address and organization it shows")
+    try! Data("{}".utf8).write(to: commandLineConfig)
+    check(CommandLineLogin.account() == nil, "and a command line never signed in has none")
+    Graft.claudeConfigFileOverride = nil
+    check(CommandLineLogin.Account(account: "a", organization: "o", email: "cli@example.com",
+                                   organizationName: "Team").signedIn
+            == L10n.format("Signed in as %@ · %@", "cli@example.com", "Team")
+            && CommandLineLogin.Account(account: "a", organization: "o", email: "cli@example.com",
+                                        organizationName: "cli@example.com's Organization").signedIn
+            == L10n.format("Signed in as %@", "cli@example.com"),
+          "the page names a team the login works in, but not the organization a personal account is named after")
+
     let pool = UsagePoolController()
     let main = UsagePoolController.mainKey
     check(pool.sharing == UsageSharing() && pool.accounts.isEmpty,
@@ -7262,6 +7475,21 @@ do {
     check(pool.lenders(of: "second").isEmpty, "lending to a Claude does not make it a borrower")
     pool.removeLender("second", from: main)
     check(pool.sharing.lenders.isEmpty, "a Claude given nothing has no entry left")
+    let cli = UsagePoolController.commandLineKey
+    pool.addLender(main, to: cli)
+    pool.addLender("second", to: cli)
+    check(UsagePoolController().lenders(of: cli) == [main, "second"] && pool.borrowers(of: main) == [cli],
+          "the command line is given accounts to draw on like a Claude, and keeps them between launches")
+    let fromTerminal = UsagePoolController.Chat(id: "s", title: nil, claude: cli, servedBy: nil, assigned: nil,
+                                                choices: [], lastAt: now, passedOver: false)
+    check(pool.name(of: cli) == "Claude Code CLI" && UsagePoolController.isCommandLine(fromTerminal),
+          "it goes by that name, and a conversation of its own is known for one")
+    pool.removeLender(main, from: cli)
+    pool.removeLender("second", from: cli)
+    check(pool.sharing.lenders.isEmpty, "and given nothing it has no entry left either")
+    check(reading("CommandLineView.swift").contains("showPage(ContentView.accountsID)")
+            && reading("ContentView.swift").contains("CommandLineView(showPage: { selection = $0 })"),
+          "its page opens the Accounts page, where the order every account is used in is changed")
 
     func account(_ id: String, uuid: String?, sealed: String) -> PoolAccount {
         PoolAccount(id: id, accountUuid: uuid, email: "\(uuid ?? "x")@example.com", organizationName: nil,
@@ -7899,6 +8127,28 @@ do {
           "a conversation with no record yet takes its title from the transcript, quotes and dashes whole")
     check(first.filed["s-deleted"]?.title == "Throwaway",
           "a stash beside the store is not read as a record")
+
+    // The command line keeps no records, so its transcripts say what it holds.
+    try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-terminal"}"# + "\n")
+        .write(to: projects.appending(path: "s-terminal.jsonl"), atomically: true, encoding: .utf8)
+    let terminalPool = UsagePoolController()
+    try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-earlier"}"# + "\n")
+        .write(to: projects.appending(path: "s-earlier.jsonl"), atomically: true, encoding: .utf8)
+    let fromCommandLine = ["s-terminal", "s-titling", "s-earlier"].map {
+        PoolSession(id: $0, from: UsagePoolController.commandLineKey, servedBy: "main", lastAt: now, requests: 1,
+                    model: nil, passedOver: [])
+    }
+    let unrecorded = PoolSession(id: "s-unrecorded", from: "main", servedBy: "main", lastAt: now, requests: 1,
+                                 model: nil, passedOver: [])
+    let commandLine = terminalPool.lookUpRecords(fromCommandLine + [unrecorded], profiles: profiles, now: now)
+    check(commandLine.filed["s-terminal"]?.noTranscript == false,
+          "a conversation from the command line that kept a transcript is listed")
+    check(commandLine.filed["s-titling"]?.noTranscript == true,
+          "a call that kept none, as an app makes to name a thread, is no conversation to list")
+    check(commandLine.filed["s-unrecorded"]?.noTranscript == false,
+          "and a conversation in Claude is not judged by its transcript")
+    check(commandLine.filed["s-earlier"]?.noTranscript == false && commandLine.filed["s-earlier"]?.title == "Earlier",
+          "one resumed in a terminal from Claude's sidebar is found by its transcript and keeps its record's title")
 
     gone(mainProfile, "r-deleted")
     gone(mainProfile, "r-mirrored")

@@ -171,7 +171,8 @@ port = free_port()
 parent = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.strip()
 projects = os.path.join(work, "projects")
 args = [RELAY, "--support", support, "--port", str(port), "--socket", "r.sock",
-        "--upstream-loopback-port", str(upstream_port), "--claude", parent, "--projects", projects]
+        "--upstream-loopback-port", str(upstream_port), "--claude", parent, "--projects", projects,
+        "--command-line-settings", os.path.join(work, "settings.json")]
 relay = subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 socket_path = os.path.join(work, "r.sock")
 for _ in range(100):
@@ -1009,7 +1010,8 @@ with open(os.path.join(gone_pool, "environment.json"), "w") as f:
                             open_claude: {"wanted": True, "pooled": "pooled-2"}}}, f)
 still_open = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--user-data-dir=" + open_claude])
 gone_args = [copy, "--support", gone_support, "--port", str(free_port()), "--socket", "g.sock",
-             "--upstream-loopback-port", str(upstream_port), "--removal-check", "0.4"]
+             "--upstream-loopback-port", str(upstream_port), "--removal-check", "0.4",
+             "--command-line-settings", os.path.join(gone, "settings.json")]
 left = subprocess.Popen(gone_args, cwd=gone, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
 time.sleep(1.5)

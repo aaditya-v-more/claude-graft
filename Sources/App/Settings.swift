@@ -119,6 +119,7 @@ final class AppSettings: ObservableObject {
         static let dictationKey = "dictationKey"
         static let dictationCopies = "dictationCopies"
         static let dictationHistory = "dictationHistory"
+        static let conversations = "showConversationsItem"
     }
 
     private let defaults: UserDefaults
@@ -161,6 +162,12 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(usageByAccount, forKey: Key.usageByAccount) }
     }
 
+    /// On unless somebody turns it off. The item appears only while something
+    /// draws on another account, so nobody who shares nothing sees it at all.
+    @Published var showConversations: Bool {
+        didSet { defaults.set(showConversations, forKey: Key.conversations) }
+    }
+
     /// Off unless somebody turns it on: it listens for a key in every app and
     /// needs two permissions, which no update should ask of anybody.
     @Published var dictationEnabled: Bool {
@@ -199,6 +206,7 @@ final class AppSettings: ObservableObject {
         showFrontIcon = defaults.object(forKey: Key.frontIcon) as? Bool ?? true
         showFrontName = defaults.bool(forKey: Key.frontName)
         usageByAccount = defaults.object(forKey: Key.usageByAccount) as? Bool ?? true
+        showConversations = defaults.object(forKey: Key.conversations) as? Bool ?? true
         dictationEnabled = defaults.bool(forKey: Key.dictation)
         dictationKey = Int(DictationKey.key(code: defaults.object(forKey: Key.dictationKey) as? Int
             ?? Int(DictationKey.rightCommand.code)).code)
