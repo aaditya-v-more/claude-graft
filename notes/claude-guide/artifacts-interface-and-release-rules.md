@@ -81,6 +81,13 @@
 - **`release-notes/` stays out of the index;** they are fragments of the update dialog, not pages.
 - **The page is found by what it does:** the title and the one `<h1>` name Claude Graft and say "multiple Claude accounts", and every question in the `FAQPage` data is on the page word for word.
 
+### Token analytics — [notes/token-analytics.md](../../notes/token-analytics.md)
+
+- **An answer counts once, at its largest output,** keyed by its message and request ids across every transcript (`TokenTranscript.keep`, `TokenLedger.answers`).
+- **The account comes from Graft, never from a transcript's owner stamp:** shared usage's holder, then the record's account folder, then the command line's login for anything but a Claude (`TokenAttribution.account`). What none places stays unmatched.
+- **Transcripts are read when the page is shown or refreshed, off the main thread,** and only past where the last reading stopped.
+- **The API price comes from a table in the app;** nothing is fetched, and a model with no price is counted but not priced.
+
 ### Diagnostics and verification — [notes/diagnostics-and-verification.md](../../notes/diagnostics-and-verification.md)
 
 Each pass appends to `ClaudeGraft/diagnostics.log` and rewrites

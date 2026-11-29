@@ -45,6 +45,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/App/Links.swift" \
     "$ROOT/Sources/App/Dictation.swift" \
     "$ROOT/Sources/App/DictationHistory.swift" \
+    "$ROOT/Sources/App/TokenUsage.swift" \
     "$ROOT/Tests/main.swift" \
     -o "$BUILD/tests"
 

@@ -352,9 +352,10 @@ let pages = [
     Page(name: "settings", selection: ContentView.settingsID, profile: nil),
     Page(name: "guide", selection: ContentView.guideID, profile: nil),
     Page(name: "command-line", selection: ContentView.commandLineID, profile: nil),
+    Page(name: "analytics", selection: ContentView.analyticsID, profile: nil),
 ]
 let ownPages = [ContentView.accountsID, ContentView.dictationID, ContentView.settingsID, ContentView.guideID,
-                ContentView.commandLineID]
+                ContentView.commandLineID, ContentView.analyticsID]
 // The account signed in here, with figures of its own, as one the usage
 // endpoint answers for has them.
 let accountFigures = [
@@ -400,10 +401,32 @@ func sampleProjects(_ accounts: ArtifactCenter) -> ProjectCenter {
 }
 let pageProjects = sampleProjects(pageArtifacts)
 
+/// Four accounts' worth of tokens: two Claudes, one signed in here and one
+/// session nothing places, the most rows the page shows from a fresh install.
+let pageTokens: TokenUsageCenter = {
+    let now = Date()
+    func answer(_ session: String, _ hours: Double, _ model: String, output: Int, read: Int) -> TokenAnswer {
+        TokenAnswer(session: session, entrypoint: "claude-desktop",
+                    entry: TokenEntry(key: TokenTranscript.hash(session), at: now.addingTimeInterval(-hours * 3600),
+                                      model: model, counts: TokenCounts(input: 4_000, output: output,
+                                                                        cacheWrite1h: 90_000, cacheRead: read)))
+    }
+    let answers = [
+        answer("one", 1, "claude-opus-5-5", output: 420_000, read: 31_000_000),
+        answer("two", 30, "claude-fable-5-2", output: 120_000, read: 9_000_000),
+        answer("three", 50, "claude-sonnet-5-5", output: 60_000, read: 4_000_000),
+        answer("four", 70, "claude-haiku-5-5", output: 8_000, read: 200_000),
+    ]
+    let attribution = TokenAttribution(holders: ["two": lentAccount.id],
+                                       records: ["one": UsagePoolController.mainKey,
+                                                 "three": UsagePoolController.key(for: shortcut)])
+    return TokenUsageCenter(sample: TokenReport.make(answers, since: nil, attribution: attribution))
+}()
+
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
     let root = ContentView(selection: page.selection, artifacts: pageArtifacts, projects: pageProjects,
-                           listsClaudes: page.listsClaudes)
+                           listsClaudes: page.listsClaudes, tokens: pageTokens)
         .environmentObject(Shared.store)
         .environmentObject(Shared.settings)
         .environmentObject(Shared.usage)
@@ -518,7 +541,7 @@ for page in pages {
                     let claudesRow = element("\(ControlSurface.window).sidebar.claudes", in: tree)
                     check(claudesRow?.pressable == true && (claudesRow?.frame.height ?? 99) <= 24,
                           "\(place): every Claude is behind one line among the pages, and it opens without a pointer (\(claudesRow?.frame.height ?? -1))")
-                    for row in ["accounts", "dictation", "settings", "guide", "command-line"] {
+                    for row in ["accounts", "analytics", "dictation", "settings", "guide", "command-line"] {
                         check(element("\(ControlSurface.window).sidebar.\(row)", in: tree) != nil,
                               "\(place): the sidebar leads to \(row)")
                     }
@@ -592,6 +615,17 @@ for page in pages {
                           "\(place): a session gone from claude.ai offers Finder, not a dead link")
                     check(element("window.hit.3333333", in: tree)?.value.contains(L10n.text("On this Mac")) == true,
                           "\(place): a Code session says where it ran")
+                } else if page.selection == ContentView.analyticsID {
+                    for control in ["period", "breakdown", "refresh", "cost", "summary", "account.0"] {
+                        check(element("window.analytics.\(control)", in: tree) != nil,
+                              "\(place): analytics \(control) can be asked for by name")
+                    }
+                    check(element("window.analytics.account.0", in: tree)?.name == "Claude",
+                          "\(place): the account that would have cost most comes first, named as its Claude is")
+                    check(element("window.analytics.account.3", in: tree)?.name == L10n.text("Not matched to an account"),
+                          "\(place): a session nothing places is listed apart, not put under a guess")
+                    check(element("window.analytics.cost", in: tree)?.value.contains("$") == true,
+                          "\(place): the API equivalent is read out in dollars")
                 } else if page.selection == ContentView.accountsID {
                     let scope = "\(ControlSurface.window).lent-account."
                     check(element(scope + "name", in: tree)?.name == L10n.text("Name"),
@@ -1922,7 +1956,7 @@ do {
     check(splitBounds.minX >= -1 && splitBounds.maxX <= hosting.bounds.maxX + 1,
           "\(place): the page keeps to the window's width")
     let sidebarList = split.arrangedSubviews.first.map(descendants)?.compactMap { $0 as? NSOutlineView }.first
-    check(sidebarList.map { $0.numberOfRows <= 12 } == true,
+    check(sidebarList.map { $0.numberOfRows <= 13 } == true,
           "\(place): twenty Claudes take the one row in the sidebar that one does")
     let foot = NSHostingController(rootView: ClaudeUpdateStatus(stacked: true))
         .sizeThatFits(in: CGSize(width: 220, height: 1000)).height

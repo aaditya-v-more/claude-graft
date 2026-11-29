@@ -71,6 +71,10 @@ using, and moves one to another of its own accounts from its next message.
 **Usage at a glance.** Every account's five-hour and weekly usage in the menu
 bar or taskbar, and which one is answering the chat in front of you.
 
+**Analytics.** The input, output and cache tokens Claude Code has used on your
+Mac, by account, model or day, and what they would cost at Anthropic's API
+prices. Worked out from Claude Code's own transcripts, without sending anything.
+
 **Auto-start.** An account's next five-hour window opens as soon as the last one
 closes, or at times of day you choose.
 
@@ -86,14 +90,16 @@ and the words are typed wherever your cursor is.
   <img src="docs/images/04-accounts.png" width="520" alt="The Accounts page, with the order accounts are used in and Auto-start beside each">
 </p>
 
-<p align="center"><sub>Shared usage needs macOS 15 on the Mac. Auto-start, dictation and Claude Code CLI are on the Mac for now.</sub></p>
+<p align="center"><sub>Shared usage needs macOS 15 on the Mac. Auto-start, dictation, Claude Code CLI and Analytics are on the Mac for now.</sub></p>
 
 ## Privacy
 
 Graft borrows each Claude's login rather than copying it, and its tokens go to
 Anthropic alone. While Claude Code CLI draws on other accounts, Graft adds two
 lines to Claude Code's settings, takes them out when it quits, and reads the
-command line's login only to recognise its requests. Dictation listens only while you hold or have double-tapped its
+command line's login only to recognise its requests. Analytics reads Claude
+Code's transcripts on your Mac and keeps only their token counts, in Graft's
+cache, sending nothing. Dictation listens only while you hold or have double-tapped its
 key; what it hears goes to Anthropic to be written down, with the login of a
 Claude you are signed in to. Graft never keeps the sound, and keeps the words
 only if you turn on its history, which stays on your Mac and is deleted when you

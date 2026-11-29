@@ -62,6 +62,7 @@ enum Shared {
     static let whatsNew = WhatsNewPresenter()
     static let dictation = DictationController()
     static let dictationHistory = DictationHistory()
+    static let tokenUsage = TokenUsageCenter()
     @MainActor static let artifacts = ArtifactCenter()
     @MainActor static let projects = ProjectCenter(accounts: artifacts)
     @MainActor static let webUsage = WebUsageReader()

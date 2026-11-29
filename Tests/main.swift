@@ -10064,6 +10064,184 @@ do {
           "dictation, the settings and the guide each have a page the sidebar leads to")
 }
 
+section("Claude Code tokens, by account")
+do {
+    func answer(_ id: String, request: String, output: Int, model: String = "claude-opus-5-5",
+                at: String = "2026-11-28T10:00:00.000Z", entrypoint: String = "claude-desktop",
+                input: Int = 10, written1h: Int = 0, written5m: Int = 0, read: Int = 0,
+                speed: String = "standard") -> String {
+        let usage: [String: Any] = [
+            "input_tokens": input, "output_tokens": output,
+            "cache_creation_input_tokens": written1h + written5m, "cache_read_input_tokens": read,
+            "cache_creation": ["ephemeral_1h_input_tokens": written1h, "ephemeral_5m_input_tokens": written5m],
+            "speed": speed,
+        ]
+        let line: [String: Any] = [
+            "type": "assistant", "timestamp": at, "requestId": request, "entrypoint": entrypoint,
+            "uuid": UUID().uuidString,
+            "message": ["id": id, "model": model, "role": "assistant",
+                        "content": [["type": "text", "text": "Done."]], "usage": usage],
+        ]
+        return String(data: try! JSONSerialization.data(withJSONObject: line), encoding: .utf8)!
+    }
+    let precise = ISO8601DateFormatter()
+    precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let stamps = ["2026-11-28T10:00:00.000Z", "2024-02-29T23:59:59.999Z", "2000-03-01T00:00:00.001Z",
+                  "1970-01-01T00:00:00.000Z", "2099-12-31T12:34:56.789Z"]
+    check(stamps.allSatisfy { abs(TokenTranscript.date(from: $0)!.timeIntervalSince(precise.date(from: $0)!)) < 0.000_5 },
+          "a transcript's timestamp read by hand is the moment the formatter reads")
+    check(TokenTranscript.date(from: "2026-11-28T10:00:00Z") == ISO8601DateFormatter().date(from: "2026-11-28T10:00:00Z")
+          && TokenTranscript.date(from: "2026-11-28T10:00:00.000+05:30") != nil
+          && TokenTranscript.date(from: "yesterday") == nil,
+          "a timestamp written any other way is left to the formatter")
+    let projects = root.appending(path: "token-projects")
+    let project = projects.appending(path: "-Users-someone-work")
+    try! fm.createDirectory(at: project.appending(path: "s-main/subagents"), withIntermediateDirectories: true)
+    let finishing = answer("msg_c", request: "req_c", output: 77)
+    let quoted = #"{"type":"user","timestamp":"2026-11-28T10:00:01.000Z","toolUseResult":{"usage":{"input_tokens":5,"output_tokens":900}}}"#
+    let main = [
+        answer("msg_a", request: "req_a", output: 6),
+        answer("msg_a", request: "req_a", output: 6),
+        answer("msg_a", request: "req_a", output: 1220),
+        quoted,
+        answer("msg_s", request: "req_s", output: 40, model: "<synthetic>"),
+        answer("msg_b", request: "req_b", output: 300, written1h: 1000, read: 5000),
+    ].joined(separator: "\n") + "\n" + finishing.dropLast(4)
+    try! main.write(to: project.appending(path: "s-main.jsonl"), atomically: true, encoding: .utf8)
+    try! (answer("msg_d", request: "req_d", output: 50, model: "claude-haiku-5-5") + "\n")
+        .write(to: project.appending(path: "s-main/subagents/agent-1.jsonl"), atomically: true, encoding: .utf8)
+    // A fork copies its conversation so far, answers and all.
+    try! ([answer("msg_b", request: "req_b", output: 300, written1h: 1000, read: 5000),
+           answer("msg_e", request: "req_e", output: 10, entrypoint: "cli")].joined(separator: "\n") + "\n")
+        .write(to: project.appending(path: "s-fork.jsonl"), atomically: true, encoding: .utf8)
+
+    let cache = root.appending(path: "token-cache/token-usage.json")
+    let ledger = TokenLedger(projects: projects, cacheFile: cache)
+    ledger.refresh()
+    func byKey(_ answers: [TokenAnswer]) -> [String: TokenAnswer] {
+        var found: [String: TokenAnswer] = [:]
+        for (id, request) in [("msg_a", "req_a"), ("msg_b", "req_b"), ("msg_c", "req_c"),
+                              ("msg_d", "req_d"), ("msg_e", "req_e"), ("msg_s", "req_s")] {
+            found[id] = answers.first { $0.entry.key == TokenTranscript.hash("\(id):\(request)") }
+        }
+        return found
+    }
+    var found = byKey(ledger.answers())
+    check(found["msg_a"]?.entry.counts.output == 1220,
+          "an answer written once per content block counts once, at the output its last copy reports")
+    check(ledger.answers().count == 4, "a fork's copy of an answer is not counted a second time")
+    check(found["msg_s"] == nil, "Claude Code's stand-in for an answer that never came is not counted")
+    check(!ledger.answers().contains { $0.entry.counts.output == 900 },
+          "a tool's result that quotes a usage figure is not taken for an answer")
+    check(found["msg_c"] == nil, "a line still being written is left for the next reading")
+    check(found["msg_d"]?.session == "s-main", "a subagent's tokens belong to the session that started it")
+    check(found["msg_b"]?.entry.counts.cacheWrite1h == 1000 && found["msg_b"]?.entry.counts.cacheRead == 5000,
+          "cache writes and reads are kept apart, an hour's writes from five minutes'")
+    check(found["msg_e"]?.entrypoint == "cli" && found["msg_b"]?.entrypoint == "claude-desktop",
+          "each answer says what wrote it, a fork's copies included")
+    check(found["msg_b"]?.session == "s-main", "a fork's copy of an answer stays with the transcript it was written in")
+
+    try! (main + String(finishing.suffix(4)) + "\n")
+        .write(to: project.appending(path: "s-main.jsonl"), atomically: true, encoding: .utf8)
+    ledger.refresh()
+    found = byKey(ledger.answers())
+    check(found["msg_c"]?.entry.counts.output == 77 && found["msg_a"]?.entry.counts.output == 1220,
+          "once the line is finished it is read, and what was read before is not read twice")
+
+    let again = TokenLedger(projects: projects, cacheFile: cache)
+    check(again.refresh() == false, "a second launch reads nothing that has not changed since")
+    func sorted(_ answers: [TokenAnswer]) -> [TokenAnswer] { answers.sorted { $0.entry.key < $1.entry.key } }
+    let reread = sorted(again.answers()), first = sorted(ledger.answers())
+    check(reread.map(\.session) == first.map(\.session) && reread.map(\.entry.counts) == first.map(\.entry.counts)
+            && reread.map(\.entry.model) == first.map(\.entry.model)
+            && zip(reread, first).allSatisfy { abs($0.entry.at.timeIntervalSince($1.entry.at)) < 0.002 },
+          "and what it kept reads back as the same answers")
+    try! fm.removeItem(at: project.appending(path: "s-fork.jsonl"))
+    again.refresh()
+    check(byKey(again.answers())["msg_e"] == nil && byKey(again.answers())["msg_b"] != nil,
+          "a deleted transcript takes its answers with it, and leaves the ones another holds")
+
+    check(TokenPricing.canonical("claude-haiku-4-5-20251001") == "haiku-4-5"
+            && TokenPricing.canonical("us.anthropic.claude-sonnet-4-5-20250929-v1:0") == "sonnet-4-5"
+            && TokenPricing.canonical("claude-3-5-haiku-20241022") == "haiku-3-5"
+            && TokenPricing.canonical("claude-sonnet-4-6[1m]") == "sonnet-4-6"
+            && TokenPricing.canonical("glm-5.3") == nil,
+          "a model is priced by family and version, whatever dates, regions or providers its name carries")
+    check(TokenPricing.displayName("claude-opus-5-5") == "Opus 5.5" && TokenPricing.displayName("kimi-k3") == "kimi-k3",
+          "a model is shown by its family and version, and another provider's by its own name")
+    func entry(_ model: String, _ counts: TokenCounts, fast: Bool = false) -> TokenEntry {
+        TokenEntry(key: 0, at: Date(), model: model, counts: counts, fast: fast)
+    }
+    let million = 1_000_000
+    func near(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 0.000_1 } ?? false }
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(input: million, output: million))), 24),
+          "a million tokens in and out of Opus 5.5 cost what the API charges for them")
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheWrite5m: million))), 5)
+            && near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheWrite1h: million))), 8)
+            && near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheRead: million))), 0.2),
+          "five-minute writes cost a quarter more than input, hour-long ones double, and reads their own rate")
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(output: million), fast: true)), 40),
+          "fast mode costs twice as much")
+    check(near(TokenPricing.cost(of: entry("claude-haiku-5-5", TokenCounts(input: 200_000))), 0.1),
+          "Haiku 5.5 costs more once its prompt passes 100K tokens")
+    check(TokenPricing.cost(of: entry("glm-5.3", TokenCounts(input: million))) == nil,
+          "another provider's model is not given a price")
+
+    let record = makeProfile("Claude-Tokens", account: "TOKACCT", org: "TOKORG")
+        .appending(path: "claude-code-sessions/TOKACCT/TOKORG/local_tokens.json")
+    try! JSONSerialization.data(withJSONObject: ["cliSessionId": "s-recorded", "priorCliSessionIds": ["s-earlier"]])
+        .write(to: record)
+    let records = TokenAttribution.readRecords()
+    check(records["s-recorded"] == "TOKACCT" && records["s-earlier"] == "TOKACCT",
+          "a session goes under the account whose sidebar files its record, and so do the sessions it grew out of")
+    let attribution = TokenAttribution(holders: ["s-shared": "LENDER"],
+                                       records: ["s-shared": "TOKACCT", "s-recorded": "TOKACCT", "s-3p": "TOKACCT"],
+                                       login: "LOGIN")
+    check(attribution.account(of: "s-shared", entrypoint: "claude-desktop") == .account("LENDER"),
+          "a conversation shared usage answered goes under the account that answered it")
+    check(attribution.account(of: "s-recorded", entrypoint: "claude-desktop") == .account("TOKACCT"),
+          "otherwise under its Claude's account")
+    check(attribution.account(of: "s-terminal", entrypoint: "cli") == .account("LOGIN"),
+          "Claude Code in a terminal goes under the account it is signed in to")
+    check(attribution.account(of: "s-lost", entrypoint: "claude-desktop") == .unknown,
+          "a Claude's session nothing places is not guessed at")
+    check(attribution.account(of: "s-3p", entrypoint: "claude-desktop-3p") == .otherProvider,
+          "a Claude set up for another provider is nobody's account")
+
+    let now = Date()
+    let day = 86_400.0
+    func dated(_ ago: Double, _ model: String, _ output: Int) -> TokenEntry {
+        TokenEntry(key: TokenTranscript.hash("\(ago)\(model)"), at: now.addingTimeInterval(-ago * day),
+                   model: model, counts: TokenCounts(output: output))
+    }
+    let answers = [
+        TokenAnswer(session: "s-shared", entrypoint: "claude-desktop", entry: dated(0, "claude-opus-5-5", million)),
+        TokenAnswer(session: "s-recorded", entrypoint: "claude-desktop", entry: dated(1, "claude-sonnet-5-5", million)),
+        TokenAnswer(session: "s-recorded", entrypoint: "claude-desktop", entry: dated(20, "claude-opus-5-5", million)),
+        TokenAnswer(session: "s-3p", entrypoint: "claude-desktop-3p", entry: dated(1, "glm-5.3", 500)),
+    ]
+    let week = TokenReport.make(answers, since: now.addingTimeInterval(-7 * day), attribution: attribution)
+    check(week.total.answers == 3 && near(week.total.cost, 30) && week.total.unpriced == 500,
+          "a period counts only its own answers, and what has no price is counted but not priced")
+    check(week.accounts.map(\.account) == [.account("LENDER"), .account("TOKACCT"), .otherProvider],
+          "accounts are listed by what they would have cost")
+    check(week.models.first?.model == "Opus 5.5" && week.sessions == 3,
+          "models are listed by name, and sessions counted once each")
+    check(Set(week.days.map(\.day)).count == 2, "each day stands on its own")
+    let ever = TokenReport.make(answers, since: nil, attribution: attribution)
+    check(ever.total.answers == 4 && near(ever.accounts.first { $0.account == .account("TOKACCT") }?.totals.cost, 30),
+          "all time counts everything")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let view = (try? String(contentsOf: repo.appending(path: "Sources/App/TokenUsageView.swift"), encoding: .utf8)) ?? ""
+    let content = (try? String(contentsOf: repo.appending(path: "Sources/App/ContentView.swift"), encoding: .utf8)) ?? ""
+    check(view.contains("queue.async") && !view.contains("Timer") && !view.contains("onReceive")
+            && view.components(separatedBy: "center.refresh(pool: pool)").count == 3,
+          "transcripts are read off the main thread, when the page is shown or refreshed and never on a timer")
+    check(content.contains("tag: Self.analyticsID") && content.contains("TokenUsageView(center:"),
+          "the sidebar leads to the analytics")
+}
+
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {
     print("\(failures) FAILED")
