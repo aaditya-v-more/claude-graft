@@ -850,10 +850,88 @@ enum PoolPeer {
 
     /// Whether a program's connection to the service is opened. What Claude
     /// starts is Claude Code; what that starts is somebody else's program,
-    /// unless it is Claude Code again. Anything not traced to Claude is
-    /// opened as before, since being wrong there only costs what it cost.
+    /// unless it is Claude Code again. The same holds under a Claude Code a
+    /// terminal or another app started. Anything traced to neither is opened
+    /// as before, since being wrong there only costs what it cost.
     static func isOpened(_ lineage: [String], claude: (String) -> Bool) -> Bool {
-        guard let app = lineage.firstIndex(where: claude), app > 1 else { return true }
-        return lineage[0] == lineage[app - 1]
+        if let app = lineage.firstIndex(where: claude) {
+            guard app > 1 else { return true }
+            return lineage[0] == lineage[app - 1]
+        }
+        guard let code = lineage.firstIndex(where: isClaudeCode) else { return true }
+        return code == 0
+    }
+
+    /// Claude Code's native build: named `claude`, or after its version in the
+    /// installer's `claude/versions` folder.
+    static func isClaudeCode(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        return url.lastPathComponent == "claude" || url.deletingLastPathComponent().path.hasSuffix("/claude/versions")
+    }
+
+    /// A Claude Code given a certificate file of its own as it started takes
+    /// none from its settings, so it would refuse the relay's.
+    static func trustsRelay(_ environment: [String: String]?, certificate: String) -> Bool {
+        guard let named = environment?[PoolEnvironment.certificateName], !named.isEmpty else { return true }
+        return named == certificate
+    }
+
+    /// Any Claude Code begun before `date`, which may still hold a proxy it
+    /// read from settings that have changed since.
+    static func claudeCodeStarted(before date: Date) -> Bool {
+        var pids = [pid_t](repeating: 0, count: 8192)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        guard count > 0 else { return false }
+        for pid in pids.prefix(Int(count)) where pid > 0 {
+            var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0, isClaudeCode(String(cString: path)) else { continue }
+            var facts = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &facts, size) == size else { continue }
+            let started = Date(timeIntervalSince1970: Double(facts.pbi_start_tvsec)
+                               + Double(facts.pbi_start_tvusec) / 1_000_000)
+            if started < date { return true }
+        }
+        return false
+    }
+
+    /// The environment a process was started with, as the kernel keeps it;
+    /// what a program sets once running is not in it. Only this user's own.
+    static func startingEnvironment(of pid: pid_t) -> [String: String]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+        return environment(inArguments: Array(buffer.prefix(size)))
+    }
+
+    /// `KERN_PROCARGS2` holds the argument count, the executable's path and
+    /// its padding, then each argument and each variable ending in a zero.
+    static func environment(inArguments bytes: [UInt8]) -> [String: String]? {
+        guard bytes.count > 4 else { return nil }
+        var count = 0
+        for index in 0..<4 { count |= Int(bytes[index]) << (8 * index) }
+        guard count >= 0, count < 65536 else { return nil }
+        var at = 4
+        func next() -> String? {
+            guard at < bytes.count else { return nil }
+            let start = at
+            while at < bytes.count, bytes[at] != 0 { at += 1 }
+            let text = String(decoding: bytes[start..<at], as: UTF8.self)
+            at += 1
+            return text
+        }
+        guard next() != nil else { return nil }
+        while at < bytes.count, bytes[at] == 0 { at += 1 }
+        for _ in 0..<count {
+            guard next() != nil else { return nil }
+        }
+        var environment: [String: String] = [:]
+        while let line = next(), !line.isEmpty {
+            guard let equals = line.firstIndex(of: "=") else { continue }
+            environment[String(line[..<equals])] = String(line[line.index(after: equals)...])
+        }
+        return environment
     }
 }

@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+extension Notification.Name {
+    /// Asks the main window for one of its pages, by its sidebar id.
+    static let showPage = Notification.Name("ClaudeGraft.showPage")
+}
+
 struct ContentView: View {
     /// Stands for Claude's own profile in the sidebar, which has no shortcut.
     static let mainProfileID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
@@ -17,6 +22,8 @@ struct ContentView: View {
     static let dictationID = UUID(uuidString: "00000000-0000-0000-0000-000000000007")!
     static let settingsID = UUID(uuidString: "00000000-0000-0000-0000-000000000008")!
     static let guideID = UUID(uuidString: "00000000-0000-0000-0000-000000000009")!
+    /// Claude Code outside Claude, which borrows like a Claude and has no profile.
+    static let commandLineID = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
 
     @EnvironmentObject private var store: ShortcutStore
     @ObservedObject private var pool = Shared.usagePool
@@ -100,6 +107,11 @@ struct ContentView: View {
         .onChange(of: selection) { chosen in
             if let chosen, showsClaude { lastClaude = chosen }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .showPage)) { note in
+            guard let page = note.object as? UUID else { return }
+            listsClaudes = false
+            selection = page
+        }
         .sheet(item: $news.showing, onDismiss: { news.listClosed() }) { release in
             WhatsNewView(release: release)
                 .environment(\.controlSurface, ControlSurface.window)
@@ -129,6 +141,8 @@ struct ContentView: View {
             SettingsView(asPage: true)
         } else if selection == Self.guideID {
             GuideView()
+        } else if selection == Self.commandLineID {
+            CommandLineView(showPage: { selection = $0 })
         } else if let selection, let index = store.shortcuts.firstIndex(where: { $0.id == selection }) {
             ShortcutDetail(shortcut: $store.shortcuts[index],
                            requestDelete: { requestDeletion(of: selection) })
@@ -243,6 +257,8 @@ struct ContentView: View {
                 .accessibilityAction(.default, listClaudes)
                 .identified("sidebar.claudes")
                 .tag(Self.claudesID)
+                page("Claude Code CLI", icon: "terminal", id: "command-line", tag: Self.commandLineID,
+                     value: "Claude Code in a terminal, an editor or T3 Code")
             }
 
             // One line each under a heading that says it once: a caption on

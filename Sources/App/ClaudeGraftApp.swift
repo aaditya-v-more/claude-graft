@@ -98,6 +98,9 @@ struct SettingsView: View {
                     .identified("show-in-menu-bar")
                 FrontClaudeControl()
                     .disabled(!settings.showInMenuBar)
+                Toggle("Show Conversations in Menu Bar", isOn: $settings.showConversations)
+                    .help("A second item listing recent conversations and the account answering each, while any Claude or the command line draws on another account.")
+                    .identified("show-conversations")
                 ManualUpdateControl()
                 HoldUpdatesControl()
             } footer: {
@@ -120,6 +123,7 @@ struct SettingsView: View {
 /// icon goes with the window so it behaves like the utility it is.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
+    private var conversationsBar: ConversationsBarController?
     /// Guards against hiding the app before its first window ever appears.
     private var hasShownWindow = false
     /// Set by Quit in the dropdown, and by nothing else. See `applicationShouldTerminate`.
@@ -184,6 +188,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     settings: Shared.settings,
                                     usage: Shared.usage,
                                     openMainWindow: { [weak self] in self?.showMainWindow() })
+        // After the first item, so on a full bar this is the one macOS has no room for.
+        conversationsBar = ConversationsBarController(settings: Shared.settings) { [weak self] page in
+            self?.showMainWindow()
+            guard let page else { return }
+            // A window opened afresh builds its view first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                NotificationCenter.default.post(name: .showPage, object: page)
+            }
+        }
         watchForWindowClose()
         watchForShutdown()
         watchForClaudeQuitting()
@@ -194,6 +207,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// Claude Code reads its settings as it starts, so one started after a
+    /// restart, before Graft and its relay are back, would reach nothing. The
+    /// lines go back in once this Graft is running again.
+    func applicationWillTerminate(_ notification: Notification) {
+        CommandLineEnvironment.takeOut()
     }
 
     /// Quit in the dropdown, and nothing else. Every other route to terminate

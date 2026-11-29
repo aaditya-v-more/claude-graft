@@ -145,3 +145,4 @@ file, and the suite fails if another does.
 - <a id="which-account-answers"></a>[Account selection](shared-usage-guide/account-selection.md)
 - <a id="the-dropdown"></a>[Dropdown and foreground tracking](shared-usage-guide/dropdown-and-foreground-tracking.md)
 - <a id="testing-it"></a><a id="artifact-tool-arguments-are-not-inference-containers"></a>[Archived chats, menus and testing](shared-usage-guide/archived-chats-menus-and-testing.md)
+- <a id="the-command-line"></a>[Claude Code CLI](shared-usage-guide/command-line.md)

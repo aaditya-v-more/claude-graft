@@ -18,6 +18,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
+    "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Shared/PoolHTTP.swift" \
     "$ROOT/Sources/App/Model.swift" \
     "$ROOT/Sources/App/ChatConflict.swift" \
@@ -30,6 +31,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/App/AutoSessions.swift" \
     "$ROOT/Sources/App/WhatsNew.swift" \
     "$ROOT/Sources/App/ClaudeCredentials.swift" \
+    "$ROOT/Sources/App/CommandLineLogin.swift" \
     "$ROOT/Sources/App/UsageMonitor.swift" \
     "$ROOT/Sources/App/UpdateRecovery.swift" \
     "$ROOT/Sources/App/ClaudeUpdateFlow.swift" \
@@ -58,6 +60,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
+    "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Launcher/main.swift" \
     -o "$BUILD/graft-launch"
 

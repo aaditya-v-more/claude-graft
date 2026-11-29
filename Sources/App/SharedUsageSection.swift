@@ -29,6 +29,19 @@ struct SharedUsageSection: View {
         subscriptions this way. Read them before adding an account.
         """)
 
+    static let commandLineExplanation = L10n.text("""
+        Claude Code run in a terminal, in an editor, or by an app such as T3 Code \
+        can be answered by the accounts added here. A new conversation goes to the \
+        first that has room, in the order set under Accounts, and stays on that \
+        account until it has no room left or you move it.
+
+        Graft adds two lines to the env block of ~/.claude/settings.json and takes \
+        them out again when this list is empty or Graft quits. Sessions started \
+        before a change keep what they started with.
+        """)
+
+    private var isCommandLine: Bool { claude == UsagePoolController.commandLineKey }
+
     var body: some View {
         Section {
             if !UsagePoolController.isSupported {
@@ -53,8 +66,9 @@ struct SharedUsageSection: View {
         } header: {
             // Adding is in the heading, where it belongs to the whole list
             // and costs no row of its own.
-            SectionHeader(title: "Shared usage", info: Self.explanation, id: "shared-usage-info",
-                          caution: Self.caution) {
+            SectionHeader(title: "Shared usage",
+                          info: isCommandLine ? Self.commandLineExplanation : Self.explanation,
+                          id: "shared-usage-info", caution: Self.caution) {
                 if UsagePoolController.isSupported { headerTrailing }
             }
         }
@@ -177,6 +191,7 @@ struct SharedUsageSection: View {
     }
 
     private var environmentLine: (text: String, attention: Bool)? {
+        if isCommandLine { return commandLineLine }
         switch pool.environment[claude] {
         case .waiting:
             return (L10n.text("Starts the next time this Claude opens."), false)
@@ -187,6 +202,20 @@ struct SharedUsageSection: View {
         case .unreadable:
             return (L10n.text("Not shared: this Claude's Code environment is unreadable"), true)
         case .on, .off, nil:
+            return nil
+        }
+    }
+
+    private var commandLineLine: (text: String, attention: Bool)? {
+        guard !lenders.isEmpty else { return nil }
+        switch pool.commandLineState {
+        case .waiting:
+            return (L10n.text("Starts once the relay is running."), false)
+        case .conflict(let name):
+            return (L10n.format("Not shared: Claude Code's settings already set %@", name), true)
+        case .unreadable:
+            return (L10n.text("Not shared: ~/.claude/settings.json could not be read"), true)
+        case .on, .off:
             return nil
         }
     }
@@ -303,7 +332,8 @@ private struct LenderRow: View {
     private var state: String {
         var parts: [String] = []
         if sameAsBorrower {
-            parts.append(L10n.text("Same account as this Claude"))
+            parts.append(claude == UsagePoolController.commandLineKey
+                         ? L10n.text("Same account as the command line") : L10n.text("Same account as this Claude"))
         } else if let other = pool.sameAccount(as: lender, besides: claude) {
             parts.append(L10n.format("Same account as %@", pool.name(of: other)))
         }
