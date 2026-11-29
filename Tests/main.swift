@@ -2766,8 +2766,8 @@ do {
     let menuBar = read("App/MenuBarController.swift")
     check(menuBar.contains("setAccessibilityIdentifier(\"status-item\")"),
           "the menu bar item can be asked for by a name that does not change with its figure")
-    check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, chat]"),
-          "and says in words whose figure it shows, which account answers, what its symbol stands for and which conversation has just begun")
+    check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, next, chat]"),
+          "and says in words whose figure it shows, which account answers, what its symbol stands for, which conversation has just begun and where the next one starts")
     check(menuBar.contains("answering.flatMap(pool.entry(of:)) ?? $0")
             && menuBar.contains("statusEntry(front: nil, besides: pool.accountsWeighed())"),
           "the figure beside a Claude is the answering account's, and accounts signed in here are weighed when no Claude is named")
@@ -8084,10 +8084,10 @@ do {
     let bar = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/App/MenuBarController.swift"),
         encoding: .utf8)) ?? ""
-    check(bar.contains("if wasShowing, let id = chat?.id { keepReachable(id) }")
-            && bar.contains("guard let self, self.newChat?.id == id, self.tickerText != nil, !self.isShowing")
-            && bar.contains("let text = chat?.id == tickerRefused ? nil : words"),
-          "text that pushes the item out of a full bar gives way, and stays out for that conversation")
+    check(bar.contains("if wasShowing, let subject { keepReachable(subject) }")
+            && bar.contains("guard let self, self.tickerSubject == subject, self.tickerText != nil, !self.isShowing")
+            && bar.contains("let text = subject == tickerRefused ? nil : words"),
+          "text that pushes the item out of a full bar gives way, and stays out for that conversation or choice")
     check(bar.contains("item?.menu = menu\n        button.performClick(nil)\n        item?.menu = nil")
             && !bar.contains("menu.popUp(positioning:"),
           "the right-click menu opens under the item, where macOS puts menu-bar menus")
@@ -8197,7 +8197,8 @@ do {
 
     check(!bar.contains("Timer(") && !bar.contains("setNeedsDisplay") && !bar.contains("advanceTicker"),
           "nothing in Graft wakes while the text moves: no timer, and the button is never asked to draw again")
-    check(bar.contains("tickerStarted = nil\n") && bar.contains("NewChatTicker.Picture(text, font: font, started: tickerStarted)"),
+    check(bar.contains("if subject != tickerSubject { tickerStarted = nil }")
+            && bar.contains("NewChatTicker.Picture(text, font: font, started: tickerStarted)"),
           "a new conversation starts its pass from the beginning, and new words for the same one carry on")
     let walk = controllerSource.components(separatedBy: "func lookUpRecords(").last?
         .components(separatedBy: "/// Read again only when the transcript has grown").first ?? ""
@@ -8237,6 +8238,85 @@ do {
     check(bar.contains("let symbol = alert ?? (front == nil ? StatusSymbol.idle : nil)")
             && bar.contains("afterImage: button.image != nil"),
           "Graft's own mark gives way to the Claude in front, and comes back for an update or when none is shown")
+}
+
+section("The next conversation starts where it was asked to")
+
+do {
+    // Whole seconds, so a date that goes through JSON comes back equal.
+    let now = Date(timeIntervalSinceReferenceDate: 816_000_000)
+    let soon = PoolNext(id: "n1", claude: "main", to: "second", at: now.addingTimeInterval(-30),
+                        until: now.addingTimeInterval(570))
+    let elsewhere = PoolNext(id: "n2", claude: "second", to: "main", at: now, until: now.addingTimeInterval(600))
+    let sharing = UsageSharing(lenders: ["main": ["second"]], next: [soon])
+    let settled = UsagePoolController.settled(sharing, taken: ["n1": "s1"])
+    check(settled.assignments["s1"] == UsageSharing.Assignment(to: "second", at: soon.at) && settled.next == nil,
+          "a choice the relay gave to a conversation becomes that conversation's own, dated when it was made")
+    check(UsagePoolController.settled(sharing, taken: ["n0": "s1"]) == sharing,
+          "a choice the relay has not given away goes on waiting")
+
+    let ended = UsagePoolController.ended([soon, elsewhere], in: "main", at: now)
+    check(ended?.first?.until == now && ended?.first?.id == soon.id && ended?.last == elsewhere,
+          "taking a choice back ends it at once, and only that Claude's")
+    check(UsagePoolController.ended([soon, elsewhere], at: now)?.allSatisfy { $0.until == now } == true,
+          "sleep ends every choice")
+    check(UsagePoolController.unspent(ended, over: now) == [elsewhere]
+            && UsagePoolController.unspent([soon], over: now) == [soon],
+          "an ended choice is let go once the relay has answered a configuration that said so, and a live one is not")
+
+    let lenders = ["main": ["second"]]
+    check(UsagePoolController.standing([soon], lenders: lenders, now: now) == [soon],
+          "a choice stands while its Claude draws on the account it names")
+    check(UsagePoolController.standing([soon], lenders: ["main": ["third"]], now: now) == nil
+            && UsagePoolController.standing([soon], lenders: [:], now: now) == nil,
+          "and goes once its Claude stops drawing on that account, or on anybody")
+    let home = PoolNext(id: "n3", claude: "main", to: "main", at: now, until: now.addingTimeInterval(600))
+    check(UsagePoolController.standing([home], lenders: lenders, now: now) == [home],
+          "a Claude's own account may be chosen for its next conversation, against the order")
+    check(UsagePoolController.standing([soon], lenders: lenders, now: soon.until.addingTimeInterval(86_400)) == nil,
+          "a choice over for a day goes even with no relay to say it was not taken")
+    check(UsagePoolController.nextWindow == 10 * 60, "a choice waits ten minutes for a conversation to begin")
+
+    let older = Data(#"{"lenders":{"main":["second"]},"assignments":{}}"#.utf8)
+    check((try? JSONDecoder().decode(UsageSharing.self, from: older)).map { $0.next == nil } == true,
+          "a settings file from before choices for the next conversation still reads")
+    let quiet = Data(#"{"binary":"x","pid":1,"started":0,"enabled":true,"configured":true,"members":[],"recent":[],"sessions":[],"openExchanges":0}"#.utf8)
+    check((try? JSONDecoder().decode(PoolStatus.self, from: quiet)).map { $0.taken == nil } == true,
+          "and a relay from before them is still understood")
+    let configuration = PoolConfiguration(enabled: true, members: [], next: [soon, elsewhere])
+    check((try? JSONEncoder().encode(configuration)).flatMap { try? JSONDecoder().decode(PoolConfiguration.self, from: $0) }
+            == configuration,
+          "the choices reach the relay whole")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    func source(_ path: String) -> String { (try? String(contentsOf: repo.appending(path: path), encoding: .utf8)) ?? "" }
+    let relay = source("Sources/Relay/PoolState.swift")
+    check(relay.contains("guard begins, !bound, conversations[session] == nil, launchers[session] == nil,")
+            && relay.contains("let choice = next.first(where: { $0.claude == own && $0.until > now && taken[$0.id] == nil }),")
+            && relay.contains("?? chosenNext(for: session, own: own, begins: begins, bound: bound, now: now, counted: counted)"),
+          "only a new conversation's first request, from the Claude it was chosen for, takes the choice, and only once")
+    let pool = source("Sources/App/UsagePoolController.swift")
+    check(pool.contains("forName: NSWorkspace.willSleepNotification") && pool.contains("forName: NSWorkspace.didWakeNotification")
+            && pool.contains("watchSleep()")
+            && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
+          "a choice ends at sleep, and the relay hears so on waking if not before")
+    check(pool.contains("holders: holders, first: first, next: waiting)")
+            && pool.contains("var configured = status != nil && !keyShut")
+            && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
+            && pool.contains("if self.settleNext() { self.sync() }"),
+          "every pass hands the relay the choices, and turns the ones it gave away into choices for their conversations")
+    let bar = source("Sources/App/MenuBarController.swift")
+    check(bar.contains("guard chat != nil || next != nil else { return nil }")
+            && bar.contains("addChoices(for: next, to: menu)")
+            && bar.contains("let menu = rightClickMenu(), let button = item?.button"),
+          "the right click offers the next conversation whether or not one is on screen")
+    check(bar.contains("let words = next.map { NewChatTicker.next(pool.name(of: $0.to)) }")
+            && bar.contains("let answering = waiting ?? named.flatMap")
+            && NewChatTicker.next("Claude 2") == "Next: Claude 2",
+          "while a choice waits, the bar names it, lights it and shows its figure in place of the conversation on screen")
+    let rows = source("Sources/App/SharedUsageSection.swift")
+    check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
+          "the dropdown offers the next conversation even with no conversation listed")
 }
 
 // MARK: - Artifacts across accounts

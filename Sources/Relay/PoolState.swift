@@ -57,6 +57,10 @@ actor PoolState {
     private var conversations: [String: Conversation] = [:]
     /// The sessions each one was started from, by session; see `PoolLineage`.
     private var launchers: [String: [String]] = [:]
+    /// The session each `PoolConfiguration.next` choice went to, by choice.
+    /// Kept while Graft still sends the choice, which it stops doing once it
+    /// has made the choice that conversation's own.
+    private var taken: [String: String] = [:]
     private var recent: [PoolRouting] = []
     private var active = 0
 
@@ -97,6 +101,8 @@ actor PoolState {
         let named = Set(new.members.map { $0.account ?? $0.id })
         limits = limits.filter { named.contains($0.key) }
         shut = shut.filter { named.contains($0.key) }
+        let offered = Set((new.next ?? []).map(\.id))
+        taken = taken.filter { offered.contains($0.key) }
     }
 
     /// Which member a token belongs to. Every request carrying one counts as
@@ -133,9 +139,10 @@ actor PoolState {
     /// `bound` is a request only the account that last answered the
     /// conversation can take as it stands: one carrying reasoning that account
     /// wrote (`PoolRequest.carriesBoundReasoning`), or continuing a thread
-    /// stored there (`PoolRequest.continuesThread`).
+    /// stored there (`PoolRequest.continuesThread`). `begins` is a request
+    /// with no answer in it yet (`PoolRequest.startsConversation`).
     func plan(own: String, session: String?, pinned: Bool, bound: Bool = false,
-              family: String? = nil, now: Date = Date()) -> [Attempt] {
+              family: String? = nil, begins: Bool = false, now: Date = Date()) -> [Attempt] {
         let asSent = [Attempt(member: own, token: nil)]
         guard let configuration, configuration.enabled, !pinned,
               let sender = configuration.members.first(where: { $0.id == own })
@@ -164,6 +171,7 @@ actor PoolState {
         var holder: String?
         if let session {
             chosen = configuration.assignments?[session].flatMap(counted)
+                ?? chosenNext(for: session, own: own, begins: begins, bound: bound, now: now, counted: counted)
             // A conversation stays with the account that answered it until
             // that account has no room, then stays wherever it went: its
             // cache and its reasoning are lost once rather than on every
@@ -196,6 +204,28 @@ actor PoolState {
             id == own ? Attempt(member: own, token: nil, lastResort: !roomy && index == ids.count - 1)
                 : Attempt(member: id, token: candidates.first { $0.id == id }?.token)
         }
+    }
+
+    /// The account chosen for the next conversation `own` begins, given to
+    /// `session` if this request begins it: nothing is known of the session
+    /// and the request carries no answer. A side chat or a fork carries its
+    /// conversation's turns, so it never takes the choice from the
+    /// conversation somebody is about to start.
+    private func chosenNext(for session: String, own: String, begins: Bool, bound: Bool, now: Date,
+                            counted: (String) -> String?) -> String? {
+        guard let configuration, let next = configuration.next else { return nil }
+        if let id = taken.first(where: { $0.value == session })?.key {
+            return next.first { $0.id == id }.flatMap { counted($0.to) }
+        }
+        // A continued thread sends only the turns since its last answer, so it
+        // carries no answer either, and it is a conversation under way.
+        guard begins, !bound, conversations[session] == nil, launchers[session] == nil,
+              configuration.holders?[session] == nil, configuration.assignments?[session] == nil,
+              let choice = next.first(where: { $0.claude == own && $0.until > now && taken[$0.id] == nil }),
+              let account = counted(choice.to) else { return nil }
+        taken[choice.id] = session
+        Diagnostics.note("relay next conversation", ["session": String(session.prefix(8)), "to": choice.to])
+        return account
     }
 
     /// True until something says where `session` is answered or what started
@@ -305,6 +335,7 @@ actor PoolState {
         return PoolStatus(binary: binary, pid: pid, started: started,
                           enabled: configuration?.enabled ?? false,
                           configured: configuration != nil, members: members,
-                          recent: recent, sessions: Array(sessions), openExchanges: active)
+                          recent: recent, sessions: Array(sessions), openExchanges: active,
+                          taken: taken.isEmpty ? nil : taken)
     }
 }

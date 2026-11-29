@@ -65,7 +65,8 @@ nobody ends keeps the fast timer running for good.
 
 `./test-relay.sh` builds the relay and drives it over loopback against a
 stand-in for the service: which account each request reached, lending per
-Claude, choices from the dropdown, a conversation staying with its account, an
+Claude, choices from the dropdown, a choice for the next conversation alone, a
+conversation staying with its account, an
 order somebody set, an account out of one model, twenty accounts at once, one
 account counted once, and one relay handing over to the next. A relay built for
 that run alone (`-D TESTING`) takes `--upstream-loopback-port`; the one that

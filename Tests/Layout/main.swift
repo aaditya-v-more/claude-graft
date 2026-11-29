@@ -1074,6 +1074,24 @@ check(element("dropdown.conversation.first-session", in: foldedTree) != nil
       "the conversation in front comes first, and the rest wait behind a count until asked for")
 folded.orderOut(nil)
 
+let waitsUntil = now.addingTimeInterval(UsagePoolController.nextWindow)
+let waiting = hosted(ConversationList(chats: [], front: UsagePoolController.mainKey,
+                                      next: UsagePoolController.NextConversation(
+                                          claude: UsagePoolController.mainKey,
+                                          choices: [UsagePoolController.mainKey, claude2],
+                                          chosen: claude2, until: waitsUntil))
+.frame(width: 320)
+.environment(\.controlSurface, ControlSurface.dropdown), title: "Next conversation check")
+let waitingTree = checkAccessibility(waiting, surface: ControlSurface.dropdown, "the next conversation")
+let nextAccount = element("dropdown.next-conversation.account", in: waitingTree)
+check(nextAccount?.name == L10n.text("Account the next conversation starts on") && nextAccount?.value == "Claude 2"
+        && element("dropdown.next-conversation.cancel", in: waitingTree) != nil,
+      "the next conversation is offered with nothing listed, names the account chosen for it, and can be taken back")
+check(element("dropdown.next-conversation", in: waitingTree)?.value
+        == L10n.format("Until %@", waitsUntil.formatted(date: .omitted, time: .shortened)),
+      "and says until when the choice waits")
+waiting.orderOut(nil)
+
 // Sized by its content, as the Settings scene sizes its window.
 let settingsController = NSHostingController(rootView: SettingsView().environmentObject(Shared.settings))
 let settingsWindow = LayoutWindow(contentViewController: settingsController)

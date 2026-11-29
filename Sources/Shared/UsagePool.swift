@@ -511,6 +511,22 @@ struct PoolConfiguration: Codable, Equatable {
     var first: [String]?
     /// A new conversation begins on its sender's account while that has room.
     var ownFirst: Bool?
+    /// Accounts somebody chose for the next conversation a Claude begins. The
+    /// first to begin there takes the one not yet over, and no other does. One
+    /// that is over is still sent until Graft has seen that it was not taken.
+    var next: [PoolNext]?
+}
+
+/// A choice of account for one conversation that has not begun yet.
+struct PoolNext: Codable, Equatable {
+    /// New for every choice, so a relay told again can tell one it gave away.
+    var id: String
+    /// The member whose next conversation it is.
+    var claude: String
+    var to: String
+    var at: Date
+    /// No conversation begun after this takes it.
+    var until: Date
 }
 
 struct PoolCommand: Codable {
@@ -595,6 +611,9 @@ struct PoolStatus: Codable, Equatable {
     /// Most recent first, and only the last day's.
     var sessions: [PoolSession]
     var openExchanges: Int
+    /// Each `PoolConfiguration.next` choice a conversation has taken, by
+    /// choice, to that conversation's session.
+    var taken: [String: String]? = nil
 }
 
 enum PoolSocket {

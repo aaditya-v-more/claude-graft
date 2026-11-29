@@ -672,3 +672,12 @@
 "Copy" = "Скопировать";
 "Remove" = "Удалить";
 "Clear History" = "Очистить историю";
+"Start the next conversation in" = "Начать следующий разговор в";
+"Until %@" = "До %@";
+"Next: %@" = "Следующий: %@";
+"The next conversation starts in %@" = "Следующий разговор начнётся в «%@»";
+"Next conversation" = "Следующий разговор";
+"Go by the order again" = "Снова по порядку";
+"Cancel the choice for the next conversation" = "Отменить выбор для следующего разговора";
+"Which account the next conversation in this Claude starts on" = "С какой учётной записи начнётся следующий разговор в этом Claude";
+"Account the next conversation starts on" = "Учётная запись для следующего разговора";
