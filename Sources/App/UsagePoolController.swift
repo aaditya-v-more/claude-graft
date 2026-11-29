@@ -1627,10 +1627,16 @@ final class UsagePoolController: ObservableObject {
                 || records.isEmpty && everElsewhere.contains(session))
             if vanished { missing.insert(session) }
             filed.gone = markers.contains(session) || vanished && missingBefore.contains(session)
-            if filed.title == nil { filed.title = transcriptTitle(session, now: now) }
             // An app's call with persistence off, such as T3 Code naming a
             // thread, keeps no transcript and is no conversation to come back to.
-            filed.noTranscript = from[session] == Self.commandLineKey && transcriptURLs[session] == nil
+            // One resumed from Claude's sidebar has a record too, and is looked
+            // for all the same.
+            let commandLine = from[session] == Self.commandLineKey
+            if filed.title == nil || commandLine {
+                let read = transcriptTitle(session, now: now)
+                filed.title = filed.title ?? read
+            }
+            filed.noTranscript = commandLine && transcriptURLs[session] == nil
             found[session] = filed
         }
         if !unreadable { missingBefore = missing }

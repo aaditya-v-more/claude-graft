@@ -8132,7 +8132,9 @@ do {
     try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-terminal"}"# + "\n")
         .write(to: projects.appending(path: "s-terminal.jsonl"), atomically: true, encoding: .utf8)
     let terminalPool = UsagePoolController()
-    let fromCommandLine = ["s-terminal", "s-titling"].map {
+    try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-earlier"}"# + "\n")
+        .write(to: projects.appending(path: "s-earlier.jsonl"), atomically: true, encoding: .utf8)
+    let fromCommandLine = ["s-terminal", "s-titling", "s-earlier"].map {
         PoolSession(id: $0, from: UsagePoolController.commandLineKey, servedBy: "main", lastAt: now, requests: 1,
                     model: nil, passedOver: [])
     }
@@ -8145,6 +8147,8 @@ do {
           "a call that kept none, as an app makes to name a thread, is no conversation to list")
     check(commandLine.filed["s-unrecorded"]?.noTranscript == false,
           "and a conversation in Claude is not judged by its transcript")
+    check(commandLine.filed["s-earlier"]?.noTranscript == false && commandLine.filed["s-earlier"]?.title == "Earlier",
+          "one resumed in a terminal from Claude's sidebar is found by its transcript and keeps its record's title")
 
     gone(mainProfile, "r-deleted")
     gone(mainProfile, "r-mirrored")

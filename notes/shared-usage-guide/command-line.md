@@ -159,8 +159,8 @@ suite in both languages, from a commit on a macOS 27 test Mac. The suite covers
 the settings edits, the relay's reading of programs, the login parser and the
 settle states, and `Tests/relay.py` gives its relays scratch settings with
 `--command-line-settings`, so a run never edits the real file. The layout suite
-opens the page and hosts the conversations item with a chat from Claude and one
-from the command line.
+opens the page and hosts the conversations item with a chat from Claude and two
+from the command line, one with a title long enough to meet its chip.
 
 The signed-in case,
 [`Tests/manual/claude-code-cli.md`](../../Tests/manual/claude-code-cli.md),
