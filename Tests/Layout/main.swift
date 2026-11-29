@@ -1150,6 +1150,30 @@ check(element("dropdown.next-conversation", in: waitingTree)?.value
       "and says until when the choice waits")
 waiting.orderOut(nil)
 
+// The conversations item offers the same for the Claude in front and for the
+// command line, above the list or the word that it is empty.
+let nextItem = hosted(ConversationsView(openMainWindow: { _ in }, chats: [], next: [
+    UsagePoolController.NextConversation(claude: UsagePoolController.mainKey,
+                                         choices: [UsagePoolController.mainKey, claude2],
+                                         chosen: claude2, until: waitsUntil),
+    UsagePoolController.NextConversation(claude: commandLine, choices: [commandLine, UsagePoolController.mainKey],
+                                         chosen: nil, until: nil),
+]).environment(\.controlSurface, ControlSurface.conversations), title: "Conversations item next check")
+let nextItemTree = checkAccessibility(nextItem, surface: ControlSurface.conversations,
+                                      "the next conversation in the conversations item")
+let nextInClaude = "conversations.next-conversation.\(UsagePoolController.mainKey)"
+let nextOnCommandLine = "conversations.next-conversation.\(commandLine)"
+check(element("\(nextInClaude).account", in: nextItemTree)?.value == "Claude 2"
+        && element("\(nextInClaude).cancel", in: nextItemTree) != nil
+        && element(nextInClaude, in: nextItemTree)?.value == L10n.format("in %@", "Claude") + " · "
+            + L10n.format("Until %@", waitsUntil.formatted(date: .omitted, time: .shortened)),
+      "the conversations item offers the next conversation in the Claude in front, with the account chosen and until when")
+check(element("\(nextOnCommandLine).account", in: nextItemTree)?.value == L10n.text("Automatic")
+        && element("\(nextOnCommandLine).cancel", in: nextItemTree) == nil
+        && element("conversations.conversations.empty", in: nextItemTree) != nil,
+      "and on the command line, going by the order until an account is chosen, above the word that nothing is listed")
+nextItem.orderOut(nil)
+
 // Sized by its content, as the Settings scene sizes its window.
 let settingsController = NSHostingController(rootView: SettingsView().environmentObject(Shared.settings))
 let settingsWindow = LayoutWindow(contentViewController: settingsController)

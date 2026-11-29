@@ -101,7 +101,8 @@ the text, and the strip's words say only who is drawn on. The right click offers
 under "Start the next conversation in", each with its five-hour figure, the
 time the choice waits until, and Automatic to take it back; the dropdown has
 the same as a row of its own under Claude Code, with a button that takes it
-back. Both are there whether or not a conversation is on screen, so the right
+back, which goes with that section to the conversations item while that item
+can be reached ([command-line.md](command-line.md)). Both are there whether or not a conversation is on screen, so the right
 click opens a menu over any Claude that draws on another account, and over one
 that draws on nobody it still opens the dropdown. The menu reads the
 conversation afresh rather than the bar's copy of it, which is kept while its

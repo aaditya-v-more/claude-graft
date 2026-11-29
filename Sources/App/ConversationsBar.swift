@@ -105,11 +105,13 @@ enum ConversationSource: String, CaseIterable, Identifiable {
         }
     }
 
-    func includes(_ chat: UsagePoolController.Chat) -> Bool {
+    func includes(_ chat: UsagePoolController.Chat) -> Bool { covers(chat.claude) }
+
+    func covers(_ claude: String) -> Bool {
         switch self {
         case .all: return true
-        case .desktop: return !UsagePoolController.isCommandLine(chat)
-        case .commandLine: return UsagePoolController.isCommandLine(chat)
+        case .desktop: return claude != UsagePoolController.commandLineKey
+        case .commandLine: return claude == UsagePoolController.commandLineKey
         }
     }
 }
@@ -120,12 +122,15 @@ struct ConversationsView: View {
     let openMainWindow: (UUID?) -> Void
     var maxHeight: CGFloat = 640
     var chats: [UsagePoolController.Chat]? = nil
+    var next: [UsagePoolController.NextConversation]? = nil
     @ObservedObject private var pool = Shared.usagePool
+    @ObservedObject private var frontmost = Shared.frontmost
     @State private var source = ConversationSource.all
 
     var body: some View {
         let listed = chats ?? pool.conversations()
         let shown = listed.filter(source.includes)
+        let upcoming = (next ?? offered).filter { source.covers($0.claude) }
         // Held to the screen as the first item's dropdown is: the list keeps the
         // height it asks for, and scrolls only once the screen runs out.
         DropdownColumn(maxHeight: maxHeight, width: 380) {
@@ -150,9 +155,17 @@ struct ConversationsView: View {
             Divider()
         } list: {
             if shown.isEmpty {
+                if !upcoming.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(upcoming, id: \.claude) { NextConversationRow(next: $0) }
+                    }
+                    .padding(.vertical, 4)
+                    Divider()
+                }
                 empty
             } else {
                 VStack(spacing: 0) {
+                    ForEach(upcoming, id: \.claude) { NextConversationRow(next: $0) }
                     ForEach(shown) { chat in
                         ConversationRow(chat: chat)
                     }
@@ -176,6 +189,14 @@ struct ConversationsView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
+    }
+
+    /// A new conversation begins in the Claude in front or on the command
+    /// line, so theirs are the next ones that can be sent somewhere.
+    private var offered: [UsagePoolController.NextConversation] {
+        guard chats == nil else { return [] }
+        return [pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey]
+            .compactMap { pool.nextConversation(in: $0) }
     }
 
     private var commandLineDrawsOnNobody: Bool {
@@ -276,7 +297,7 @@ private struct ConversationRow: View {
         // Each line pairs with its own neighbour, so the title gives way only
         // to the time and not to a chip that names a long account.
         HStack(alignment: .top, spacing: 10) {
-            icon
+            ClaudeMark(claude: chat.claude)
                 .frame(width: 18, height: 18)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
@@ -316,23 +337,6 @@ private struct ConversationRow: View {
         .onHover { hovering = $0 }
     }
 
-    /// The Claude's own icon, in the colour the first item lights it in, or a
-    /// terminal for the command line.
-    @ViewBuilder
-    private var icon: some View {
-        if UsagePoolController.isCommandLine(chat) {
-            Image(systemName: "terminal")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 18, height: 18)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.08)))
-        } else if let image = FrontIcon.image(for: pool.preset(of: chat.claude)) {
-            Image(nsImage: image).resizable()
-        } else {
-            Image(systemName: "app.dashed").foregroundStyle(.secondary)
-        }
-    }
-
     private var detail: String {
         if chat.passedOver, let assigned = chat.assigned {
             return L10n.format("%@ had no room", pool.name(of: assigned))
@@ -346,6 +350,122 @@ private struct ConversationRow: View {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
         return formatter.localizedString(for: date, relativeTo: now)
+    }
+}
+
+/// The Claude's own icon, in the colour the first item lights it in, or a
+/// terminal for the command line.
+private struct ClaudeMark: View {
+    let claude: String
+    @ObservedObject private var pool = Shared.usagePool
+
+    var body: some View {
+        if claude == UsagePoolController.commandLineKey {
+            Image(systemName: "terminal")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.08)))
+        } else if let image = FrontIcon.image(for: pool.preset(of: claude)) {
+            Image(nsImage: image).resizable()
+        } else {
+            Image(systemName: "app.dashed").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The next conversation begun in a Claude, or on the command line, and the
+/// account it starts on. The choice is for that one conversation alone.
+private struct NextConversationRow: View {
+    let next: UsagePoolController.NextConversation
+    @ObservedObject private var pool = Shared.usagePool
+
+    var body: some View {
+        let title = L10n.text("Next conversation")
+        HStack(alignment: .top, spacing: 10) {
+            ClaudeMark(claude: next.claude)
+                .frame(width: 18, height: 18)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .spoken(title, value: detail)
+                        .identified("next-conversation.\(next.claude)")
+                    Spacer(minLength: 8)
+                    if next.chosen != nil {
+                        Button { pool.startNext(in: next.claude, on: nil) } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Go by the order again")
+                        .accessibilityLabel(L10n.format("Cancel the choice for the next conversation in %@", claudeName))
+                        .identified("next-conversation.\(next.claude).cancel")
+                    }
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 8)
+                    chip
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .padding(.horizontal, 4)
+    }
+
+    private var chip: some View {
+        Menu {
+            Section(L10n.format("Accounts %@ draws on", claudeName)) {
+                Picker(selection: Binding(get: { next.chosen ?? "" },
+                                          set: { pool.startNext(in: next.claude, on: $0.isEmpty ? nil : $0) })) {
+                    Text("Automatic").tag("")
+                    ForEach(next.choices, id: \.self) { choice in
+                        Text(pool.roomTitle(of: choice)).tag(choice)
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if next.chosen == UsagePoolController.commandLineKey {
+                    Image(nsImage: TerminalMark.image).frame(width: 14, height: 14)
+                } else if let key = next.chosen, let icon = FrontIcon.image(for: pool.preset(of: key)) {
+                    Image(nsImage: icon).resizable().frame(width: 14, height: 14)
+                }
+                Text(chosen).font(.caption.weight(.medium))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(Color.primary.opacity(0.07)))
+        .help("Which account the next conversation starts on")
+        .accessibilityLabel(L10n.format("Account the next conversation in %@ starts on", claudeName))
+        .accessibilityValue(chosen)
+        .identified("next-conversation.\(next.claude).account")
+    }
+
+    private var claudeName: String { pool.name(of: next.claude) }
+
+    private var chosen: String { next.chosen.map(pool.name(of:)) ?? L10n.text("Automatic") }
+
+    private var detail: String {
+        let place = L10n.format("in %@", claudeName)
+        guard let until = next.until else { return place }
+        return place + " · " + L10n.format("Until %@", until.formatted(date: .omitted, time: .shortened))
     }
 }
 
@@ -381,7 +501,7 @@ private struct AnsweringChip: View {
                                           set: { pool.assign(chat.id, to: $0.isEmpty ? nil : $0) })) {
                     Text(pool.automaticTitle(chat)).tag("")
                     ForEach(chat.choices, id: \.self) { choice in
-                        Text(room(of: choice)).tag(choice)
+                        Text(pool.roomTitle(of: choice)).tag(choice)
                     }
                 } label: {
                     EmptyView()
@@ -409,11 +529,6 @@ private struct AnsweringChip: View {
         .accessibilityLabel(L10n.format("Account answering “%@”", title))
         .accessibilityValue(answering)
         .identified("conversation.\(chat.id).account")
-    }
-
-    private func room(of key: String) -> String {
-        guard let spent = pool.figures(of: key)?.fiveHour else { return pool.name(of: key) }
-        return pool.name(of: key) + " · \(spent)%"
     }
 
     private var answering: String {

@@ -8567,6 +8567,16 @@ do {
     let rows = source("Sources/App/SharedUsageSection.swift")
     check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
           "the dropdown offers the next conversation even with no conversation listed")
+    let item = source("Sources/App/ConversationsBar.swift")
+    check(item.contains("[pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey]")
+            && item.contains("let upcoming = (next ?? offered).filter { source.covers($0.claude) }")
+            && item.contains("ForEach(upcoming, id: \\.claude) { NextConversationRow(next: $0) }"),
+          "the conversations item offers the next conversation in the Claude in front and on the command line, above what it lists")
+    let terminal = PoolNext(id: "n4", claude: UsagePoolController.commandLineKey, to: "second", at: now,
+                            until: now.addingTimeInterval(600))
+    check(UsagePoolController.standing([terminal], lenders: [UsagePoolController.commandLineKey: ["second"]], now: now)
+            == [terminal],
+          "the command line's next conversation is chosen as a Claude's is, and stands while it draws on that account")
 }
 
 // MARK: - Artifacts across accounts

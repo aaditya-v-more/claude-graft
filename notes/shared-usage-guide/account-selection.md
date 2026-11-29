@@ -87,7 +87,10 @@ no release.
 Asked for by the owner on 29 November 2026: a way to start a new conversation
 on another account without changing the order or moving anything under way.
 The right click on the item and the dropdown's Claude Code section offer it for
-the Claude in front, which is the one about to get the new conversation. Graft
+the Claude in front, which is the one about to get the new conversation. The
+conversations item offers it above its list for that Claude and for the command
+line, which begins conversations of its own; the relay gives the command line's
+choice out the same way, since it is a member like any Claude. Graft
 keeps the choice in `next` in `usage-sharing.json`, naming its Claude, and
 hands it to the relay with every configuration, so a relay started since still
 has it. The relay gives it to the first request from that Claude that begins a
