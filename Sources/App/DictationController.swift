@@ -37,15 +37,23 @@ final class DictationController: ObservableObject {
     /// the main thread's.
     private final class Recording {
         let began = ProcessInfo.processInfo.systemUptime
+        /// Its entry in the history, written as it is heard.
+        let id = UUID()
         let microphone = DictationMicrophone()
         var isCommitted = false
         var isEnding = false
+        /// Ended untyped, and written down to the end for the history alone.
+        var isPutAway = false
+        /// A password field had the keyboard while it ran, so none of it is kept.
+        var metPassword = false
         var transcript = DictationTranscript()
         var quiet = DictationQuiet(startedAt: ProcessInfo.processInfo.systemUptime)
         var microphoneFailure: String?
         /// The app in front when the recording ended, which is where its words belong.
         var app: pid_t?
         var awake: NSObjectProtocol?
+        var kept = ""
+        var keptAt: TimeInterval = 0
 
         var stream: DictationStream?
         var backlog = Data()
@@ -155,8 +163,10 @@ final class DictationController: ObservableObject {
 
     private func listen() {
         unlisten()
+        // No scroll is a shortcut, and a trackpad or a Magic Mouse can report
+        // one for fingers that only rest or shift on it.
         let keys: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown,
-                                           .otherMouseDown, .scrollWheel]
+                                           .otherMouseDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: keys, handler: { [weak self] event in
             self?.pressed(event)
         }) { monitors.append(global) }
@@ -187,11 +197,7 @@ final class DictationController: ObservableObject {
     private func pressed(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            perform(gesture.otherKey(escape: false))
-            return
-        case .scrollWheel:
-            // A flick goes on scrolling after the fingers have left.
-            if event.momentumPhase.isEmpty { perform(gesture.otherKey(escape: false)) }
+            perform(gesture.clicked())
             return
         default:
             break
@@ -331,9 +337,9 @@ final class DictationController: ObservableObject {
                                      queue: work)
         stream.onFrame = { frame in
             DispatchQueue.main.async {
-                guard self.recording === recording else { return }
+                guard self.recording === recording || recording.isPutAway else { return }
                 recording.transcript.take(frame)
-                self.preview = recording.transcript.spoken
+                if self.recording === recording { self.preview = recording.transcript.spoken }
             }
         }
         stream.onEnd = { failure in
@@ -393,7 +399,7 @@ final class DictationController: ObservableObject {
             // Being written down, it can still be taken back and nothing else.
             guard [.escape, .away, .switchedOff].contains(reason) else { return }
             Diagnostics.note("dictation.taken-back", ["reason": "\(reason)"])
-            discard(recording)
+            putAway(recording, keepingHistory: reason.keepsHistory)
             preview = ""
             if case .notice = phase {} else { phase = .idle }
             return
@@ -413,7 +419,7 @@ final class DictationController: ObservableObject {
                 recording.stream?.finish()
             }
         } else {
-            discard(recording)
+            putAway(recording, keepingHistory: reason.keepsHistory)
             preview = ""
             if case .notice = phase {} else { phase = .idle }
         }
@@ -431,6 +437,34 @@ final class DictationController: ObservableObject {
         }
     }
 
+    /// Nothing more of it is typed, but unless it was thrown away it is written down
+    /// to the end, so the history keeps the service's corrections and not its guesses.
+    private func putAway(_ recording: Recording, keepingHistory: Bool) {
+        guard keepingHistory, !recording.metPassword, (settings?.dictationHistory ?? 0) > 0 else {
+            keepInHistory(recording, nil)
+            discard(recording)
+            return
+        }
+        // Kept as heard at once, so a crash while the corrections are awaited loses nothing.
+        keepInHistory(recording, recording.transcript.spoken)
+        if self.recording === recording { self.recording = nil }
+        if let awake = recording.awake { ProcessInfo.processInfo.endActivity(awake) }
+        recording.awake = nil
+        recording.isPutAway = true
+        work.async {
+            recording.microphone.stop()
+            guard let stream = recording.stream, stream.isOpen else {
+                // Sound not yet sent stays here: none leaves once the pill has gone.
+                recording.isOver = true
+                recording.stream?.cancel()
+                recording.backlog = Data()
+                return
+            }
+            recording.wantsClose = true
+            stream.finish()
+        }
+    }
+
     private func fail(_ recording: Recording, _ message: String) {
         guard self.recording === recording else { return }
         gesture.ended()
@@ -443,6 +477,12 @@ final class DictationController: ObservableObject {
     }
 
     private func streamEnded(_ recording: Recording, _ failure: DictationStream.Failure?) {
+        if recording.isPutAway {
+            let length = recording.transcript.spoken.count
+            Diagnostics.note("dictation.put-away", ["characters": length, "failure": failure?.kind ?? "none"])
+            keepInHistory(recording, recording.transcript.spoken)
+            return
+        }
         guard self.recording === recording else { return }
         let words = recording.transcript.spoken
         let heard = (recording.transcript.guesses, recording.transcript.corrections)
@@ -455,6 +495,7 @@ final class DictationController: ObservableObject {
         Diagnostics.note("dictation.answered", ["characters": length, "failure": failure?.kind ?? "none",
                                                 "guesses": heard.0, "corrections": heard.1])
         guard !words.isEmpty else {
+            keepInHistory(recording, nil)
             show(failure?.message ?? L10n.text("Nothing was heard."))
             return
         }
@@ -462,20 +503,19 @@ final class DictationController: ObservableObject {
         if let app = recording.app, app != NSWorkspace.shared.frontmostApplication?.processIdentifier {
             Diagnostics.note("dictation.delivered", ["typed": false, "moved": true])
             DictationTyping.copy(words)
-            Shared.dictationHistory.add(words, keeping: settings?.dictationHistory ?? 0)
+            keepInHistory(recording, words)
             show(L10n.text("You moved to another app, so the words are on the clipboard."))
             return
         }
-        deliver(words, trouble: failure?.message)
+        deliver(words, of: recording, trouble: failure?.message)
     }
 
-    private func deliver(_ words: String, trouble: String?) {
+    private func deliver(_ words: String, of recording: Recording, trouble: String?) {
         isDelivering = true
         phase = .transcribing
         let key = self.key
         let last = lastTyped
         let copies = settings?.dictationCopies == true
-        let kept = settings?.dictationHistory ?? 0
         work.async { [weak self] in
             // The press that ended a hands-free recording may still be down.
             let patience = Date().addingTimeInterval(1)
@@ -491,7 +531,7 @@ final class DictationController: ObservableObject {
                 Diagnostics.note("dictation.delivered",
                                  ["typed": typed, "password": place.isPassword, "copied": copies || !typed])
                 // What was said at a password field may be the password.
-                if !place.isPassword { Shared.dictationHistory.add(words, keeping: kept) }
+                self.keepInHistory(recording, place.isPassword ? nil : words)
                 if typed {
                     self.lastTyped = (place.app, Date())
                     if let trouble { self.show(trouble) } else { self.phase = .idle }
@@ -502,6 +542,13 @@ final class DictationController: ObservableObject {
                 }
             }
         }
+    }
+
+    /// However a recording ended, its words join the history; nil keeps nothing,
+    /// and nor does a password field having had the keyboard while it ran.
+    private func keepInHistory(_ recording: Recording, _ words: String?) {
+        Shared.dictationHistory.finish(recording.id, words: recording.metPassword ? nil : words,
+                                       keeping: settings?.dictationHistory ?? 0)
     }
 
     private func show(_ notice: String) {
@@ -554,10 +601,29 @@ final class DictationController: ObservableObject {
                 end(reason, fromKey: false)
             }
         }
+        if let recording, recording.isCommitted {
+            // A held recording can be carried into a password field and out again.
+            if !recording.metPassword, DictationTyping.keyboardIsGuarded {
+                recording.metPassword = true
+                keepInHistory(recording, nil)
+            }
+            keepUnfinished(recording)
+        }
         if recording == nil, gesture.state == .idle {
             clock?.invalidate()
             clock = nil
         }
+    }
+
+    /// Written down as it goes, so that a crash or a forced quit leaves what
+    /// was heard for the next launch to find.
+    private func keepUnfinished(_ recording: Recording) {
+        guard !recording.metPassword, now - recording.keptAt >= DictationLimits.historyEvery else { return }
+        recording.keptAt = now
+        let words = recording.transcript.spoken
+        guard words != recording.kept else { return }
+        recording.kept = words
+        Shared.dictationHistory.keepUnfinished(words, for: recording.id, keeping: settings?.dictationHistory ?? 0)
     }
 }
 

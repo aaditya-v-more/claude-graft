@@ -9415,8 +9415,8 @@ do {
           "a second tap keeps the recording going with no key held")
     check(twice.release(at: 2).isEmpty && twice.state == .locked,
           "however long that second tap is held")
-    check(twice.otherKey(escape: false).isEmpty,
-          "typing while it records hands-free is no reason to stop")
+    check(twice.otherKey(escape: false).isEmpty && twice.clicked().isEmpty,
+          "typing or clicking while it records hands-free is no reason to stop")
     check(twice.press(at: 30) == [.finish], "the next press ends a hands-free recording")
     check(twice.release(at: 30.1).isEmpty && twice.state == .idle, "and its release starts nothing")
 
@@ -9439,6 +9439,17 @@ do {
           "another key under the held one is a shortcut being typed, not speech")
     check(chord.release(at: 1).isEmpty && chord.state == .idle,
           "and letting go of that shortcut types nothing")
+
+    var clickedEarly = DictationGesture()
+    _ = clickedEarly.press(at: 0)
+    check(clickedEarly.clicked() == [.cancel(.chord)] && clickedEarly.state == .spent,
+          "a click before the press has outlasted a tap is a modifier-click, not speech")
+    var pointing = DictationGesture()
+    _ = pointing.press(at: 0)
+    _ = pointing.passed(0.3)
+    check(pointing.clicked().isEmpty && pointing.state == .held,
+          "once somebody is speaking, a click leaves the held recording going")
+    check(pointing.release(at: 5) == [.finish], "and letting go still types what was said")
 
     var escaped = DictationGesture()
     _ = escaped.press(at: 0)
@@ -9466,6 +9477,9 @@ do {
     check([DictationEnd.asked, .tooLong, .wentQuiet, .microphoneLost, .guarded].allSatisfy(\.keepsWords)
             && [DictationEnd.chord, .escape, .strayTap, .away, .switchedOff].allSatisfy { !$0.keepsWords },
           "what was said is typed unless the person took the press back or went away")
+    check(!DictationEnd.escape.keepsHistory
+            && [DictationEnd.chord, .strayTap, .away, .switchedOff, .asked, .microphoneLost].allSatisfy(\.keepsHistory),
+          "what was heard stays in the history however the recording ended, unless Escape threw it away")
 
     check(DictationLimits.end(elapsed: 599, quietFor: 0, handsFree: false) == nil
             && DictationLimits.end(elapsed: 600, quietFor: 0, handsFree: false) == .tooLong
@@ -9613,7 +9627,7 @@ do {
           "nothing said, heard or written down is kept on disk by what records, sends or types it")
     let keeping = read("Sources/App/DictationHistory.swift")
     check(!keeping.isEmpty && !["AVAudio", "pcm", "samples", "Diagnostics"].contains { keeping.contains($0) }
-            && parts[4].contains("if !place.isPassword { Shared.dictationHistory.add(words, keeping: kept) }"),
+            && parts[4].contains("self.keepInHistory(recording, place.isPassword ? nil : words)"),
           "the history holds words alone, never sound, and nothing said at a password field")
     let store = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "graft-history-\(UUID().uuidString).json")
     let history = DictationHistory(file: store)
@@ -9630,14 +9644,59 @@ do {
     history.keep(0)
     check(history.entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
           "turned off, what was kept is deleted and the file with it")
+
+    let cutOff = UUID()
+    history.keepUnfinished("half a thought", for: cutOff, keeping: 10)
+    check(history.entries.isEmpty, "a recording under way is not listed while it runs")
+    check(DictationHistory(file: store).entries.map(\.words) == ["half a thought"],
+          "but what it heard is found by the next launch, as a crash or a forced quit would leave it")
+    check(DictationHistory(file: store).entries.map(\.id) == [cutOff], "and found once, not at every launch")
+    let reloaded = DictationHistory(file: store)
+    let whole = UUID()
+    reloaded.keepUnfinished("the quick", for: whole, keeping: 10)
+    reloaded.keepUnfinished("the quick brown fox", for: whole, keeping: 10)
+    reloaded.finish(whole, words: "The quick brown fox.", keeping: 10)
+    check(DictationHistory(file: store).entries.map(\.words) == ["The quick brown fox.", "half a thought"],
+          "a recording that ends is kept once, as the service corrected it, and its guesses are gone")
+    let firstKept = reloaded.entries[0].at
+    reloaded.add("Said after.", keeping: 10, id: UUID())
+    reloaded.add("The quick brown fox jumps.", keeping: 10, at: firstKept.addingTimeInterval(60), id: whole)
+    check(reloaded.entries.map(\.words) == ["Said after.", "The quick brown fox jumps.", "half a thought"]
+            && reloaded.entries[1].at == firstKept,
+          "corrected later, a recording's entry is replaced where it stands and keeps its time, never doubled")
+    let secret = UUID()
+    reloaded.keepUnfinished("open sesame", for: secret, keeping: 10)
+    reloaded.finish(secret, words: nil, keeping: 10)
+    check(DictationHistory(file: store).entries.count == 3,
+          "and one that may not be kept leaves nothing behind for a launch to find")
+    reloaded.keepUnfinished("still going", for: UUID(), keeping: 10)
+    reloaded.keep(0)
+    check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "turned off, a recording under way goes with the rest")
+    reloaded.keepUnfinished("never kept", for: UUID(), keeping: 0)
+    check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "and with history off nothing of one is written down")
     check(parts.joined().components(separatedBy: "\n").filter { $0.contains("Diagnostics.note") }
             .allSatisfy { !$0.contains("words") && !$0.contains("text") && !$0.contains("token") },
           "and neither the words nor the login reach the diagnostics log")
     check(parts[4].components(separatedBy: "DictationTyping.askForTrust()").count == 2
             && parts[4].contains("private func switched(on: Bool)"),
           "macOS is asked for Accessibility from the switch alone, where somebody is there to read it")
-    check(parts[4].contains(".leftMouseDown") && parts[4].contains(".scrollWheel"),
-          "a click or a scroll under the held key is a shortcut, as a letter under it is")
+    check(parts[4].contains("perform(gesture.clicked())") && !parts[4].contains(".scrollWheel"),
+          "a scroll is never watched and a click is asked of the gesture, so a mouse moved while somebody speaks ends nothing")
+    check(parts[4].components(separatedBy: "putAway(recording, keepingHistory: reason.keepsHistory)").count == 3
+            && parts[4].contains("guard self.recording === recording || recording.isPutAway else { return }")
+            && parts[4].contains("keepInHistory(recording, recording.transcript.spoken)"),
+          "a recording cut short is still written down to its end, so the history keeps the corrections and not the guesses")
+    check(parts[4].contains("guard keepingHistory, !recording.metPassword, (settings?.dictationHistory ?? 0) > 0 else {")
+            && parts[4].contains("guard let stream = recording.stream, stream.isOpen else {")
+            && parts[1].contains("private(set) var isOpen"),
+          "with history off it is dropped at once, and sound not yet sent never leaves after the pill has gone")
+    check(parts[4].contains("words: recording.metPassword ? nil : words")
+            && parts[4].contains("if !recording.metPassword, DictationTyping.keyboardIsGuarded {"),
+          "nothing of a recording a password field had the keyboard for is kept, wherever its words went")
+    check(parts[4].contains("Shared.dictationHistory.keepUnfinished(words, for: recording.id"),
+          "and one under way is written down as it goes")
     check(parts[3].contains("if key.isModifier {\n            return key.isDown(flags:"),
           "a held modifier is read from the flags, since the key table says it is up")
     check(parts[4].components(separatedBy: "DictationMicrophone.askPermission").count == 3

@@ -67,6 +67,10 @@ enum DictationEnd: Equatable {
         case .chord, .escape, .strayTap, .away, .switchedOff: return false
         }
     }
+
+    /// Typed or not, what was heard stays in the history, unless the person
+    /// threw it away.
+    var keepsHistory: Bool { self != .escape }
 }
 
 /// What presses of the one key mean: held to speak, tapped twice to go on
@@ -174,8 +178,8 @@ struct DictationGesture {
         }
     }
 
-    /// Another key went down, or the pointer was clicked or scrolled. With
-    /// the key held that is a shortcut; hands-free, only Escape means anything.
+    /// Another key went down. With the key held that is a shortcut;
+    /// hands-free, only Escape means anything.
     mutating func otherKey(escape: Bool) -> [Action] {
         switch state {
         case .pressed, .held:
@@ -192,6 +196,15 @@ struct DictationGesture {
             return [.cancel(.escape)]
         default:
             return []
+        }
+    }
+
+    /// A click before the press has outlasted a tap is a modifier-click. Once
+    /// somebody is speaking the pointer is theirs to move, click and scroll.
+    mutating func clicked() -> [Action] {
+        switch state {
+        case .pressed, .tapped: return otherKey(escape: false)
+        default: return []
         }
     }
 
@@ -218,6 +231,9 @@ enum DictationLimits {
     static let keepAlive: TimeInterval = 4
     /// Sound kept while the connection opens: fifteen seconds of it.
     static let backlog = 16_000 * 2 * 15
+    /// A recording under way is written to the history this often, which is
+    /// as much of it as a crash can take.
+    static let historyEvery: TimeInterval = 2
 
     static func end(elapsed: TimeInterval, quietFor: TimeInterval, handsFree: Bool) -> DictationEnd? {
         if elapsed >= longest { return .tooLong }
