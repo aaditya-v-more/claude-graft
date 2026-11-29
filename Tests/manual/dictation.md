@@ -4,9 +4,10 @@ Platforms: macOS
 Needs: Claude signed in to one account, a working microphone
 Setup: Graft running, Claude closed. TextEdit open on an empty document.
 Do not touch: any chat. Nothing here sends a message.
-Put back: turn **Dictate into any app** off, and in System Settings › Privacy &
-Security remove Claude Graft from Accessibility and from Microphone if it was
-not there before.
+Put back: set **History** back to Off, which deletes what was kept, turn
+**Dictate into any app** off, and in System Settings › Privacy & Security
+remove Claude Graft from Accessibility and from Microphone if it was not there
+before.
 
 1. Open Graft's window, choose **Dictation** in the sidebar and turn on
    **Dictate into any app**.
@@ -28,10 +29,15 @@ not there before.
    held, and both sentences are typed after the last press.
 5. Tap right Command twice, say a few words, press Escape.
    Expect: the pill goes and nothing is typed.
-6. Press right Command+A (hold right Command, press A). Then hold right
-   Command for a second and click in the document before letting go.
-   Expect: TextEdit selects everything, as Command+A always does. No pill
-   after the A; the pill goes at the click. Nothing typed either time.
+6. Press right Command+A (hold right Command, press A). Click after the
+   last word to leave the selection. Then hold right Command and say a
+   sentence, and while still holding it and speaking, move the pointer
+   about, scroll the document up and down, and click once after the last
+   word. Let go.
+   Expect: TextEdit selects everything at the A, as Command+A always does,
+   with no pill and nothing typed. Through the moving, scrolling and click
+   the pill stays up showing the words, and the sentence is typed on
+   letting go.
 7. Tap right Command once and wait.
    Expect: nothing is typed and no pill stays.
 8. Tap right Command twice and stay silent.
@@ -59,11 +65,28 @@ not there before.
     Expect: the copied word is pasted, not the sentence. Turn on **Also copy
     what was said to the clipboard**, dictate another sentence and paste.
     Expect: that sentence is typed once and pasted once. Turn the switch off.
-15. Optional, ten minutes: tap the key twice and read aloud until it stops.
+15. On the Dictation page set History to the last 10. Hold right Command,
+    say "this one was cut short", and press A before letting go. Then tap
+    the key twice, say "this one was thrown away", and press Escape. Click
+    **Show History…**.
+    Expect: nothing typed either time. The history lists "this one was cut
+    short" once, capitalised and punctuated as a typed recording would be,
+    and not "this one was thrown away". `diagnostics.log` has a
+    `dictation.put-away` line for the first.
+16. Tap the key twice and speak for about ten seconds. While still speaking,
+    open Activity Monitor, select Claude Graft and Force Quit it. Open
+    Claude Graft again and click **Show History…** on the Dictation page.
+    Expect: the history lists what was said up to a few seconds before the
+    quit, once; its last words may be uncorrected. Quit and reopen Graft
+    again: still listed once.
+17. Optional, ten minutes: tap the key twice and read aloud until it stops.
     Expect: a countdown over the last 30 seconds, then everything said is typed.
 
 Pass when: held and hands-free recordings both type what was said where the
-cursor is, a shortcut, a stray tap and Escape type nothing, a password field
-is never typed into, and every failure says what went wrong and leaves the key
-working. Save `diagnostics.log` with the result: it has a `dictation.` line for
-each recording and must contain none of the words spoken.
+cursor is, moving, scrolling and clicking while speaking end nothing, a
+shortcut, a stray tap and Escape type nothing, a recording cut short or ended
+by a forced quit is in the history and one thrown away with Escape is not, a
+password field is never typed into, and every failure says what went wrong
+and leaves the key working. Save `diagnostics.log` with the result: it has a
+`dictation.` line for each recording and must contain none of the words
+spoken.

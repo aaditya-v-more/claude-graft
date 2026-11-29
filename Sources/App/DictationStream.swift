@@ -42,7 +42,7 @@ final class DictationStream {
 
     private let queue: DispatchQueue
     private let task: URLSessionWebSocketTask
-    private var isOpen = false
+    private(set) var isOpen = false
     private var isClosing = false
     private var hasEnded = false
     private var failure: Failure?

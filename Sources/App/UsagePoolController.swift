@@ -15,6 +15,10 @@ struct UsageSharing: Codable, Equatable {
     var holders: [String: Assignment]? = nil
     /// The accounts to use up first, first one first; nil goes by the resets.
     var first: [String]? = nil
+    /// The account each Claude's next conversation starts on, until one
+    /// begins, the choice runs out or the Mac sleeps. One that is over stays
+    /// until the relay has been told so and has shown it was not taken.
+    var next: [PoolNext]? = nil
 
     struct Assignment: Codable, Equatable {
         var to: String
@@ -361,6 +365,7 @@ final class UsagePoolController: ObservableObject {
         attach(store: store, usage: usage)
         schedule()
         watchClaudes()
+        watchSleep()
         sync()
         let peek = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             self?.followStores()
@@ -397,6 +402,7 @@ final class UsagePoolController: ObservableObject {
                     if self.status != status { self.status = status }
                     if self.filed != records.filed { self.filed = records.filed }
                     if self.focused != records.focused { self.focused = records.focused }
+                    if self.settleNext() { self.sync() }
                 }
                 self.peekAgainIfAsked()
             }
@@ -452,6 +458,138 @@ final class UsagePoolController: ObservableObject {
         next.assignments[session] = member.map { UsageSharing.Assignment(to: $0, at: Date()) }
         persist(next)
         sync()
+    }
+
+    // MARK: - The next conversation
+
+    /// Long enough to get to the Claude and start typing, short enough that a
+    /// choice forgotten about does not catch a conversation begun much later.
+    static let nextWindow: TimeInterval = 10 * 60
+
+    /// What the dropdown offers for the next conversation in a Claude.
+    struct NextConversation: Equatable {
+        var claude: String
+        /// Its own account first, one name to an account.
+        var choices: [String]
+        var chosen: String?
+        var until: Date?
+    }
+
+    /// The choice waiting for the next conversation `claude` begins.
+    func next(in claude: String, now: Date = Date()) -> PoolNext? {
+        sharing.next?.first { $0.claude == claude && $0.until > now }
+    }
+
+    /// Nil for a Claude that draws on nobody, which has nothing to choose.
+    func nextConversation(in claude: String?, now: Date = Date()) -> NextConversation? {
+        guard let claude else { return nil }
+        let choices = members(of: claude)
+        guard choices.count > 1 else { return nil }
+        let waiting = next(in: claude, now: now)
+        // By the name the list uses, which a renewed login can change.
+        let wanted = waiting.flatMap { accountUuid(of: $0.to) }
+        let chosen = waiting.flatMap { choice in
+            choices.first { $0 == choice.to || (wanted != nil && accountUuid(of: $0) == wanted) }
+        }
+        return NextConversation(claude: claude, choices: choices, chosen: chosen, until: waiting?.until)
+    }
+
+    /// Nil takes the choice back. Either way a choice already waiting there
+    /// is over at once.
+    func startNext(in claude: String, on member: String?, now: Date = Date()) {
+        var next = sharing
+        var waiting = Self.ended(next.next, in: claude, at: now) ?? []
+        if let member {
+            waiting.append(PoolNext(id: UUID().uuidString, claude: claude, to: member, at: now,
+                                    until: now.addingTimeInterval(Self.nextWindow)))
+        }
+        next.next = waiting.isEmpty ? nil : waiting
+        persist(next)
+        Diagnostics.note("usage next conversation", ["claude": claude, "chosen": member != nil])
+        sync()
+        // Nothing else redraws the bar at the moment the choice runs out.
+        if member != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.nextWindow + 1) { [weak self] in
+                self?.objectWillChange.send()
+                self?.sync()
+            }
+        }
+    }
+
+    /// Each choice still waiting, or only `claude`'s, made over at `now`. It
+    /// is still sent, so a conversation that began just before keeps it.
+    static func ended(_ waiting: [PoolNext]?, in claude: String? = nil, at now: Date) -> [PoolNext]? {
+        waiting?.map { (choice: PoolNext) -> PoolNext in
+            guard choice.until > now, claude == nil || choice.claude == claude else { return choice }
+            var over = choice
+            over.until = now
+            return over
+        }
+    }
+
+    /// A choice the relay gave to a conversation becomes that conversation's
+    /// own, as if picked from its row. Dated when it was made, so the row says
+    /// so if the account had no room for its first message.
+    static func settled(_ sharing: UsageSharing, taken: [String: String]) -> UsageSharing {
+        var next = sharing
+        for choice in sharing.next ?? [] {
+            guard let session = taken[choice.id] else { continue }
+            next.assignments[session] = UsageSharing.Assignment(to: choice.to, at: choice.at)
+        }
+        let left = (sharing.next ?? []).filter { taken[$0.id] == nil }
+        next.next = left.isEmpty ? nil : left
+        return next
+    }
+
+    /// Once the relay has answered a configuration made at `sent`, a choice
+    /// over by then that it has not given away never can be.
+    static func unspent(_ waiting: [PoolNext]?, over sent: Date) -> [PoolNext]? {
+        let left = (waiting ?? []).filter { $0.until > sent }
+        return left.isEmpty ? nil : left
+    }
+
+    /// The choices that still name an account their Claude draws on, its own
+    /// included. One over for a day goes even with no relay to say so.
+    static func standing(_ waiting: [PoolNext]?, lenders: [String: [String]],
+                         now: Date = Date()) -> [PoolNext]? {
+        let left = (waiting ?? []).filter { choice in
+            let list = lenders[choice.claude] ?? []
+            return !list.isEmpty && ([choice.claude] + list).contains(choice.to)
+                && now.timeIntervalSince(choice.until) < 86_400
+        }
+        return left.isEmpty ? nil : left
+    }
+
+    /// `sent` is when the configuration the relay just answered was made; a
+    /// look at the status alone delivers none.
+    private func settleNext(over sent: Date? = nil) -> Bool {
+        guard sharing.next != nil else { return false }
+        var next = Self.settled(sharing, taken: status?.taken ?? [:])
+        if let sent { next.next = Self.unspent(next.next, over: sent) }
+        guard next != sharing else { return false }
+        persist(next)
+        return true
+    }
+
+    /// Sleep ends a choice for the next conversation: it was made for the
+    /// next few minutes at the Mac, not for whenever somebody comes back. The
+    /// pass at sleep may not reach the relay, so waking makes another.
+    private func watchSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
+                                            queue: .main) { [weak self] _ in
+            guard let self, let ended = UsagePoolController.ended(self.sharing.next, at: Date()),
+                  ended != self.sharing.next else { return }
+            var next = self.sharing
+            next.next = ended
+            self.persist(next)
+            self.sync()
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                            queue: .main) { [weak self] _ in
+            guard self?.sharing.next != nil else { return }
+            self?.sync()
+        })
     }
 
     /// One account signed in twice is one entry, holding the newer login.
@@ -770,6 +908,13 @@ final class UsagePoolController: ObservableObject {
             : profile(of: key).flatMap { usage?.entry(for: $0) }?.usage
     }
 
+    /// An account as a menu offers it, with what its five hours have spent:
+    /// the reason to pick one is nearly always room.
+    func roomTitle(of key: String) -> String {
+        guard let spent = figures(of: key)?.fiveHour else { return name(of: key) }
+        return name(of: key) + " · \(spent)%"
+    }
+
     /// The order in effect, which is the relay's: see `PoolPolicy.order`.
     func order(now: Date = Date()) -> [String] {
         Self.order(everyone, first: sharing.first ?? [], account: accountUuid(of:),
@@ -872,6 +1017,7 @@ final class UsagePoolController: ObservableObject {
             let kept = first.filter(known.contains)
             next.first = kept.isEmpty ? nil : kept
         }
+        next.next = Self.standing(next.next, lenders: next.lenders, now: now)
         let held = Self.holders(next.holders ?? [:], hearing: status?.sessions ?? [], known: known)
         next.holders = held.isEmpty ? nil : held
         guard next != sharing else { return }
@@ -1221,6 +1367,7 @@ final class UsagePoolController: ObservableObject {
         let assignments = sharing.assignments.mapValues(\.to)
         let holders = sharing.holders?.mapValues(\.to)
         let first = sharing.first
+        let waiting = sharing.next
         let wantsCommandLine = inputs.contains { $0.key == Self.commandLineKey }
 
         queue.async {
@@ -1271,7 +1418,7 @@ final class UsagePoolController: ObservableObject {
                                   borrowsFrom: input.borrowsFrom)
             }
             let configuration = PoolConfiguration(enabled: true, members: members, assignments: assignments,
-                                                  holders: holders, first: first)
+                                                  holders: holders, first: first, next: waiting)
             let journal = PoolEnvironment.readJournal()
             // Read before the relay is told anything: lines still in, or a
             // Claude Code that read them before they came out, need it up.
@@ -1280,7 +1427,10 @@ final class UsagePoolController: ObservableObject {
             let wanted = !members.isEmpty || !journal.profiles.isEmpty || commandLineHeld
                 || CommandLineEnvironment.stillPointing()
             let paused = keyShut && !members.isEmpty
+            let sent = Date()
             var (status, problem) = self.deliver(configuration, wanted: wanted, complete: !keyShut)
+            // Shut, the relay is only asked how it is, and told nothing.
+            var configured = status != nil && !keyShut
             let commandLineState = Self.settleCommandLine(wanted: wantsCommandLine, relayReady: status != nil,
                                                           reading: commandLineReading)
             self.commandLineHeld = CommandLineEnvironment.read()?.holding ?? commandLineHeld
@@ -1303,6 +1453,7 @@ final class UsagePoolController: ObservableObject {
                 // A relay that was not needed until the lines went in.
                 if status == nil, states.values.contains(where: \.holdsLines) {
                     (status, problem) = self.deliver(configuration, wanted: true, complete: true)
+                    configured = status != nil
                 }
             } else if wanted, key == nil {
                 problem = problem ?? (paused
@@ -1311,6 +1462,7 @@ final class UsagePoolController: ObservableObject {
             }
 
             let records = self.lookUpRecords(status?.sessions ?? [], profiles: claudeProfiles)
+            let delivered = configured ? sent : nil
             DispatchQueue.main.async {
                 self.learnAccounts(claudeLogins)
                 // Only what changed: every assignment redraws whatever is
@@ -1324,6 +1476,7 @@ final class UsagePoolController: ObservableObject {
                 if self.environment != environment { self.environment = environment }
                 if self.filed != records.filed { self.filed = records.filed }
                 if self.focused != records.focused { self.focused = records.focused }
+                if self.settleNext(over: delivered) { self.syncAgain = true }
                 self.syncing = false
                 if self.syncAgain {
                     self.syncAgain = false

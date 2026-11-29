@@ -343,15 +343,17 @@ private struct LenderRow: View {
 }
 
 /// Conversations in the dropdown, each with the account answering it and a
-/// menu to move it. Only conversations from a Claude that has accounts to draw
-/// on are listed, the one in front first.
+/// menu to move it, and the account the next one in the Claude in front starts
+/// on. Only conversations from a Claude that has accounts to draw on are
+/// listed, the one in front first.
 struct SharedChats: View {
     @ObservedObject private var pool = Shared.usagePool
     @ObservedObject private var frontmost = Shared.frontmost
 
     var body: some View {
-        ConversationList(chats: pool.chats(front: frontmost.profile),
-                         front: pool.claudeKey(for: frontmost.profile))
+        let front = pool.claudeKey(for: frontmost.profile)
+        ConversationList(chats: pool.chats(front: frontmost.profile), front: front,
+                         next: pool.nextConversation(in: front))
     }
 }
 
@@ -387,11 +389,15 @@ struct LendingPausedNotice: View {
 struct ConversationList: View {
     let chats: [UsagePoolController.Chat]
     var front: String? = nil
+    /// Nil where the Claude in front draws on nobody.
+    var next: UsagePoolController.NextConversation? = nil
     @State private var othersShown: Bool
 
-    init(chats: [UsagePoolController.Chat], front: String? = nil, othersShown: Bool = false) {
+    init(chats: [UsagePoolController.Chat], front: String? = nil,
+         next: UsagePoolController.NextConversation? = nil, othersShown: Bool = false) {
         self.chats = chats
         self.front = front
+        self.next = next
         _othersShown = State(initialValue: othersShown)
     }
 
@@ -400,7 +406,7 @@ struct ConversationList: View {
     }
 
     var body: some View {
-        if !chats.isEmpty {
+        if !chats.isEmpty || next != nil {
             let others = chats.filter { $0.id != inFront?.id }
             let showClaude = Set(chats.map(\.claude)).count > 1
             VStack(alignment: .leading, spacing: 5) {
@@ -440,11 +446,81 @@ struct ConversationList: View {
                         ChatRow(chat: chat, showClaude: showClaude, inFront: false)
                     }
                 }
+                if let next {
+                    NextChatRow(next: next)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 2)
         }
+    }
+}
+
+/// Where the next conversation begun in the Claude in front starts, for that
+/// one conversation: the first to begin takes the choice, and it runs out
+/// unused after `UsagePoolController.nextWindow` or at sleep.
+private struct NextChatRow: View {
+    let next: UsagePoolController.NextConversation
+    @ObservedObject private var pool = Shared.usagePool
+
+    var body: some View {
+        let title = L10n.text("Next conversation")
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                if let until {
+                    Text(until)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .spoken(title, value: until ?? "")
+            .identified("next-conversation")
+            Spacer(minLength: 4)
+            if next.chosen != nil {
+                Button { pool.startNext(in: next.claude, on: nil) } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Go by the order again")
+                .accessibilityLabel(L10n.text("Cancel the choice for the next conversation"))
+                .identified("next-conversation.cancel")
+            }
+            Menu {
+                Picker(selection: Binding(get: { next.chosen ?? "" },
+                                          set: { pool.startNext(in: next.claude, on: $0.isEmpty ? nil : $0) })) {
+                    Text("Automatic").tag("")
+                    ForEach(next.choices, id: \.self) { choice in
+                        Text(pool.roomTitle(of: choice)).tag(choice)
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    if let key = next.chosen, let icon = FrontIcon.image(for: pool.preset(of: key)) {
+                        Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                    }
+                    Text(chosen).font(.callout)
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Which account the next conversation in this Claude starts on")
+            .accessibilityLabel(L10n.text("Account the next conversation starts on"))
+            .accessibilityValue(chosen)
+            .identified("next-conversation.account")
+        }
+    }
+
+    private var chosen: String { next.chosen.map(pool.name(of:)) ?? L10n.text("Automatic") }
+
+    private var until: String? {
+        next.until.map { L10n.format("Until %@", $0.formatted(date: .omitted, time: .shortened)) }
     }
 }
 
@@ -492,7 +568,7 @@ private struct ChatRow: View {
                                           set: { pool.assign(chat.id, to: $0.isEmpty ? nil : $0) })) {
                     Text(pool.automaticTitle(chat)).tag("")
                     ForEach(chat.choices, id: \.self) { choice in
-                        Text(room(of: choice)).tag(choice)
+                        Text(pool.roomTitle(of: choice)).tag(choice)
                     }
                 } label: {
                     EmptyView()
@@ -521,13 +597,6 @@ private struct ChatRow: View {
     }
 
     private var showsDetail: Bool { showClaude || chat.passedOver }
-
-    /// An account in the menu, with what its five hours have spent: the
-    /// reason to move a conversation is nearly always room.
-    private func room(of key: String) -> String {
-        guard let spent = pool.figures(of: key)?.fiveHour else { return pool.name(of: key) }
-        return pool.name(of: key) + " · \(spent)%"
-    }
 
     private var answeringKey: String? { UsagePoolController.answeringKey(chat) }
 

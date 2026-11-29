@@ -92,6 +92,23 @@ moves it with the same choices as its row. Until
 minutes, and a person who switched chats saw the bar go on naming one no longer
 in front, or "New session" for a test chat begun minutes earlier.
 
+While an account waits for the next conversation in the Claude in front
+([account-selection.md](account-selection.md)), the bar is about that one in
+the conversation's place: the text says "Next: Claude 2", the strip lights that
+account and the figure is its own, because whoever chose it is about to leave
+the conversation on screen for a new one. The spoken title names it once, with
+the text, and the strip's words say only who is drawn on. The right click offers the same accounts
+under "Start the next conversation in", each with its five-hour figure, the
+time the choice waits until, and Automatic to take it back; the dropdown has
+the same as a row of its own under Claude Code, with a button that takes it
+back, which goes with that section to the conversations item while that item
+can be reached ([command-line.md](command-line.md)). Both are there whether or not a conversation is on screen, so the right
+click opens a menu over any Claude that draws on another account, and over one
+that draws on nobody it still opens the dropdown. The menu reads the
+conversation afresh rather than the bar's copy of it, which is kept while its
+words stay the same: choosing the account already answering changes no words,
+and the menu went on ticking Automatic.
+
 Which conversation is on screen is Claude's word alone. It writes
 `lastFocusedAt`, in milliseconds, into a conversation's record the moment its
 window switches to it, so the bar names the conversation the front Claude's

@@ -132,7 +132,13 @@ anything lends. It lists what the relay carried in the last day, newest first,
 under All, Desktop or CLI, each row with its Claude or the command line, the
 account answering it, and a menu of its Claude's own accounts: a conversation
 moves only within what its Claude draws on, from its next request. While the
-item is reachable the first item leaves out its Shared chats section.
+item is reachable the first item leaves out its Shared chats section, and with
+it that section's Next conversation row; the item has one above its list for
+the Claude in front and one for the command line, each with the accounts it
+draws on ([account-selection.md](account-selection.md)). The Claude in front is
+`FrontmostClaude`'s, which keeps the last Claude while Graft is in front and has
+none while a terminal is, so a terminal in front leaves the command line's row
+alone.
 
 A command line session that left no transcript is not listed. T3 Code names
 each thread with a second call run with persistence off, and listed, that call

@@ -672,6 +672,18 @@
 "Copy" = "Copy";
 "Remove" = "Remove";
 "Clear History" = "Clear History";
+"Start the next conversation in" = "Start the next conversation in";
+"Until %@" = "Until %@";
+"Next: %@" = "Next: %@";
+"The next conversation starts in %@" = "The next conversation starts in %@";
+"Next conversation" = "Next conversation";
+"Go by the order again" = "Go by the order again";
+"Cancel the choice for the next conversation" = "Cancel the choice for the next conversation";
+"Which account the next conversation in this Claude starts on" = "Which account the next conversation in this Claude starts on";
+"Account the next conversation starts on" = "Account the next conversation starts on";
+"Cancel the choice for the next conversation in %@" = "Cancel the choice for the next conversation in %@";
+"Account the next conversation in %@ starts on" = "Account the next conversation in %@ starts on";
+"Which account the next conversation starts on" = "Which account the next conversation starts on";
 
 /* Claude Code CLI and the conversations item */
 "Claude Code CLI" = "Claude Code CLI";

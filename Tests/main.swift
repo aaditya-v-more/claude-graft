@@ -2768,8 +2768,8 @@ do {
     let menuBar = read("App/MenuBarController.swift")
     check(menuBar.contains("setAccessibilityIdentifier(\"status-item\")"),
           "the menu bar item can be asked for by a name that does not change with its figure")
-    check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, chat]"),
-          "and says in words whose figure it shows, which account answers, what its symbol stands for and which conversation has just begun")
+    check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, next, chat]"),
+          "and says in words whose figure it shows, which account answers, what its symbol stands for, which conversation has just begun and where the next one starts")
     check(menuBar.contains("answering.flatMap(pool.entry(of:)) ?? $0")
             && menuBar.contains("statusEntry(front: nil, besides: pool.accountsWeighed())"),
           "the figure beside a Claude is the answering account's, and accounts signed in here are weighed when no Claude is named")
@@ -8334,10 +8334,10 @@ do {
     let bar = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/App/MenuBarController.swift"),
         encoding: .utf8)) ?? ""
-    check(bar.contains("if wasShowing, let id = chat?.id { keepReachable(id) }")
-            && bar.contains("guard let self, self.newChat?.id == id, self.tickerText != nil, !self.isShowing")
-            && bar.contains("let text = chat?.id == tickerRefused ? nil : words"),
-          "text that pushes the item out of a full bar gives way, and stays out for that conversation")
+    check(bar.contains("if wasShowing, let subject { keepReachable(subject) }")
+            && bar.contains("guard let self, self.tickerSubject == subject, self.tickerText != nil, !self.isShowing")
+            && bar.contains("let text = subject == tickerRefused ? nil : words"),
+          "text that pushes the item out of a full bar gives way, and stays out for that conversation or choice")
     check(bar.contains("item?.menu = menu\n        button.performClick(nil)\n        item?.menu = nil")
             && !bar.contains("menu.popUp(positioning:"),
           "the right-click menu opens under the item, where macOS puts menu-bar menus")
@@ -8447,7 +8447,8 @@ do {
 
     check(!bar.contains("Timer(") && !bar.contains("setNeedsDisplay") && !bar.contains("advanceTicker"),
           "nothing in Graft wakes while the text moves: no timer, and the button is never asked to draw again")
-    check(bar.contains("tickerStarted = nil\n") && bar.contains("NewChatTicker.Picture(text, font: font, started: tickerStarted)"),
+    check(bar.contains("if subject != tickerSubject { tickerStarted = nil }")
+            && bar.contains("NewChatTicker.Picture(text, font: font, started: tickerStarted)"),
           "a new conversation starts its pass from the beginning, and new words for the same one carry on")
     let walk = controllerSource.components(separatedBy: "func lookUpRecords(").last?
         .components(separatedBy: "/// Read again only when the transcript has grown").first ?? ""
@@ -8487,6 +8488,95 @@ do {
     check(bar.contains("let symbol = alert ?? (front == nil ? StatusSymbol.idle : nil)")
             && bar.contains("afterImage: button.image != nil"),
           "Graft's own mark gives way to the Claude in front, and comes back for an update or when none is shown")
+}
+
+section("The next conversation starts where it was asked to")
+
+do {
+    // Whole seconds, so a date that goes through JSON comes back equal.
+    let now = Date(timeIntervalSinceReferenceDate: 816_000_000)
+    let soon = PoolNext(id: "n1", claude: "main", to: "second", at: now.addingTimeInterval(-30),
+                        until: now.addingTimeInterval(570))
+    let elsewhere = PoolNext(id: "n2", claude: "second", to: "main", at: now, until: now.addingTimeInterval(600))
+    let sharing = UsageSharing(lenders: ["main": ["second"]], next: [soon])
+    let settled = UsagePoolController.settled(sharing, taken: ["n1": "s1"])
+    check(settled.assignments["s1"] == UsageSharing.Assignment(to: "second", at: soon.at) && settled.next == nil,
+          "a choice the relay gave to a conversation becomes that conversation's own, dated when it was made")
+    check(UsagePoolController.settled(sharing, taken: ["n0": "s1"]) == sharing,
+          "a choice the relay has not given away goes on waiting")
+
+    let ended = UsagePoolController.ended([soon, elsewhere], in: "main", at: now)
+    check(ended?.first?.until == now && ended?.first?.id == soon.id && ended?.last == elsewhere,
+          "taking a choice back ends it at once, and only that Claude's")
+    check(UsagePoolController.ended([soon, elsewhere], at: now)?.allSatisfy { $0.until == now } == true,
+          "sleep ends every choice")
+    check(UsagePoolController.unspent(ended, over: now) == [elsewhere]
+            && UsagePoolController.unspent([soon], over: now) == [soon],
+          "an ended choice is let go once the relay has answered a configuration that said so, and a live one is not")
+
+    let lenders = ["main": ["second"]]
+    check(UsagePoolController.standing([soon], lenders: lenders, now: now) == [soon],
+          "a choice stands while its Claude draws on the account it names")
+    check(UsagePoolController.standing([soon], lenders: ["main": ["third"]], now: now) == nil
+            && UsagePoolController.standing([soon], lenders: [:], now: now) == nil,
+          "and goes once its Claude stops drawing on that account, or on anybody")
+    let home = PoolNext(id: "n3", claude: "main", to: "main", at: now, until: now.addingTimeInterval(600))
+    check(UsagePoolController.standing([home], lenders: lenders, now: now) == [home],
+          "a Claude's own account may be chosen for its next conversation, against the order")
+    check(UsagePoolController.standing([soon], lenders: lenders, now: soon.until.addingTimeInterval(86_400)) == nil,
+          "a choice over for a day goes even with no relay to say it was not taken")
+    check(UsagePoolController.nextWindow == 10 * 60, "a choice waits ten minutes for a conversation to begin")
+
+    let older = Data(#"{"lenders":{"main":["second"]},"assignments":{}}"#.utf8)
+    check((try? JSONDecoder().decode(UsageSharing.self, from: older)).map { $0.next == nil } == true,
+          "a settings file from before choices for the next conversation still reads")
+    let quiet = Data(#"{"binary":"x","pid":1,"started":0,"enabled":true,"configured":true,"members":[],"recent":[],"sessions":[],"openExchanges":0}"#.utf8)
+    check((try? JSONDecoder().decode(PoolStatus.self, from: quiet)).map { $0.taken == nil } == true,
+          "and a relay from before them is still understood")
+    let configuration = PoolConfiguration(enabled: true, members: [], next: [soon, elsewhere])
+    check((try? JSONEncoder().encode(configuration)).flatMap { try? JSONDecoder().decode(PoolConfiguration.self, from: $0) }
+            == configuration,
+          "the choices reach the relay whole")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    func source(_ path: String) -> String { (try? String(contentsOf: repo.appending(path: path), encoding: .utf8)) ?? "" }
+    let relay = source("Sources/Relay/PoolState.swift")
+    check(relay.contains("guard begins, !bound, conversations[session] == nil, launchers[session] == nil,")
+            && relay.contains("let choice = next.first(where: { $0.claude == own && $0.until > now && taken[$0.id] == nil }),")
+            && relay.contains("?? chosenNext(for: session, own: own, begins: begins, bound: bound, now: now, counted: counted)"),
+          "only a new conversation's first request, from the Claude it was chosen for, takes the choice, and only once")
+    let pool = source("Sources/App/UsagePoolController.swift")
+    check(pool.contains("forName: NSWorkspace.willSleepNotification") && pool.contains("forName: NSWorkspace.didWakeNotification")
+            && pool.contains("watchSleep()")
+            && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
+          "a choice ends at sleep, and the relay hears so on waking if not before")
+    check(pool.contains("holders: holders, first: first, next: waiting)")
+            && pool.contains("var configured = status != nil && !keyShut")
+            && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
+            && pool.contains("if self.settleNext() { self.sync() }"),
+          "every pass hands the relay the choices, and turns the ones it gave away into choices for their conversations")
+    let bar = source("Sources/App/MenuBarController.swift")
+    check(bar.contains("guard chat != nil || next != nil else { return nil }")
+            && bar.contains("addChoices(for: next, to: menu)")
+            && bar.contains("let menu = rightClickMenu(), let button = item?.button"),
+          "the right click offers the next conversation whether or not one is on screen")
+    check(bar.contains("let words = next.map { NewChatTicker.next(pool.name(of: $0.to)) }")
+            && bar.contains("let answering = waiting ?? named.flatMap")
+            && NewChatTicker.next("Claude 2") == "Next: Claude 2",
+          "while a choice waits, the bar names it, lights it and shows its figure in place of the conversation on screen")
+    let rows = source("Sources/App/SharedUsageSection.swift")
+    check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
+          "the dropdown offers the next conversation even with no conversation listed")
+    let item = source("Sources/App/ConversationsBar.swift")
+    check(item.contains("[pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey]")
+            && item.contains("let upcoming = (next ?? offered).filter { source.covers($0.claude) }")
+            && item.contains("ForEach(upcoming, id: \\.claude) { NextConversationRow(next: $0) }"),
+          "the conversations item offers the next conversation in the Claude in front and on the command line, above what it lists")
+    let terminal = PoolNext(id: "n4", claude: UsagePoolController.commandLineKey, to: "second", at: now,
+                            until: now.addingTimeInterval(600))
+    check(UsagePoolController.standing([terminal], lenders: [UsagePoolController.commandLineKey: ["second"]], now: now)
+            == [terminal],
+          "the command line's next conversation is chosen as a Claude's is, and stands while it draws on that account")
 }
 
 // MARK: - Artifacts across accounts
@@ -9665,8 +9755,8 @@ do {
           "a second tap keeps the recording going with no key held")
     check(twice.release(at: 2).isEmpty && twice.state == .locked,
           "however long that second tap is held")
-    check(twice.otherKey(escape: false).isEmpty,
-          "typing while it records hands-free is no reason to stop")
+    check(twice.otherKey(escape: false).isEmpty && twice.clicked().isEmpty,
+          "typing or clicking while it records hands-free is no reason to stop")
     check(twice.press(at: 30) == [.finish], "the next press ends a hands-free recording")
     check(twice.release(at: 30.1).isEmpty && twice.state == .idle, "and its release starts nothing")
 
@@ -9689,6 +9779,17 @@ do {
           "another key under the held one is a shortcut being typed, not speech")
     check(chord.release(at: 1).isEmpty && chord.state == .idle,
           "and letting go of that shortcut types nothing")
+
+    var clickedEarly = DictationGesture()
+    _ = clickedEarly.press(at: 0)
+    check(clickedEarly.clicked() == [.cancel(.chord)] && clickedEarly.state == .spent,
+          "a click before the press has outlasted a tap is a modifier-click, not speech")
+    var pointing = DictationGesture()
+    _ = pointing.press(at: 0)
+    _ = pointing.passed(0.3)
+    check(pointing.clicked().isEmpty && pointing.state == .held,
+          "once somebody is speaking, a click leaves the held recording going")
+    check(pointing.release(at: 5) == [.finish], "and letting go still types what was said")
 
     var escaped = DictationGesture()
     _ = escaped.press(at: 0)
@@ -9716,6 +9817,9 @@ do {
     check([DictationEnd.asked, .tooLong, .wentQuiet, .microphoneLost, .guarded].allSatisfy(\.keepsWords)
             && [DictationEnd.chord, .escape, .strayTap, .away, .switchedOff].allSatisfy { !$0.keepsWords },
           "what was said is typed unless the person took the press back or went away")
+    check(!DictationEnd.escape.keepsHistory
+            && [DictationEnd.chord, .strayTap, .away, .switchedOff, .asked, .microphoneLost].allSatisfy(\.keepsHistory),
+          "what was heard stays in the history however the recording ended, unless Escape threw it away")
 
     check(DictationLimits.end(elapsed: 599, quietFor: 0, handsFree: false) == nil
             && DictationLimits.end(elapsed: 600, quietFor: 0, handsFree: false) == .tooLong
@@ -9863,7 +9967,7 @@ do {
           "nothing said, heard or written down is kept on disk by what records, sends or types it")
     let keeping = read("Sources/App/DictationHistory.swift")
     check(!keeping.isEmpty && !["AVAudio", "pcm", "samples", "Diagnostics"].contains { keeping.contains($0) }
-            && parts[4].contains("if !place.isPassword { Shared.dictationHistory.add(words, keeping: kept) }"),
+            && parts[4].contains("self.keepInHistory(recording, place.isPassword ? nil : words)"),
           "the history holds words alone, never sound, and nothing said at a password field")
     let store = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "graft-history-\(UUID().uuidString).json")
     let history = DictationHistory(file: store)
@@ -9880,14 +9984,59 @@ do {
     history.keep(0)
     check(history.entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
           "turned off, what was kept is deleted and the file with it")
+
+    let cutOff = UUID()
+    history.keepUnfinished("half a thought", for: cutOff, keeping: 10)
+    check(history.entries.isEmpty, "a recording under way is not listed while it runs")
+    check(DictationHistory(file: store).entries.map(\.words) == ["half a thought"],
+          "but what it heard is found by the next launch, as a crash or a forced quit would leave it")
+    check(DictationHistory(file: store).entries.map(\.id) == [cutOff], "and found once, not at every launch")
+    let reloaded = DictationHistory(file: store)
+    let whole = UUID()
+    reloaded.keepUnfinished("the quick", for: whole, keeping: 10)
+    reloaded.keepUnfinished("the quick brown fox", for: whole, keeping: 10)
+    reloaded.finish(whole, words: "The quick brown fox.", keeping: 10)
+    check(DictationHistory(file: store).entries.map(\.words) == ["The quick brown fox.", "half a thought"],
+          "a recording that ends is kept once, as the service corrected it, and its guesses are gone")
+    let firstKept = reloaded.entries[0].at
+    reloaded.add("Said after.", keeping: 10, id: UUID())
+    reloaded.add("The quick brown fox jumps.", keeping: 10, at: firstKept.addingTimeInterval(60), id: whole)
+    check(reloaded.entries.map(\.words) == ["Said after.", "The quick brown fox jumps.", "half a thought"]
+            && reloaded.entries[1].at == firstKept,
+          "corrected later, a recording's entry is replaced where it stands and keeps its time, never doubled")
+    let secret = UUID()
+    reloaded.keepUnfinished("open sesame", for: secret, keeping: 10)
+    reloaded.finish(secret, words: nil, keeping: 10)
+    check(DictationHistory(file: store).entries.count == 3,
+          "and one that may not be kept leaves nothing behind for a launch to find")
+    reloaded.keepUnfinished("still going", for: UUID(), keeping: 10)
+    reloaded.keep(0)
+    check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "turned off, a recording under way goes with the rest")
+    reloaded.keepUnfinished("never kept", for: UUID(), keeping: 0)
+    check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "and with history off nothing of one is written down")
     check(parts.joined().components(separatedBy: "\n").filter { $0.contains("Diagnostics.note") }
             .allSatisfy { !$0.contains("words") && !$0.contains("text") && !$0.contains("token") },
           "and neither the words nor the login reach the diagnostics log")
     check(parts[4].components(separatedBy: "DictationTyping.askForTrust()").count == 2
             && parts[4].contains("private func switched(on: Bool)"),
           "macOS is asked for Accessibility from the switch alone, where somebody is there to read it")
-    check(parts[4].contains(".leftMouseDown") && parts[4].contains(".scrollWheel"),
-          "a click or a scroll under the held key is a shortcut, as a letter under it is")
+    check(parts[4].contains("perform(gesture.clicked())") && !parts[4].contains(".scrollWheel"),
+          "a scroll is never watched and a click is asked of the gesture, so a mouse moved while somebody speaks ends nothing")
+    check(parts[4].components(separatedBy: "putAway(recording, keepingHistory: reason.keepsHistory)").count == 3
+            && parts[4].contains("guard self.recording === recording || recording.isPutAway else { return }")
+            && parts[4].contains("keepInHistory(recording, recording.transcript.spoken)"),
+          "a recording cut short is still written down to its end, so the history keeps the corrections and not the guesses")
+    check(parts[4].contains("guard keepingHistory, !recording.metPassword, (settings?.dictationHistory ?? 0) > 0 else {")
+            && parts[4].contains("guard let stream = recording.stream, stream.isOpen else {")
+            && parts[1].contains("private(set) var isOpen"),
+          "with history off it is dropped at once, and sound not yet sent never leaves after the pill has gone")
+    check(parts[4].contains("words: recording.metPassword ? nil : words")
+            && parts[4].contains("if !recording.metPassword, DictationTyping.keyboardIsGuarded {"),
+          "nothing of a recording a password field had the keyboard for is kept, wherever its words went")
+    check(parts[4].contains("Shared.dictationHistory.keepUnfinished(words, for: recording.id"),
+          "and one under way is written down as it goes")
     check(parts[3].contains("if key.isModifier {\n            return key.isDown(flags:"),
           "a held modifier is read from the flags, since the key table says it is up")
     check(parts[4].components(separatedBy: "DictationMicrophone.askPermission").count == 3

@@ -83,6 +83,52 @@ wanted. The switch is gone and the app sends no `ownFirst`. The relay and
 still exercises; a relay that is told nothing goes by the order. It shipped in
 no release.
 
+**The next conversation can be sent somewhere by hand, and only that one.**
+Asked for by the owner on 29 November 2026: a way to start a new conversation
+on another account without changing the order or moving anything under way.
+The right click on the item and the dropdown's Claude Code section offer it for
+the Claude in front, which is the one about to get the new conversation. The
+conversations item offers it above its list for that Claude and for the command
+line, which begins conversations of its own; the relay gives the command line's
+choice out the same way, since it is a member like any Claude. Graft
+keeps the choice in `next` in `usage-sharing.json`, naming its Claude, and
+hands it to the relay with every configuration, so a relay started since still
+has it. The relay gives it to the first request from that Claude that begins a
+conversation: a session nothing is known of — no record, no holder, no choice
+made for it — whose body carries no answer (`startsConversation`) and is not
+bound to an account. A side chat or a fork carries its conversation's turns,
+and a continued thread carries only its newest ones and is bound to where the
+thread is stored, so none of them takes the choice from the conversation
+somebody is about to start. Without the thread left out, a conversation from
+before sharing began, typed into while a choice waited, took the choice and
+moved on that turn, its thread and cache left behind. The choice then
+goes in front as one made in the dropdown does, so an account with no room is
+passed over for the ranking. Either way the conversation keeps it: once the
+relay reports it taken (`taken` in the status), Graft makes it that
+conversation's own assignment, dated when the choice was made, and the row says
+when the account had no room for it.
+
+A choice runs out unused after ten minutes (`UsagePoolController.nextWindow`),
+and at sleep, since it was made for the next few minutes at the Mac; choosing
+again or taking it back ends the one before at once. An ended choice is not
+dropped: it is sent again with its end in the past, which the relay will not
+give to anything, and Graft lets it go only once the relay has answered a
+configuration saying so without listing it as taken (`unspent`). Dropped at
+once, a choice taken a second before it ended was forgotten by the relay before
+Graft had seen it taken, and its conversation lost the choice. Each choice has
+an id of its own because Graft goes on sending one for up to a pass after the
+relay has given it away, and the relay must not give it to the conversation
+after; the relay forgets it was taken once Graft stops sending it. The pass at
+sleep may not reach the relay before the Mac sleeps, so waking makes another.
+A conversation begun in between takes the choice, and is given it as its own
+like any other. Two limits are known. A scheduled task, or a session
+another one starts, begins the way a conversation does, and one begun in that
+Claude while a choice waits takes it: only the records say which conversation
+the window shows, and they land seconds after the first message has been
+answered. And a first request that may not move (`mustStayWithSender`) leaves
+the choice for the conversation after it. None of this has run against real
+accounts yet.
+
 **A reset the relay ranks by is the service's, never a guess.** A Claude's own
 record, `plan-usage-history.json`, has no reset in it: `Graft.usage` works one
 out as a week after the last drop it happened to sample, days late at worst.

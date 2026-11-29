@@ -112,9 +112,10 @@ final class Exchange {
         let pinned = PoolRequest.mustStayWithSender(body: body,
                                                     contentEncoding: head.value("content-encoding"))
         let continuing = PoolRequest.continuesThread(body: body)
+        let begins = PoolRequest.startsConversation(body: body)
         let model = PoolRequest.model(in: body)
         let family = PoolRequest.family(of: model)
-        if let session, !PoolRequest.startsConversation(body: body), await state.wantsLaunchers(of: session) {
+        if let session, !begins, await state.wantsLaunchers(of: session) {
             let started = PoolLineage.launchers(of: session)
             if let beside = started.first {
                 await state.learn(launchers: started, of: session)
@@ -124,7 +125,7 @@ final class Exchange {
         }
         let attempts = await state.plan(own: own, session: session, pinned: pinned,
                                         bound: continuing || PoolRequest.carriesBoundReasoning(body: body),
-                                        family: family)
+                                        family: family, begins: begins)
 
         var passed: [PoolPass] = []
         var index = 0
@@ -187,7 +188,7 @@ final class Exchange {
                     Diagnostics.note("relay thread restarted", ["member": member])
                     await state.served(by: member, from: own, session: session, status: status,
                                        passedOver: passed, model: model, threaded: true,
-                                       starts: PoolRequest.startsConversation(body: body),
+                                       starts: begins,
                                        prompted: PoolRequest.startsTurn(body: body))
                     return try await deliver(answer, body: missing, method: head.method, keepAlive: head.keepsAlive)
                 }
@@ -236,7 +237,7 @@ final class Exchange {
                 await state.served(by: member, from: own, session: session, status: status,
                                    passedOver: passed, model: model,
                                    threaded: PoolRequest.carriesThread(body: body),
-                                   starts: PoolRequest.startsConversation(body: body),
+                                   starts: begins,
                                    prompted: PoolRequest.startsTurn(body: body), moves: !detour)
             }
             return try await deliver(answer, method: head.method, keepAlive: head.keepsAlive)

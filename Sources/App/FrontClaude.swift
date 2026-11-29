@@ -369,6 +369,13 @@ enum NewChatTicker {
             ?? L10n.format("Conversation on screen “%@”", name)
     }
 
+    /// While an account waits for the next conversation in the Claude in front.
+    static func next(_ account: String) -> String { L10n.format("Next: %@", account) }
+
+    static func spokenNext(_ account: String) -> String {
+        L10n.format("The next conversation starts in %@", account)
+    }
+
     static func attributes(_ font: NSFont) -> [NSAttributedString.Key: Any] {
         [.font: NSFont.systemFont(ofSize: font.pointSize - 1), .foregroundColor: NSColor.labelColor]
     }

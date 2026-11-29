@@ -433,6 +433,63 @@ beside(78)
 response, payload, went = ask(conn, "tok-A", session=side, body=turns)
 check([w["token"] for w in went] == ["tok-A"], "and it stays where it began")
 control(ranked_away(80))
+# A choice for the next conversation a Claude begins goes to the first one to
+# begin there, and to nothing else. The ranking here points at B.
+def choice(id, to, minutes=10, claude="A"):
+    return {"id": id, "claude": claude, "to": to, "at": time.time() - 978307200,
+            "until": time.time() + minutes * 60 - 978307200}
+def waiting(observed, chosen, **more):
+    return ranked_away(observed, next=[chosen], **more)
+control(waiting(82, choice("n1", "A")))
+response, payload, went = ask(conn, "tok-A", session="s60", body=turns)
+check([w["token"] for w in went] == ["tok-B"] and "taken" not in control({}),
+      "a session with turns behind it leaves the choice to the conversation about to begin")
+response, payload, went = ask(conn, "tok-A", session="s61")
+check([w["token"] for w in went] == ["tok-A"],
+      "a conversation begun while a choice waits starts on the account chosen, against the ranking")
+check(control({}).get("taken") == {"n1": "s61"}, "and the relay says which conversation took the choice")
+response, payload, went = ask(conn, "tok-A", session="s61", body=turns)
+check([w["token"] for w in went] == ["tok-A"], "that conversation goes on there")
+control(waiting(84, choice("n1", "A")))
+response, payload, went = ask(conn, "tok-A", session="s62")
+check([w["token"] for w in went] == ["tok-B"],
+      "the conversation after it goes by the ranking, though Graft still sends the choice it has not seen taken")
+control(ranked_away(86, assignments={"s15": "B", "s17": "A", "s61": "A"}))
+check("taken" not in control({}), "once Graft stops sending a choice, the relay forgets it was taken")
+response, payload, went = ask(conn, "tok-A", session="s61", body=turns)
+check([w["token"] for w in went] == ["tok-A"],
+      "and the conversation that took it stays where it was put, as one moved by hand does")
+control(waiting(88, choice("n2", "A", minutes=-1)))
+response, payload, went = ask(conn, "tok-A", session="s63")
+check([w["token"] for w in went] == ["tok-B"] and "taken" not in control({}), "a choice that has run out is not taken")
+control(ranked_away(90, next=[choice("n3", "A", claude="B")]))
+response, payload, went = ask(conn, "tok-A", session="s64")
+check([w["token"] for w in went] == ["tok-B"] and "taken" not in control({}),
+      "nor is one made for another Claude")
+# A continued thread carries only its newest turns, so no answer either.
+continued = (b'{"model":"claude-test","messages":[{"role":"user","content":"hi"}],'
+             b'"thread":{"type":"continue","previous_message_id":"m0"}}')
+control(waiting(91, choice("n5", "B")))
+response, payload, went = ask(conn, "tok-A", session="s66", body=continued)
+check([w["token"] for w in went] == ["tok-A"] and "taken" not in control({}),
+      "a thread continued from a conversation nothing is known of stays at home and leaves the choice alone")
+# Graft goes on sending a choice it has ended until the relay has said it was
+# not taken, so one taken just before its end is not lost.
+control(waiting(92, choice("n6", "A")))
+response, payload, went = ask(conn, "tok-A", session="s67")
+control(waiting(93, dict(choice("n6", "A"), until=time.time() - 1 - 978307200)))
+check([w["token"] for w in went] == ["tok-A"] and control({}).get("taken") == {"n6": "s67"},
+      "a choice taken just before it ended is still reported once Graft says it is over")
+response, payload, went = ask(conn, "tok-A", session="s67", body=turns)
+check([w["token"] for w in went] == ["tok-A"], "and its conversation goes on where it began")
+control({"configure": {"enabled": True, "members": [
+    dict(member("A", "tok-A", borrows=["B"]), limits=dict(pushed(now + 4 * 86400, 95), fiveHour=0.99)),
+    dict(member("B", "tok-B"), limits=pushed(now + 86400, 95))],
+    "assignments": {"s15": "B", "s17": "A"}, "next": [choice("n4", "A")]}})
+response, payload, went = ask(conn, "tok-A", session="s65")
+check([w["token"] for w in went] == ["tok-B"] and control({}).get("taken") == {"n4": "s65"},
+      "a conversation whose chosen account has no room goes by the ranking, and the choice is still its own")
+control(ranked_away(97))
 # A relay that has started since holds no record of a conversation, and Graft
 # hands over where each was answered as the relay last reported it.
 control({"configure": {"enabled": True, "members": [
