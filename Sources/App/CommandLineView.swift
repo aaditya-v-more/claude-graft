@@ -75,14 +75,7 @@ struct CommandLineView: View {
     }
 
     private var login: String {
-        guard let account = pool.commandLine else {
-            return L10n.text("Not signed in. Run claude in a terminal and sign in first.")
-        }
-        if let email = account.email {
-            return account.organizationName.map { L10n.format("Signed in as %@ · %@", email, $0) }
-                ?? L10n.format("Signed in as %@", email)
-        }
-        return L10n.text("Signed in")
+        pool.commandLine?.signedIn ?? L10n.text("Not signed in. Run claude in a terminal and sign in first.")
     }
 
     /// In the words of the two choices the Accounts page offers.

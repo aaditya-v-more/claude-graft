@@ -7428,6 +7428,20 @@ do {
     check(CommandLineLogin.token(in: Data("{\"claudeAiOauth\":{}}".utf8)) == nil
             && CommandLineLogin.token(in: Data("not json".utf8)) == nil,
           "and an item holding no token is no login")
+    let credentials = CommandLineLogin.credentialsFile
+    try! Data("{\"claudeAiOauth\":{\"accessToken\":\"kept-in-a-file\",\"expiresAt\":1767225600000}}".utf8)
+        .write(to: credentials)
+    check(CommandLineLogin.token(fromKeychain: (44, Data())) == .found(digest: UsagePool.digest("kept-in-a-file"),
+                                                                     expires: Date(timeIntervalSince1970: 1_767_225_600)),
+          "a login Claude Code kept in its file, with no keychain item, is read from the file")
+    check(CommandLineLogin.token(fromKeychain: (0, secret)) == CommandLineLogin.token(in: secret),
+          "and an item in the keychain wins over the file, as Claude Code reads them")
+    check(CommandLineLogin.token(fromKeychain: (36, Data())) == .unreadable
+            && CommandLineLogin.token(fromKeychain: nil) == .unreadable,
+          "a keychain that cannot be read decides nothing, whatever the file holds")
+    try? fm.removeItem(at: credentials)
+    check(CommandLineLogin.token(fromKeychain: (44, Data())) == .signedOut,
+          "with neither an item nor a file, the command line is signed out")
     let commandLineConfig = root.appending(path: "home/.claude.json")
     Graft.claudeConfigFileOverride = commandLineConfig
     try! JSONSerialization.data(withJSONObject: ["oauthAccount": [
@@ -7440,6 +7454,13 @@ do {
     try! Data("{}".utf8).write(to: commandLineConfig)
     check(CommandLineLogin.account() == nil, "and a command line never signed in has none")
     Graft.claudeConfigFileOverride = nil
+    check(CommandLineLogin.Account(account: "a", organization: "o", email: "cli@example.com",
+                                   organizationName: "Team").signedIn
+            == L10n.format("Signed in as %@ · %@", "cli@example.com", "Team")
+            && CommandLineLogin.Account(account: "a", organization: "o", email: "cli@example.com",
+                                        organizationName: "cli@example.com's Organization").signedIn
+            == L10n.format("Signed in as %@", "cli@example.com"),
+          "the page names a team the login works in, but not the organization a personal account is named after")
 
     let pool = UsagePoolController()
     let main = UsagePoolController.mainKey

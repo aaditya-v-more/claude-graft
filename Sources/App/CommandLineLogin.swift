@@ -3,7 +3,8 @@ import Security
 
 /// The login Claude Code keeps for every copy of it run outside Claude: the
 /// account in `~/.claude.json`, and the token in the keychain item
-/// `Claude Code-credentials`. Only the token's digest is kept, which is how the
+/// `Claude Code-credentials`, or in `~/.claude/.credentials.json` when the
+/// keychain would not take it. Only the token's digest is kept, which is how the
 /// relay knows a request came from the command line; nothing is written back.
 enum CommandLineLogin {
     struct Account: Equatable {
@@ -13,6 +14,16 @@ enum CommandLineLogin {
         var organizationName: String?
 
         var allowance: Allowance { Allowance(account: account, organization: organization) }
+
+        /// A personal account's organization is named after its address, and
+        /// would only push the address out of the line.
+        var signedIn: String {
+            guard let email else { return L10n.text("Signed in") }
+            guard let organizationName, !organizationName.contains(email) else {
+                return L10n.format("Signed in as %@", email)
+            }
+            return L10n.format("Signed in as %@ · %@", email, organizationName)
+        }
     }
 
     enum Token: Equatable {
@@ -23,6 +34,12 @@ enum CommandLineLogin {
     }
 
     static let service = "Claude Code-credentials"
+
+    /// Where Claude Code writes the login when the keychain refuses it, as it
+    /// does when signed in over SSH.
+    static var credentialsFile: URL {
+        CommandLineEnvironment.settingsFile.deletingLastPathComponent().appending(path: ".credentials.json")
+    }
 
     /// Nil when the command line has never signed in on this Mac.
     static func account() -> Account? {
@@ -43,9 +60,18 @@ enum CommandLineLogin {
     static func token() -> Token {
         guard keychainIsOpen() else { return .unreadable }
         let user = ProcessInfo.processInfo.environment["USER"].flatMap { $0.isEmpty ? nil : $0 } ?? NSUserName()
-        guard let read = run(["find-generic-password", "-a", user, "-w", "-s", service]) else { return .unreadable }
+        return token(fromKeychain: run(["find-generic-password", "-a", user, "-w", "-s", service]))
+    }
+
+    /// Claude Code reads its file only when the keychain holds no item, so a
+    /// stale file beside a live item is never taken for the login.
+    static func token(fromKeychain read: (status: Int32, output: Data)?) -> Token {
+        guard let read else { return .unreadable }
         // errSecItemNotFound, as `security` reports it.
-        if read.status == 44 { return .signedOut }
+        if read.status == 44 {
+            guard let file = try? Data(contentsOf: credentialsFile) else { return .signedOut }
+            return token(in: file) ?? .signedOut
+        }
         guard read.status == 0 else { return .unreadable }
         return token(in: read.output) ?? .signedOut
     }

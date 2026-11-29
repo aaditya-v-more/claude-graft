@@ -103,8 +103,17 @@ put up the keychain dialog. The read is skipped while the keychain is locked,
 since unlocking it asks for the password, is given five seconds, and runs at
 most every 25 seconds, but on every pass from two minutes before the token
 expires to a minute after; one that fails keeps the last token found for ten
-minutes. Exit status 44 is signed out. Only
-the digest is kept.
+minutes. Only the digest is kept.
+
+**Where the keychain has no item, the login is in `~/.claude/.credentials.json`.**
+Claude Code writes that file when the keychain refuses the login, as it does
+when signed in over SSH, and reads it only when the keychain holds no item
+(exit status 44); Graft reads in the same order, so a stale file beside a live
+item is never taken for the login. Without the file, exit 44 is signed out. A
+test Mac signed in over SSH on 29 November 2026 showed the cost of missing it:
+the page said Sharing and the terminal's requests reached the relay, but with no
+digest to know them by they went out on the command line's own account and
+showed in no list.
 
 The account, address and organization come from `oauthAccount` in
 `~/.claude.json`. The command line's own five-hour and weekly figures come from
@@ -127,7 +136,10 @@ before, and a program it starts that calls the service fails the certificate
 check. A command line given its own `CLAUDE_CONFIG_DIR` reads other settings and
 another login, and is not covered. A proxy set in the shell may win over the
 settings line, and that command line is then not shared. Command line
-conversations do not count toward the bar's figure for accounts spent.
+conversations do not count toward the bar's figure for accounts spent. Claude
+Code can move parts of a large login into encrypted
+`Claude Code-credentials-overflow-…` items; Graft reads only the main item, so a
+token moved there is not found.
 
 ## Checking it
 
