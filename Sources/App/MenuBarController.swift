@@ -38,6 +38,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private var tickerPicture: NewChatTicker.Picture? {
         didSet { if oldValue !== tickerPicture { oldValue?.strip?.removeFromSuperview() } }
     }
+    /// The conversations open from the end of this item rather than from an
+    /// item of their own, which macOS put at the far end of the status items.
+    private let conversations: ConversationsBarController
+    private var showsChats = false
+    private var chatsMark: (font: NSFont, image: NSImage?)?
 
     private let store: ShortcutStore
     private let settings: AppSettings
@@ -47,12 +52,20 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     init(store: ShortcutStore,
          settings: AppSettings,
          usage: UsageMonitor,
+         conversations: ConversationsBarController,
          openMainWindow: @escaping () -> Void) {
         self.store = store
         self.settings = settings
         self.usage = usage
+        self.conversations = conversations
         self.openMainWindow = openMainWindow
         super.init()
+
+        conversations.reachable = { [weak self] in self?.showsChats == true && self?.isShowing == true }
+        conversations.$wanted
+            .receive(on: RunLoop.main)
+            .sink { [weak self] wanted in self?.showChats(wanted) }
+            .store(in: &watches)
 
         settings.$showInMenuBar
             .receive(on: RunLoop.main)
@@ -128,6 +141,41 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         self.item = item
         updateTitle()
         showNewChat()
+        offerChats()
+    }
+
+    private func showChats(_ wanted: Bool) {
+        guard wanted != showsChats else { return }
+        showsChats = wanted
+        applyTitle()
+        offerChats()
+    }
+
+    /// A click cannot say which end it means to assistive clients, so the
+    /// conversations are one of the item's actions as well.
+    private func offerChats() {
+        item?.button?.setAccessibilityCustomActions(showsChats ? [
+            NSAccessibilityCustomAction(name: L10n.text("Show Conversations"), target: self,
+                                        selector: #selector(openChats)),
+        ] : nil)
+    }
+
+    @objc private func openChats() -> Bool {
+        guard let button = item?.button, let rect = chatsRect(in: button) else { return false }
+        popover.performClose(nil)
+        conversations.toggle(from: button, at: rect)
+        return true
+    }
+
+    /// From the hairline to the end of the button. The bar sizes the button to
+    /// its title and centres the title in it, so the bubbles end where it does.
+    private func chatsRect(in button: NSStatusBarButton) -> NSRect? {
+        guard showsChats, let mark = chatsMark?.image else { return nil }
+        let bounds = button.bounds
+        let title = button.cell?.titleRect(forBounds: bounds) ?? bounds
+        let end = min(bounds.maxX, title.midX + button.attributedTitle.size().width / 2)
+        let start = max(bounds.minX, end - mark.size.width + ChatsMark.gap)
+        return NSRect(x: start, y: bounds.minY, width: bounds.maxX - start, height: bounds.height)
     }
 
     func remove() {
@@ -249,10 +297,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
                 picture.place(in: button)
             }
         }
-        if parts != nil || picture != nil {
+        if chatsMark?.font != font { chatsMark = (font, ChatsMark.image(font: font)) }
+        let chats = showsChats ? chatsMark?.image : nil
+        if parts != nil || picture != nil || chats != nil {
             button.attributedTitle = FrontTitle.make(icon: parts?.icon, tag: parts?.tag,
                                                      figure: parts?.figure, font: font, ticker: picture?.image,
-                                                     afterImage: button.image != nil)
+                                                     afterImage: button.image != nil, chats: chats)
         } else {
             button.title = ""
         }
@@ -452,11 +502,29 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         if let event = NSApp.currentEvent, event.type == .rightMouseUp,
            let menu = rightClickMenu(), let button = item?.button {
             popover.performClose(nil)
+            conversations.close()
             showMenu(menu, from: button)
             return
         }
-        if popover.isShown { popover.performClose(nil); return }
         guard let button = item?.button else { return }
+        let chats = chatsRect(in: button)
+        // Where the pointer is, not where the event says: a status item's
+        // click did not arrive as a mouse-up in its own window, and every
+        // click on the bubbles opened the dropdown.
+        let pointer = button.window.map { button.convert($0.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil) }
+        let onBubbles = chats.map { chats in pointer.map { $0.x >= chats.minX && $0.x <= chats.maxX + 2 } ?? false } ?? false
+        if let chats {
+            Diagnostics.note("menu.click", ["part": onBubbles ? "conversations" : "dropdown",
+                                            "event": NSApp.currentEvent.map { Int($0.type.rawValue) } ?? -1,
+                                            "x": Int(pointer?.x ?? -1), "from": Int(chats.minX)])
+        }
+        if let chats, onBubbles {
+            popover.performClose(nil)
+            conversations.toggle(from: button, at: chats)
+            return
+        }
+        conversations.close()
+        if popover.isShown { popover.performClose(nil); return }
 
         // Opening the dropdown is someone asking to see the figures, so it may
         // ask for the access those figures need — but not skip the backoff, or
@@ -480,7 +548,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = NSHostingController(rootView: content)
         popover.behavior = .transient
         popover.delegate = self
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        let rest = chats.map { NSRect(x: 0, y: 0, width: $0.minX, height: button.bounds.height) }
+        popover.show(relativeTo: rest ?? button.bounds, of: button, preferredEdge: .minY)
         Shared.usagePool.watch()
         guard let window = popover.contentViewController?.view.window else { return }
         window.makeKey()

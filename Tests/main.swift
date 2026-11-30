@@ -2768,6 +2768,10 @@ do {
     let menuBar = read("App/MenuBarController.swift")
     check(menuBar.contains("setAccessibilityIdentifier(\"status-item\")"),
           "the menu bar item can be asked for by a name that does not change with its figure")
+    check(menuBar.contains("conversations.toggle(from: button, at: chats)") && menuBar.contains("NSEvent.mouseLocation")
+            && menuBar.contains("NSAccessibilityCustomAction(name: L10n.text(\"Show Conversations\")")
+            && !read("App/ConversationsBar.swift").contains("NSStatusBar.system.statusItem"),
+          "a click on the bubbles at the end of the item, told by where the pointer is, opens the conversations, which have no item of their own, and assistive clients reach them as one of its actions")
     check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, next, chat]"),
           "and says in words whose figure it shows, which account answers, what its symbol stands for, which conversation has just begun and where the next one starts")
     check(menuBar.contains("answering.flatMap(pool.entry(of:)) ?? $0")
@@ -3673,6 +3677,11 @@ do {
     check(!FrontTitle.make(icon: icon, tag: short, figure: five, font: font, afterImage: false).string.hasPrefix(" ")
             && FrontTitle.make(icon: nil, tag: nil, figure: week, font: font, afterImage: false).string == "W 94%",
           "with no mark before it, the title starts at the edge of the item instead of a space in")
+    let bubbles = FrontTitle.make(icon: icon, tag: short, figure: five, font: font,
+                                  chats: ChatsMark.image(font: font))
+    check(attachments(bubbles).last?.image?.accessibilityDescription == L10n.text("Conversations")
+            && attachments(bubbles).last?.image?.cacheMode == .never && bubbles.string.contains(" 34%"),
+          "the conversations' bubbles end the item after the figure, drawn afresh when the bar's appearance changes")
     let weekBeside = FrontTitle.make(icon: icon, tag: short, figure: week, font: font)
     check(weekBeside.string.hasSuffix(" W 94%") && lowered(weekBeside) == -FrontTitle.figureDrop,
           "beside a Claude in front as well, lowered like any other figure")
@@ -8150,6 +8159,35 @@ do {
     check(commandLine.filed["s-earlier"]?.noTranscript == false && commandLine.filed["s-earlier"]?.title == "Earlier",
           "one resumed in a terminal from Claude's sidebar is found by its transcript and keeps its record's title")
 
+    // The relay sees a command line's first call a few seconds before its transcript is written.
+    let beginning = PoolSession(id: "s-beginning", from: UsagePoolController.commandLineKey, servedBy: "main",
+                                lastAt: now, requests: 1, model: nil, passedOver: [], startedAt: now)
+    let longRunning = PoolSession(id: "s-long-running", from: UsagePoolController.commandLineKey, servedBy: "main",
+                                  lastAt: now, requests: 1, model: nil, passedOver: [])
+    let beforeWritten = terminalPool.lookUpRecords([beginning, longRunning], profiles: profiles, now: now)
+    check(beforeWritten.filed["s-beginning"]?.noTranscript == true && beforeWritten.awaiting == ["s-beginning"],
+          "a transcript is waited for only for a command line conversation the relay saw begin")
+    for id in ["s-beginning", "s-long-running"] {
+        try! (#"{"type":"user","message":{"role":"user","content":"hii"},"sessionId":"\#(id)"}"# + "\n")
+            .write(to: projects.appending(path: "\(id).jsonl"), atomically: true, encoding: .utf8)
+    }
+    let changed = ["s-long-running.jsonl", "s-beginning/subagents/agent-s-beginning.jsonl", "s-beginning.jsonl"]
+        .map { projects.appending(path: $0).path }
+    let written = TranscriptWatch.sessions(in: changed, awaited: beforeWritten.awaiting)
+    check(written.map(\.0) == ["s-beginning"],
+          "a change in the transcripts folder is matched to the conversation awaited by the file's name alone")
+    for (session, url) in written { terminalPool.transcriptWritten(session, at: url) }
+    let afterWritten = terminalPool.lookUpRecords([beginning, longRunning], profiles: profiles,
+                                                  now: now.addingTimeInterval(6))
+    check(afterWritten.filed["s-beginning"]?.noTranscript == false && afterWritten.awaiting.isEmpty,
+          "once its transcript is written it is listed on the next look, not a minute later, and no longer waited for")
+    check(afterWritten.filed["s-long-running"]?.noTranscript == true,
+          "while one the relay did not see begin is still looked for once a minute")
+    let quiet = PoolSession(id: "s-quiet", from: UsagePoolController.commandLineKey, servedBy: "main",
+                            lastAt: now, requests: 1, model: nil, passedOver: [], startedAt: now)
+    check(terminalPool.lookUpRecords([quiet], profiles: profiles, now: now.addingTimeInterval(180)).awaiting.isEmpty,
+          "and a call that keeps no transcript is not waited for past its first two minutes")
+
     gone(mainProfile, "r-deleted")
     gone(mainProfile, "r-mirrored")
     let second = pool.lookUpRecords(sessions, profiles: profiles, now: now)
@@ -8399,19 +8437,25 @@ do {
         rect.fill()
         return true
     }
-    button.attributedTitle = FrontTitle.make(icon: icon, tag: nil, figure: nil, font: font, ticker: solid)
-    let truth = button.bitmapImageRepForCachingDisplay(in: button.bounds)!
-    button.cacheDisplay(in: button.bounds, to: truth)
     let scale = window.backingScaleFactor
-    // A wide-gamut screen keeps this green with its red near a half.
-    let solidCorner = (0..<truth.pixelsHigh).lazy.compactMap { row -> NSPoint? in
-        let filled = (0..<truth.pixelsWide).filter { column in
-            truth.colorAt(x: column, y: row)?.usingColorSpace(.sRGB).map {
-                $0.greenComponent > 0.7 && $0.redComponent < 0.6 && $0.blueComponent < 0.5 } ?? false
-        }
-        return filled.count >= Int(moving.image.size.width * scale) - 2
-            ? NSPoint(x: CGFloat(filled[0]) / scale, y: CGFloat(row) / scale) : nil
-    }.first
+    func greenCorner(chats: NSImage? = nil) -> NSPoint? {
+        button.attributedTitle = FrontTitle.make(icon: icon, tag: nil, figure: nil, font: font, ticker: solid,
+                                                 chats: chats)
+        let truth = button.bitmapImageRepForCachingDisplay(in: button.bounds)!
+        button.cacheDisplay(in: button.bounds, to: truth)
+        // A wide-gamut screen keeps this green with its red near a half.
+        return (0..<truth.pixelsHigh).lazy.compactMap { row -> NSPoint? in
+            let filled = (0..<truth.pixelsWide).filter { column in
+                truth.colorAt(x: column, y: row)?.usingColorSpace(.sRGB).map {
+                    $0.greenComponent > 0.7 && $0.redComponent < 0.6 && $0.blueComponent < 0.5 } ?? false
+            }
+            return filled.count >= Int(moving.image.size.width * scale) - 2
+                ? NSPoint(x: CGFloat(filled[0]) / scale, y: CGFloat(row) / scale) : nil
+        }.first
+    }
+    let bubbles = ChatsMark.image(font: font)
+    let besideBubbles = greenCorner(chats: bubbles)
+    let solidCorner = greenCorner()
     button.attributedTitle = FrontTitle.make(icon: icon, tag: nil, figure: nil, font: font, ticker: moving.image)
     moving.strip.map(button.addSubview)
     MainActor.assumeIsolated { moving.place(in: button) }
@@ -8444,6 +8488,12 @@ do {
     button.attributedTitle = FrontTitle.make(icon: nil, tag: nil, figure: nil, font: font, ticker: still.image)
     MainActor.assumeIsolated { moving.place(in: button) }
     check(moving.strip?.isHidden == true, "moving text whose blank has left the title is not shown")
+    button.attributedTitle = FrontTitle.make(icon: icon, tag: nil, figure: nil, font: font, ticker: moving.image,
+                                             chats: bubbles)
+    MainActor.assumeIsolated { moving.place(in: button) }
+    check(moving.strip?.isHidden == false && besideBubbles != nil
+            && abs((moving.strip?.frame.minX ?? 0) - (besideBubbles?.x ?? -9)) <= 1,
+          "with the conversations' bubbles after it, the moving text still lies on its own blank")
 
     check(!bar.contains("Timer(") && !bar.contains("setNeedsDisplay") && !bar.contains("advanceTicker"),
           "nothing in Graft wakes while the text moves: no timer, and the button is never asked to draw again")

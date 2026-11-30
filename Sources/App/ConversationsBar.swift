@@ -2,19 +2,23 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// A second item in the menu bar for the conversations more than one account
-/// can answer: each with the Claude it is in, or the command line, and the
-/// account answering it. The first item's dropdown keeps to the figures. It is
-/// there only while something draws on another account.
+/// The conversations more than one account can answer, each with the Claude
+/// it is in, or the command line, and the account answering it, opened from
+/// speech bubbles at the end of Graft's own item. The dropdown keeps to the
+/// figures. The bubbles are there only while something draws on another account.
 @MainActor
 final class ConversationsBarController: NSObject, NSPopoverDelegate {
     private static weak var shown: ConversationsBarController?
 
-    /// Whether the item is where it can be clicked, which is what lets the
-    /// first item's dropdown leave the conversations to it.
-    static var isReachable: Bool { shown?.isShowing == true }
+    /// Whether the bubbles are where they can be clicked, which is what lets
+    /// the dropdown leave the conversations to them.
+    static var isReachable: Bool { shown?.reachable() == true }
 
-    private var item: NSStatusItem?
+    /// Whether Graft's item should carry the bubbles.
+    @Published private(set) var wanted = false
+    /// Answered by the item that carries them.
+    var reachable: () -> Bool = { false }
+
     private let popover = NSPopover()
     private var watches: Set<AnyCancellable> = []
     private let openMainWindow: (UUID?) -> Void
@@ -26,43 +30,21 @@ final class ConversationsBarController: NSObject, NSPopoverDelegate {
         settings.$showConversations.combineLatest(Shared.usagePool.$sharing)
             .receive(on: RunLoop.main)
             .sink { [weak self] wanted, sharing in
-                if wanted, sharing.lenders.values.contains(where: { !$0.isEmpty }) {
-                    self?.install()
-                } else {
-                    self?.remove()
-                }
+                guard let self else { return }
+                let wanted = wanted && sharing.lenders.values.contains(where: { !$0.isEmpty })
+                if !wanted { self.close() }
+                if self.wanted != wanted { self.wanted = wanted }
             }
             .store(in: &watches)
     }
 
-    var isShowing: Bool {
-        guard let window = item?.button?.window else { return false }
-        let screens = NSScreen.screens
-        return MenuBarPlacement.isReachable(window.frame, onAnyOf: screens.map(\.frame),
-                                            notches: screens.compactMap(MenuBarPlacement.notch))
-    }
-
-    private func install() {
-        guard item == nil else { return }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.target = self
-        item.button?.action = #selector(togglePopover)
-        item.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right",
-                                     accessibilityDescription: L10n.text("Conversations"))
-        item.button?.toolTip = L10n.text("Conversations and the accounts answering them")
-        item.button?.setAccessibilityIdentifier("conversations-item")
-        self.item = item
-    }
-
-    private func remove() {
+    func close() {
         popover.performClose(nil)
-        if let item { NSStatusBar.system.removeStatusItem(item) }
-        item = nil
     }
 
-    @objc private func togglePopover() {
+    /// Hung from `rect`, the bubbles' part of the button, so the arrow points at them.
+    func toggle(from button: NSStatusBarButton, at rect: NSRect) {
         if popover.isShown { popover.performClose(nil); return }
-        guard let button = item?.button else { return }
         let screen = button.window?.screen ?? NSScreen.main
         let content = ConversationsView(openMainWindow: { [weak self] page in
             self?.popover.performClose(nil)
@@ -72,11 +54,11 @@ final class ConversationsBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = NSHostingController(rootView: content)
         popover.behavior = .transient
         popover.delegate = self
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: rect, of: button, preferredEdge: .minY)
         Shared.usagePool.watch()
         guard let window = popover.contentViewController?.view.window else { return }
         window.makeKey()
-        // As the first item's dropdown is named and parented, for the same reasons.
+        // As the dropdown is named and parented, for the same reasons.
         window.setAccessibilityIdentifier(ControlSurface.conversations)
         let name = L10n.text("Claude Graft Conversations")
         window.title = name
@@ -144,6 +126,13 @@ struct ConversationsView: View {
                     Text("Last 24 hours")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Button { pool.refresh() } label: {
+                        Image(systemName: "arrow.clockwise").font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Look for new conversations now")
+                    .accessibilityLabel(L10n.text("Refresh Conversations"))
+                    .identified("conversations.refresh")
                 }
                 SourcePicker(source: $source, counts: Dictionary(uniqueKeysWithValues: ConversationSource.allCases.map {
                     ($0, listed.filter($0.includes).count)

@@ -127,13 +127,18 @@ last heard.
 
 ## The conversations item
 
-A second `NSStatusItem` shows while Show Conversations in Menu Bar is on and
-anything lends. It lists what the relay carried in the last day, newest first,
+Speech bubbles at the end of Graft's own item, past a hairline, show while Show
+Conversations in Menu Bar is on and anything lends; a click on them opens the
+conversations and a click anywhere else the dropdown, and assistive clients
+find Show Conversations among the item's actions. Until 30 November 2026 they
+were a second `NSStatusItem`, which macOS put at the far end of the status
+items with other apps' between the two, and the owner asked for one item. The
+list shows what the relay carried in the last day, newest first,
 under All, Desktop or CLI, each row with its Claude or the command line, the
 account answering it, and a menu of its Claude's own accounts: a conversation
 moves only within what its Claude draws on, from its next request. While the
-item is reachable the first item leaves out its Shared chats section, and with
-it that section's Next conversation row; the item has one above its list for
+bubbles are reachable the dropdown leaves out its Shared chats section, and with
+it that section's Next conversation row; the list has one above it for
 the Claude in front and one for the command line, each with the accounts it
 draws on ([account-selection.md](account-selection.md)). The Claude in front is
 `FrontmostClaude`'s, which keeps the last Claude while Graft is in front and has
@@ -142,7 +147,14 @@ alone.
 
 A command line session that left no transcript is not listed. T3 Code names
 each thread with a second call run with persistence off, and listed, that call
-was an untitled row beside every thread. Each row pairs its title with the time
+was an untitled row beside every thread. A transcript is written a few seconds
+after the relay sees the first call, and a miss is looked for again only once a
+minute, so a conversation just begun stayed off the list for that minute. One
+the relay saw begin is now waited for: for its first two minutes Claude Code's
+projects folder is watched for a file of its name (`TranscriptWatch`, file
+events, matched by name alone), and the watch stops once nothing is awaited,
+since every turn of every conversation writes there. The refresh button in the
+list's header looks for every missing transcript at once. Each row pairs its title with the time
 and its Claude with the chip, so a long account name never cuts the title short.
 
 ## Limits

@@ -703,7 +703,7 @@
 "Not shared: ~/.claude/settings.json could not be read" = "Не общее: не удалось прочитать ~/.claude/settings.json";
 "Same account as the command line" = "Тот же аккаунт, что у командной строки";
 "Show Conversations in Menu Bar" = "Показывать разговоры в строке меню";
-"A second item listing recent conversations and the account answering each, while any Claude or the command line draws on another account." = "Второй значок со списком недавних разговоров и аккаунтом, который отвечает в каждом, пока какой-либо Claude или командная строка использует другой аккаунт.";
+"Speech bubbles at the end of Graft's item that list recent conversations and the account answering each, while any Claude or the command line draws on another account." = "Значок с облачками в конце значка Graft: список недавних разговоров и аккаунт, который отвечает в каждом, пока какой-либо Claude или командная строка использует другой аккаунт.";
 "Conversations" = "Разговоры";
 "Conversations and the accounts answering them" = "Разговоры и аккаунты, которые в них отвечают";
 "Claude Graft Conversations" = "Разговоры Claude Graft";
@@ -753,3 +753,6 @@
 "%@ tokens, %@ at API prices" = "%@ токенов, %@ по ценам API";
 "%@ in · %@ out · %@ cache" = "%@ ввод · %@ вывод · %@ кэш";
 "Counted from the transcripts Claude Code keeps on this Mac: the Code tab of every Claude, and Claude Code in a terminal. The Chat tab writes none, so it is not counted.\n\nEach conversation goes under the account that answered it: where Claudes share usage, the one that answered it last; otherwise the account of the Claude whose sidebar lists it; and outside Claude, the account Claude Code is signed in to.\n\nAPI equivalent is what the same tokens would cost at Anthropic's API prices of %@, not what a plan charges. Other providers' models are counted but not priced." = "Подсчитано по журналам, которые Claude Code ведёт на этом Mac: вкладка Code каждого Claude и Claude Code в терминале. Вкладка Chat туда ничего не пишет, поэтому не учитывается.\n\nКаждый разговор записывается на аккаунт, который на него отвечал: если Claude делят использование — на тот, что ответил последним; иначе — на аккаунт Claude, в боковой панели которого он есть; а вне Claude — на аккаунт, в который вошёл Claude Code.\n\n«По ценам API» — сколько те же токены стоили бы по ценам API Anthropic на %@, а не то, что берёт подписка. Модели других провайдеров учитываются, но без цены.";
+"Refresh Conversations" = "Обновить разговоры";
+"Look for new conversations now" = "Поискать новые разговоры сейчас";
+"Show Conversations" = "Показать разговоры";
