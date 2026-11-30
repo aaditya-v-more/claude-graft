@@ -24,6 +24,8 @@ struct ContentView: View {
     static let guideID = UUID(uuidString: "00000000-0000-0000-0000-000000000009")!
     /// Claude Code outside Claude, which borrows like a Claude and has no profile.
     static let commandLineID = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
+    /// Claude Code's tokens on this Mac, by account and model.
+    static let analyticsID = UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!
 
     @EnvironmentObject private var store: ShortcutStore
     @ObservedObject private var pool = Shared.usagePool
@@ -43,13 +45,16 @@ struct ContentView: View {
     /// in sample rows, since the real list is asked of claude.ai.
     private let artifacts: ArtifactCenter?
     private let projects: ProjectCenter?
+    private let tokens: TokenUsageCenter?
 
     init(selection: UUID? = ContentView.mainProfileID, artifacts: ArtifactCenter? = nil,
-         projects: ProjectCenter? = nil, listsClaudes: Bool = false) {
+         projects: ProjectCenter? = nil, listsClaudes: Bool = false,
+         tokens: TokenUsageCenter? = nil) {
         _selection = State(initialValue: selection)
         _listsClaudes = State(initialValue: listsClaudes)
         self.artifacts = artifacts
         self.projects = projects
+        self.tokens = tokens
     }
 
     var body: some View {
@@ -143,6 +148,8 @@ struct ContentView: View {
             GuideView()
         } else if selection == Self.commandLineID {
             CommandLineView(showPage: { selection = $0 })
+        } else if selection == Self.analyticsID {
+            TokenUsageView(center: tokens ?? Shared.tokenUsage)
         } else if let selection, let index = store.shortcuts.firstIndex(where: { $0.id == selection }) {
             ShortcutDetail(shortcut: $store.shortcuts[index],
                            requestDelete: { requestDeletion(of: selection) })
@@ -269,6 +276,8 @@ struct ContentView: View {
                 page("Search Chats", icon: "magnifyingglass", id: "search", tag: Self.searchID)
                 page("Accounts", icon: "person.2", id: "accounts", tag: Self.accountsID,
                      value: "Sessions, order and sign-ins")
+                page("Analytics", icon: "chart.bar", id: "analytics", tag: Self.analyticsID,
+                     value: "Tokens and API cost")
             }
 
             Section("Claude Graft") {
