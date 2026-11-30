@@ -52,29 +52,57 @@ final class Exchange {
     private let client: Wire
     private let state: PoolState
     private let upstream: Upstream
+    /// The relay's port, on a connection from Pi, whose requests come as plain
+    /// HTTP addressed through `PiDoor`; nil on one taken out of a tunnel.
+    private let door: UInt16?
     private var connection: Wire?
     /// The error type of the last refusal read and found not to be a missing
     /// thread, for the diagnostics line that follows it.
     private var refusal: String?
 
-    init(client: Wire, state: PoolState, upstream: Upstream) {
+    init(client: Wire, state: PoolState, upstream: Upstream, door: UInt16? = nil) {
         self.client = client
         self.state = state
         self.upstream = upstream
+        self.door = door
     }
 
     func run() async {
         do {
             try await client.open(timeout: 20)
-            while try await serveOne() {}
+        } catch {
+            client.close()
+            return
+        }
+        await serve(from: nil)
+    }
+
+    /// For a connection already open whose first request has been read, as
+    /// Pi's has by the time the relay knows where it goes.
+    func serve(from first: (head: HTTPHead, raw: Data)?) async {
+        var given = first
+        do {
+            while try await serveOne(given) { given = nil }
         } catch {}
         connection?.close()
         client.close()
     }
 
     /// False when the connection should close after this request.
-    private func serveOne() async throws -> Bool {
-        guard let (head, raw) = try await client.readHead(limit: Self.headLimit) else { return false }
+    private func serveOne(_ given: (head: HTTPHead, raw: Data)?) async throws -> Bool {
+        let read: (head: HTTPHead, raw: Data)?
+        if let given { read = given } else { read = try await client.readHead(limit: Self.headLimit) }
+        guard var (head, raw) = read else { return false }
+        var session = head.value("x-claude-code-session-id")
+        if let port = door {
+            guard let (id, target) = PiDoor.open(target: head.target, host: head.value("host"), port: port) else {
+                try? await client.send(HTTPMessage.failure(404, "Not Found", "The relay takes Pi's requests at /pi/ alone."))
+                return false
+            }
+            head = PiDoor.addressed(head, to: target)
+            raw = head.data
+            session = id
+        }
         guard head.line.count == 3, head.method != "CONNECT", let framing = head.requestBody else {
             try? await client.send(HTTPMessage.failure(400, "Bad Request", "The relay could not read that request."))
             return false
@@ -108,14 +136,13 @@ final class Exchange {
             return false
         }
 
-        let session = head.value("x-claude-code-session-id")
         let pinned = PoolRequest.mustStayWithSender(body: body,
                                                     contentEncoding: head.value("content-encoding"))
         let continuing = PoolRequest.continuesThread(body: body)
         let begins = PoolRequest.startsConversation(body: body)
         let model = PoolRequest.model(in: body)
         let family = PoolRequest.family(of: model)
-        if let session, !begins, await state.wantsLaunchers(of: session) {
+        if door == nil, let session, !begins, await state.wantsLaunchers(of: session) {
             let started = PoolLineage.launchers(of: session)
             if let beside = started.first {
                 await state.learn(launchers: started, of: session)
@@ -123,9 +150,11 @@ final class Exchange {
                                                      "beside": String(beside.prefix(8))])
             }
         }
-        let attempts = await state.plan(own: own, session: session, pinned: pinned,
-                                        bound: continuing || PoolRequest.carriesBoundReasoning(body: body),
-                                        family: family, begins: begins)
+        let attempts = door != nil && body.range(of: PiDoor.shaped) == nil
+            ? [PoolState.Attempt(member: own, token: nil)]
+            : await state.plan(own: own, session: session, pinned: pinned,
+                               bound: continuing || PoolRequest.carriesBoundReasoning(body: body),
+                               family: family, begins: begins)
 
         var passed: [PoolPass] = []
         var index = 0

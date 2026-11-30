@@ -16,6 +16,7 @@ if CommandLine.arguments.dropFirst().first == "--stop-sharing" {
     if CommandLineEnvironment.takeOut() == .refused {
         print("could not be read, so left as it is: \(CommandLineEnvironment.settingsFile.path)")
     }
+    PiHarness.removeAddOn()
     exit(0)
 }
 

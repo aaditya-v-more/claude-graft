@@ -1,0 +1,98 @@
+// Claude Graft for Pi. It sends Pi's Anthropic requests through Graft's relay,
+// so the accounts chosen on Graft's Pi page can answer them. Graft adds this
+// file while Pi draws on another account and removes it when Pi stops. It acts
+// only beside @gotgenes/pi-anthropic-auth, which shapes each request the way
+// the service takes it from a subscription login.
+import { connect } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const PORT = 47823;
+const SOCKET = join(homedir(), "Library/Application Support/ClaudeGraft/pool/relay.sock");
+const SERVICE = "https://api.anthropic.com";
+const DOOR = `http://127.0.0.1:${PORT}/pi/`;
+const SHAPER = "anthropic-auth:status";
+// Shared by every copy of this module in the process: a /reload loads a new copy.
+const VALVE = Symbol.for("claude-graft.pi-valve");
+const HEARD = Symbol.for("claude-graft.pi-heard");
+
+type Shared = typeof globalThis & { [VALVE]?: true; [HEARD]?: { at: number; takes: boolean } };
+
+/**
+ * Whether Graft's relay is running and takes Pi's requests. It is asked on its
+ * own socket, in a folder only this user can open, so a program that took the
+ * port while the relay was gone is never sent Pi's login.
+ */
+function askRelay(): Promise<boolean> {
+	return new Promise((resolve) => {
+		let heard = "";
+		const socket = connect(SOCKET);
+		const done = () => {
+			socket.destroy();
+			try {
+				resolve(JSON.parse(heard).pi === true);
+			} catch {
+				resolve(false);
+			}
+		};
+		socket.setTimeout(2000, done);
+		socket.on("error", done);
+		socket.on("connect", () => socket.end("{}\n"));
+		socket.on("data", (chunk) => {
+			heard += chunk;
+		});
+		socket.on("end", done);
+	});
+}
+
+/** Asked again after five seconds, so a burst of requests asks once. */
+export async function relayTakesPi(): Promise<boolean> {
+	const shared = globalThis as Shared;
+	const last = shared[HEARD];
+	if (last && Date.now() - last.at < 5000) return last.takes;
+	const takes = await askRelay();
+	shared[HEARD] = { at: Date.now(), takes };
+	return takes;
+}
+
+/** The service's own address for a request sent to the relay. */
+export function direct(url: string): string {
+	return SERVICE + url.slice(DOOR.length).replace(/^[^/]*/, "");
+}
+
+/**
+ * A session keeps the address it started with, so a request from one that
+ * outlived the relay goes straight to the service instead of failing.
+ */
+export function openValve(): void {
+	const shared = globalThis as Shared;
+	if (shared[VALVE]) return;
+	const inner = globalThis.fetch;
+	shared[VALVE] = true;
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = input instanceof Request ? input.url : String(input);
+		if (url.startsWith(DOOR) && !(await relayTakesPi())) {
+			input = input instanceof Request ? new Request(direct(url), input) : direct(url);
+		}
+		return inner(input, init);
+	}) as typeof fetch;
+}
+
+export default function (pi: ExtensionAPI) {
+	openValve();
+	pi.on("session_start", async (_event, ctx) => {
+		const now = (ctx.modelRegistry.getProvider("anthropic")?.baseUrl ?? "").replace(/\/+$/, "");
+		const ours = now.startsWith(DOOR);
+		// An address somebody set for Anthropic is theirs to keep.
+		if (now !== SERVICE && !ours) return;
+		const shaped = pi.getCommands().some((command) => command.name === SHAPER);
+		if (shaped && (await relayTakesPi())) {
+			// In the address rather than a header, which Pi would send to every
+			// provider; the relay reads it and takes it off.
+			pi.registerProvider("anthropic", { baseUrl: DOOR + ctx.sessionManager.getSessionId() });
+		} else if (ours) {
+			pi.registerProvider("anthropic", { baseUrl: SERVICE });
+		}
+	});
+}

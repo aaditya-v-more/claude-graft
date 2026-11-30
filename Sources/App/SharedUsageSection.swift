@@ -40,7 +40,18 @@ struct SharedUsageSection: View {
         before a change keep what they started with.
         """)
 
+    static let piExplanation = L10n.text("""
+        Pi can be answered by the accounts added here. A new conversation goes to \
+        the first that has room, in the order set under Accounts, and stays on that \
+        account until it has no room left.
+
+        Graft puts claude-graft.ts in ~/.pi/agent/extensions and takes it out when \
+        this list is empty. Pi sessions started before a change keep what they \
+        started with, and go straight to Anthropic whenever the relay is not running.
+        """)
+
     private var isCommandLine: Bool { claude == UsagePoolController.commandLineKey }
+    private var isPi: Bool { claude == UsagePoolController.piKey }
 
     var body: some View {
         Section {
@@ -67,7 +78,8 @@ struct SharedUsageSection: View {
             // Adding is in the heading, where it belongs to the whole list
             // and costs no row of its own.
             SectionHeader(title: "Shared usage",
-                          info: isCommandLine ? Self.commandLineExplanation : Self.explanation,
+                          info: isPi ? Self.piExplanation
+                              : isCommandLine ? Self.commandLineExplanation : Self.explanation,
                           id: "shared-usage-info", caution: Self.caution) {
                 if UsagePoolController.isSupported { headerTrailing }
             }
@@ -192,6 +204,7 @@ struct SharedUsageSection: View {
 
     private var environmentLine: (text: String, attention: Bool)? {
         if isCommandLine { return commandLineLine }
+        if isPi { return piLine }
         switch pool.environment[claude] {
         case .waiting:
             return (L10n.text("Starts the next time this Claude opens."), false)
@@ -202,6 +215,20 @@ struct SharedUsageSection: View {
         case .unreadable:
             return (L10n.text("Not shared: this Claude's Code environment is unreadable"), true)
         case .on, .off, nil:
+            return nil
+        }
+    }
+
+    private var piLine: (text: String, attention: Bool)? {
+        guard !lenders.isEmpty else { return nil }
+        switch pool.piState {
+        case .waiting:
+            return (L10n.text("Starts once the relay is running."), false)
+        case .needsShaping:
+            return (L10n.text("Not shared: Pi needs @gotgenes/pi-anthropic-auth"), true)
+        case .unwritable:
+            return (L10n.text("Not shared: ~/.pi/agent/extensions could not be written"), true)
+        case .on, .off:
             return nil
         }
     }
@@ -332,8 +359,9 @@ private struct LenderRow: View {
     private var state: String {
         var parts: [String] = []
         if sameAsBorrower {
-            parts.append(claude == UsagePoolController.commandLineKey
-                         ? L10n.text("Same account as the command line") : L10n.text("Same account as this Claude"))
+            parts.append(claude == UsagePoolController.commandLineKey ? L10n.text("Same account as the command line")
+                         : claude == UsagePoolController.piKey ? L10n.text("Same account as Pi")
+                         : L10n.text("Same account as this Claude"))
         } else if let other = pool.sameAccount(as: lender, besides: claude) {
             parts.append(L10n.format("Same account as %@", pool.name(of: other)))
         }

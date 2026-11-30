@@ -243,6 +243,29 @@ final class UsagePoolController: ObservableObject {
     /// Claude Code run outside Claude, which borrows like a Claude and has no
     /// profile: every copy of it on this Mac shares one login.
     static let commandLineKey = "cli"
+    /// Pi, the coding agent, which borrows like the command line through an
+    /// add-on Graft puts in its extensions folder.
+    static let piKey = "pi"
+
+    enum PiState: Equatable {
+        case off
+        case on
+        /// Wanted, and the relay is not answering: Pi goes straight to the
+        /// service until it does.
+        case waiting
+        /// Pi is missing, or lists no @gotgenes/pi-anthropic-auth among its
+        /// packages, so nothing it sends could be answered by another account.
+        case needsShaping
+        /// The add-on could not be written into Pi's extensions folder.
+        case unwritable
+    }
+
+    enum PiLogin: Equatable {
+        case unread
+        case signedOut
+        /// Nil until the service has said whose login it is.
+        case signedIn(CommandLineLogin.Account?)
+    }
 
     enum CommandLineState: Equatable {
         case off
@@ -296,6 +319,14 @@ final class UsagePoolController: ObservableObject {
     /// The command line's own login, as `~/.claude.json` names it.
     @Published private(set) var commandLine: CommandLineLogin.Account?
     @Published private(set) var commandLineState: CommandLineState = .off
+    @Published private(set) var pi: PiLogin = .unread
+    @Published private(set) var piState: PiState = .off
+    /// Set once the Pi page has been shown, so Pi's login is read while Pi
+    /// draws on nobody yet. Until then Graft reads nothing of Pi's.
+    private(set) var piAsked = false
+    /// Touched on `queue` alone: Pi's login as last read, and whose it was.
+    private var lastPiLogin: (login: PiHarness.Login, at: Date)?
+    private var piOwner: (digest: String, account: CommandLineLogin.Account?, at: Date)?
     /// Touched on `queue` alone: the last read of the command line's token,
     /// and whether its settings held the lines when they last read.
     private var lastCommandLineToken: (token: CommandLineLogin.Token, at: Date)?
@@ -694,9 +725,9 @@ final class UsagePoolController: ObservableObject {
         forgetUnusedAccounts()
     }
 
-    /// The Claudes drawing on an account, and the command line.
+    /// The Claudes drawing on an account, the command line and Pi.
     func borrowers(of lender: String) -> [String] {
-        (claudes + [Self.commandLineKey]).filter { lenders(of: $0).contains(lender) }
+        (claudes + [Self.commandLineKey, Self.piKey]).filter { lenders(of: $0).contains(lender) }
     }
 
     private func forgetUnusedAccounts() {
@@ -927,7 +958,7 @@ final class UsagePoolController: ObservableObject {
     }
 
     func figures(of key: String) -> Graft.Usage? {
-        if key == Self.commandLineKey {
+        if key == Self.commandLineKey || key == Self.piKey {
             // Its own figures are a Claude's or an account's on the same login,
             // or what the relay heard on its answers.
             if let claude = claude(sameAccountAs: key) { return figures(of: claude) }
@@ -1029,7 +1060,8 @@ final class UsagePoolController: ObservableObject {
     /// A shortcut deleted, or a draft discarded, leaves its id behind here with
     /// nothing to stand for, as a borrower and as a lender alike.
     private func prune(against store: ShortcutStore, now: Date = Date()) {
-        let known = Set([Self.mainKey, Self.commandLineKey] + store.shortcuts.map(Self.key(for:)) + accounts.map(\.id))
+        let known = Set([Self.mainKey, Self.commandLineKey, Self.piKey] + store.shortcuts.map(Self.key(for:))
+                        + accounts.map(\.id))
         var next = sharing
         for (claude, list) in next.lenders {
             let kept = known.contains(claude) ? list.filter(known.contains) : []
@@ -1085,6 +1117,7 @@ final class UsagePoolController: ObservableObject {
     func name(of key: String) -> String {
         if key == Self.mainKey { return "Claude" }
         if key == Self.commandLineKey { return L10n.text("Claude Code CLI") }
+        if key == Self.piKey { return "Pi" }
         if let account = accounts.first(where: { $0.id == key }) {
             return account.title(among: accounts) ?? L10n.text("Signed-in account")
         }
@@ -1222,7 +1255,9 @@ final class UsagePoolController: ObservableObject {
     /// and the menu bar stops naming it; so has one in a Claude that no
     /// longer draws on anybody.
     private func isShown(_ session: PoolSession) -> Bool {
-        !lenders(of: session.from).isEmpty
+        // Pi keeps its conversations in files of its own, which name none of
+        // them, so a row would be a session id; its page says where it is.
+        session.from != Self.piKey && !lenders(of: session.from).isEmpty
             && filed[session.id].map { !$0.archived && !$0.gone && !$0.noTranscript } != false
     }
 
@@ -1372,7 +1407,7 @@ final class UsagePoolController: ObservableObject {
                 return Input(key: key, name: account.title(among: accounts) ?? key, profile: nil, account: account,
                              borrowsFrom: [], limits: knownLimits(of: key))
             }
-            if key == Self.commandLineKey {
+            if key == Self.commandLineKey || key == Self.piKey {
                 guard Self.isSupported else { return nil }
                 return Input(key: key, name: name(of: key), profile: nil, account: nil,
                              borrowsFrom: sharing.lenders[key] ?? [], limits: nil)
@@ -1401,6 +1436,8 @@ final class UsagePoolController: ObservableObject {
         let first = sharing.first
         let waiting = sharing.next
         let wantsCommandLine = inputs.contains { $0.key == Self.commandLineKey }
+        let wantsPi = inputs.contains { $0.key == Self.piKey }
+        let readsPi = wantsPi || piAsked
 
         queue.async {
             var lending: [String: Lending] = [:]
@@ -1423,12 +1460,15 @@ final class UsagePoolController: ObservableObject {
                 logins[input.key] = login
             }
             if wantsCommandLine { logins[Self.commandLineKey] = self.commandLineLogin() }
+            let pi = readsPi ? self.piLogin() : nil
+            if wantsPi { logins[Self.piKey] = pi?.login }
             var claudeLogins: [String: Allowance] = [:]
             for (claude, account) in signedInto {
                 claudeLogins[claude] = Allowance(account: account,
                                                  organization: logins[claude]?.organization ?? inUse[claude])
             }
             if let commandLine { claudeLogins[Self.commandLineKey] = commandLine.allowance }
+            if case .signedIn(let account?) = pi?.shown { claudeLogins[Self.piKey] = account.allowance }
             var known = claudeLogins
             for account in accounts { known[account.id] = account.allowance }
             let allowances = Allowance.names(known)
@@ -1466,6 +1506,7 @@ final class UsagePoolController: ObservableObject {
             let commandLineState = Self.settleCommandLine(wanted: wantsCommandLine, relayReady: status != nil,
                                                           reading: commandLineReading)
             self.commandLineHeld = CommandLineEnvironment.read()?.holding ?? commandLineHeld
+            let piState = Self.settlePi(wanted: wantsPi, relayReady: status != nil, addOn: Self.piAddOn)
 
             var environment: [String: ClaudeCodeEnvironment.State] = [:]
             if let key, wanted {
@@ -1501,6 +1542,9 @@ final class UsagePoolController: ObservableObject {
                 // watching, and most passes change nothing.
                 if self.commandLine != commandLine { self.commandLine = commandLine }
                 if self.commandLineState != commandLineState { self.commandLineState = commandLineState }
+                let shown = pi?.shown ?? .unread
+                if self.pi != shown { self.pi = shown }
+                if self.piState != piState { self.piState = piState }
                 if self.lending != lending { self.lending = lending }
                 if self.lendingPaused != paused { self.lendingPaused = paused }
                 if self.status != status { self.status = status }
@@ -1609,6 +1653,61 @@ final class UsagePoolController: ObservableObject {
         }
     }
 
+    /// What Graft puts in Pi's extensions folder, from its own bundle.
+    static var piAddOn: URL? { Bundle.main.url(forResource: "claude-graft", withExtension: "ts") }
+
+    /// The add-on goes in whether or not the relay answers yet, because it
+    /// asks the relay itself before Pi sends anything there.
+    static func settlePi(wanted: Bool, relayReady: Bool, addOn: URL?) -> PiState {
+        guard wanted else {
+            PiHarness.removeAddOn()
+            return .off
+        }
+        guard PiHarness.hasAnthropicAuth() else {
+            PiHarness.removeAddOn()
+            return .needsShaping
+        }
+        guard let addOn, PiHarness.placeAddOn(from: addOn) != .failed else {
+            // An older copy left in place would go on sharing while the page says it is not.
+            PiHarness.removeAddOn()
+            return .unwritable
+        }
+        return relayReady ? .on : .waiting
+    }
+
+    /// The Pi page asks once it is shown: until then nothing of Pi's is read.
+    func askAboutPi() {
+        guard !piAsked else { return }
+        piAsked = true
+        sync()
+    }
+
+    /// Read on every pass, a file being cheap; one caught mid-rename keeps the
+    /// last read for ten minutes. Whose login it is is asked once per token.
+    /// Nothing is lent: Pi only borrows. On `queue`.
+    private func piLogin(now: Date = Date()) -> (login: Login, shown: PiLogin) {
+        var read = PiHarness.login()
+        if read == .unreadable, let kept = lastPiLogin, case .found = kept.login, now.timeIntervalSince(kept.at) < 600 {
+            read = kept.login
+        } else {
+            lastPiLogin = (read, now)
+        }
+        switch read {
+        case .found(let digest, let expires, let token):
+            if piOwner?.digest != digest || (piOwner?.account == nil && now.timeIntervalSince(piOwner?.at ?? .distantPast) > 600) {
+                piOwner = (digest, UsageAPI.owner(token: token), now)
+            }
+            let login: Login = ((expires ?? .distantFuture) > now ? .ready : .expired, [digest], nil, nil)
+            return (login, .signedIn(piOwner?.account))
+        case .signedOut:
+            let login: Login = (.signedOut, [], nil, nil)
+            return (login, .signedOut)
+        case .unreadable:
+            let login: Login = (.unreadable, [], nil, nil)
+            return (login, .unread)
+        }
+    }
+
     /// A profile that has been in two organizations holds a login for each,
     /// and the one lent is the one its Claude Code is using.
     static func lent(from all: [ClaudeCredentials.Token], inUse: String?) -> ClaudeCredentials.Token? {
@@ -1626,6 +1725,8 @@ final class UsagePoolController: ObservableObject {
     /// are read again only when their files change. On `queue`.
     func lookUpRecords(_ sessions: [PoolSession], profiles: [(String, URL)], now: Date = Date())
         -> (filed: [String: Filed], focused: [String: Focus], awaiting: Set<String>) {
+        // No transcript of Claude's holds a session of Pi's.
+        let sessions = sessions.filter { $0.from != Self.piKey }
         // Every conversation the relay remembers, not only the last half
         // hour's: the one on screen may have been quiet for longer.
         let from = Dictionary(sessions.map { ($0.id, $0.from) }, uniquingKeysWith: { first, _ in first })

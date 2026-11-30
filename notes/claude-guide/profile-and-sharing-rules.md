@@ -87,6 +87,7 @@
 - **What cannot change accounts goes out as it came,** byte for byte: an upgrade is spliced after its `101`, a chunked body forwarded as it arrives. Remote Control needs no syncing.
 - **Lending belongs to the Claude that borrows** — `usage-sharing.json`. One account is counted once, under the first of its names that can lend, an account being a login in one organisation (`Allowance`); the borrower's own account adds nothing.
 - **Claude Code is reached through `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`, never an address,** and the port never moves from 47823.
+- **Pi is reached through its add-on and the relay's door** ([pi.md](../shared-usage-guide/pi.md)): the add-on asks the relay's socket before Pi sends it anything, only a body carrying `x-anthropic-billing-header:` is lent, and `~/.pi/agent/extensions/claude-graft.ts` is the one file of Pi's Graft writes.
 - **The lines go only into a closed Claude,** under `SidebarSync.withLaunchLock`; a launcher swaps only the exact value `pool/environment.json` expects. `PoolEnvironment.swift` alone names the file.
 - **The lines take nothing away:** a proxy or certificate a person set is left alone, and copies in `scopedEnvVars` come out whenever the profile is found closed. A name holding exactly Graft's value is Graft's whatever sits beside it: it comes out at the next close and keeps the relay up until then.
 - **No relay is worse than no sharing.** `graft-relay` outlives Graft; a launcher that cannot reach it opens without the lines, and the lines come out before the relay goes.

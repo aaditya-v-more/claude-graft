@@ -71,6 +71,8 @@ Installer.iconSourceOverride = stockPNG
 Graft.runningClaudesOverride = { [] }
 // Claude Code's own settings take the relay's lines, so they are kept out of reach too.
 CommandLineEnvironment.settingsFileOverride = root.appending(path: "claude-settings.json")
+// And so is Pi's folder, where the add-on goes.
+PiHarness.agentDirectoryOverride = root.appending(path: "pi-agent")
 
 defer {
     Installer.iconSourceOverride = nil
@@ -7502,6 +7504,110 @@ do {
     check(reading("CommandLineView.swift").contains("showPage(ContentView.accountsID)")
             && reading("ContentView.swift").contains("CommandLineView(showPage: { selection = $0 })"),
           "its page opens the Accounts page, where the order every account is used in is changed")
+
+    let pi = UsagePoolController.piKey
+    pool.addLender("second", to: pi)
+    check(UsagePoolController().lenders(of: pi) == ["second"] && pool.borrowers(of: "second") == [pi]
+            && pool.name(of: pi) == "Pi",
+          "Pi is given accounts to draw on the same way, under its own name")
+    pool.removeLender("second", from: pi)
+    check(pool.sharing.lenders.isEmpty, "and given nothing, Pi has no entry left")
+    check(reading("PiView.swift").contains("showPage(ContentView.accountsID)")
+            && reading("ContentView.swift").contains("PiView(showPage: { selection = $0 })"),
+          "Pi's page sends the order to the Accounts page too")
+
+    let piFolder = PiHarness.agentDirectory
+    check(!PiHarness.isInstalled && !PiHarness.hasAnthropicAuth() && PiHarness.login() == .signedOut,
+          "a Mac without Pi has no Pi, no pi-anthropic-auth and no Pi login")
+    try! fm.createDirectory(at: piFolder, withIntermediateDirectories: true)
+    let piPackages = { (list: [Any]) in
+        try! JSONSerialization.data(withJSONObject: ["packages": list])
+            .write(to: piFolder.appending(path: "settings.json"))
+    }
+    piPackages(["npm:pi-web-search", "git:github.com/aaditya-v-more/pi-cold-compact"])
+    check(PiHarness.isInstalled && !PiHarness.hasAnthropicAuth(),
+          "Pi with other packages but not pi-anthropic-auth is installed and not shaped")
+    piPackages(["npm:@gotgenes/pi-anthropic-auth"])
+    let byName = PiHarness.hasAnthropicAuth()
+    piPackages([["source": "npm:@gotgenes/pi-anthropic-auth@3.7.0", "extensions": [String]()] as [String: Any]])
+    let pinned = PiHarness.hasAnthropicAuth()
+    piPackages(["git:github.com/gotgenes/pi-anthropic-auth"])
+    check(byName && pinned && PiHarness.hasAnthropicAuth(),
+          "pi-anthropic-auth is found however Pi lists it: by name, pinned inside an object, or from git")
+
+    let piAuth = piFolder.appending(path: "auth.json")
+    try! Data(#"{"anthropic":{"type":"oauth","access":"pi-login","refresh":"r","expires":1767225600000}}"#.utf8)
+        .write(to: piAuth)
+    check(PiHarness.login() == .found(digest: UsagePool.digest("pi-login"),
+                                      expires: Date(timeIntervalSince1970: 1_767_225_600), token: "pi-login"),
+          "Pi's Anthropic login is read off its own file, with the time it runs out")
+    try! Data(#"{"anthropic":{"type":"api_key","key":"a-key"}}"#.utf8).write(to: piAuth)
+    check(PiHarness.login() == .signedOut, "and a key in place of a subscription login is no login to share")
+    try! Data(#"{"anthropic":{"type":"oau"#.utf8).write(to: piAuth)
+    check(PiHarness.login() == .unreadable, "a file caught half written decides nothing")
+    check(UsageAPI.owner(from: ["account": ["uuid": "acc", "email_address": "pi@example.com"],
+                                "organization": ["uuid": "ORG", "name": "Team"]])
+            == CommandLineLogin.Account(account: "acc", organization: "org", email: "pi@example.com",
+                                        organizationName: "Team")
+            && UsageAPI.owner(from: ["organization": ["uuid": "org"]]) == nil,
+          "whose login Pi has is read off the profile the service sends for it")
+
+    let addOn = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appending(path: "Sources/Pi/claude-graft.ts")
+    let addOnText = (try? String(contentsOf: addOn, encoding: .utf8)) ?? ""
+    check(addOnText.contains("const PORT = \(UsagePool.port);")
+            && addOnText.contains("\"Library/Application Support/\(Graft.graftFolderName)/pool/relay.sock\""),
+          "the add-on asks for the relay at the port and socket the relay keeps")
+    piPackages(["git:github.com/aaditya-v-more/pi-cold-compact"])
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: addOn) == .needsShaping
+            && !fm.fileExists(atPath: PiHarness.addOnFile.path),
+          "without pi-anthropic-auth nothing goes in Pi's folder, and the page says what is missing")
+    piPackages(["git:github.com/aaditya-v-more/pi-cold-compact", "npm:@gotgenes/pi-anthropic-auth"])
+    check(UsagePoolController.settlePi(wanted: true, relayReady: false, addOn: addOn) == .waiting
+            && (try? Data(contentsOf: PiHarness.addOnFile)) == (try? Data(contentsOf: addOn)),
+          "with it, the add-on goes in before the relay answers, since it asks the relay itself")
+    check(PiHarness.placeAddOn(from: addOn) == .unchanged
+            && UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: addOn) == .on,
+          "an add-on already in place is left as it is, so a Pi starting never finds half of one")
+    check((try? fm.contentsOfDirectory(atPath: PiHarness.addOnFile.deletingLastPathComponent().path))
+            == [PiHarness.addOnName],
+          "and nothing else is left in Pi's extensions folder")
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: nil) == .unwritable
+            && !fm.fileExists(atPath: PiHarness.addOnFile.path),
+          "a Graft that has lost its copy of the add-on takes Pi's out and says it is not shared")
+    _ = UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: addOn)
+    check(UsagePoolController.settlePi(wanted: false, relayReady: true, addOn: addOn) == .off
+            && !fm.fileExists(atPath: PiHarness.addOnFile.path),
+          "and once Pi draws on nobody, the add-on is taken out again")
+
+    let piPort = UsagePool.port
+    check(PiDoor.open(target: "/pi/9f1c-42/v1/messages?beta=true", host: "127.0.0.1:\(piPort)", port: piPort)?
+            .session == "9f1c-42"
+            && PiDoor.open(target: "/pi/9f1c-42/v1/messages?beta=true", host: "LOCALHOST:\(piPort)", port: piPort)?
+            .target == "/v1/messages?beta=true",
+          "a request at Pi's door names its session, then the path the service is sent")
+    check(PiDoor.open(target: "/pi/s/v1/messages", host: "rebound.example:\(piPort)", port: piPort) == nil
+            && PiDoor.open(target: "/pi/s/v1/messages", host: nil, port: piPort) == nil
+            && PiDoor.open(target: "/pi/s/v1/messages", host: "127.0.0.1:1", port: piPort) == nil,
+          "and is turned away when it names another host, as a page pointing its own name at loopback would")
+    check([
+        "/pi/../v1/messages", "/pi//v1/messages", "/pi/a.b/v1/messages", "/pi/sessionless", "/v1/messages",
+        "/pi/" + String(repeating: "a", count: 65) + "/v1/messages",
+    ].allSatisfy { PiDoor.open(target: $0, host: "127.0.0.1:\(piPort)", port: piPort) == nil },
+          "a session that is not a plain name, or no session at all, opens nothing")
+    let atDoor = HTTPHead.parse(Data("""
+        POST /pi/s1/v1/messages?beta=true HTTP/1.1\r
+        host: 127.0.0.1:\(piPort)\r
+        Authorization: Bearer p\r
+        Content-Length: 2\r
+        \r
+
+        """.utf8))
+    let sentOn: String = atDoor.map { String(decoding: PiDoor.addressed($0, to: "/v1/messages?beta=true").data,
+                                                as: UTF8.self) } ?? ""
+    check(sentOn == "POST /v1/messages?beta=true HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer p\r\n"
+            + "Content-Length: 2\r\n\r\n",
+          "and is sent on addressed to the service, with everything else Pi wrote left as it was")
 
     func account(_ id: String, uuid: String?, sealed: String) -> PoolAccount {
         PoolAccount(id: id, accountUuid: uuid, email: "\(uuid ?? "x")@example.com", organizationName: nil,

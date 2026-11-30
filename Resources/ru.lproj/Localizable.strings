@@ -756,3 +756,21 @@
 "Refresh Conversations" = "Обновить разговоры";
 "Look for new conversations now" = "Поискать новые разговоры сейчас";
 "Show Conversations" = "Показать разговоры";
+
+/* Pi */
+"Pi" = "Pi";
+"The Pi coding agent" = "Агент для программирования Pi";
+"Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and stays on that account until it has no room left.\n\nGraft puts claude-graft.ts in ~/.pi/agent/extensions and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running." = "На запросы Pi могут отвечать добавленные здесь аккаунты. Новый разговор уходит к первому, у которого есть место, в порядке, заданном в разделе «Учётные записи», и остаётся на этом аккаунте, пока место не кончится.\n\nGraft кладёт claude-graft.ts в ~/.pi/agent/extensions и убирает его, когда этот список пуст. Сеансы Pi, начатые до изменения, сохраняют то, с чем начались, и идут напрямую в Anthropic, когда ретранслятор не запущен.";
+"Not shared: Pi needs @gotgenes/pi-anthropic-auth" = "Не общее: для Pi нужен @gotgenes/pi-anthropic-auth";
+"Not shared: ~/.pi/agent/extensions could not be written" = "Не общее: не удалось записать в ~/.pi/agent/extensions";
+"Same account as Pi" = "Тот же аккаунт, что у Pi";
+"Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out." = "У Pi свой вход в Anthropic, сделанный командой /login в самом Pi. Graft читает его только для того, чтобы узнавать запросы Pi и чей это вход, и никогда не входит и не выходит за Pi.";
+"Latest conversation" = "Последний разговор";
+"New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running." = "Новые сеансы Pi берут эти аккаунты при запуске; уже идущий сохраняет то, с чем начался, и идёт напрямую в Anthropic, когда ретранслятор не запущен.";
+"Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again." = "Другой аккаунт может отвечать Pi только через @gotgenes/pi-anthropic-auth: он отправляет запросы Pi так, как Anthropic принимает их от входа по подписке. Установите его в Pi и проверьте снова.";
+"Check Again" = "Проверить снова";
+"Copy the install command" = "Скопировать команду установки";
+"Pi is not installed on this Mac." = "Pi не установлен на этом Mac.";
+"Reading Pi's login…" = "Читаю вход Pi…";
+"Not signed in to Anthropic. Run pi and use /login first." = "Вход в Anthropic не выполнен. Сначала запустите pi и выполните /login.";
+"Pi's own account" = "Собственный аккаунт Pi";

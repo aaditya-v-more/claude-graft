@@ -756,3 +756,21 @@
 "Refresh Conversations" = "Refresh Conversations";
 "Look for new conversations now" = "Look for new conversations now";
 "Show Conversations" = "Show Conversations";
+
+/* Pi */
+"Pi" = "Pi";
+"The Pi coding agent" = "The Pi coding agent";
+"Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and stays on that account until it has no room left.\n\nGraft puts claude-graft.ts in ~/.pi/agent/extensions and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running." = "Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and stays on that account until it has no room left.\n\nGraft puts claude-graft.ts in ~/.pi/agent/extensions and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running.";
+"Not shared: Pi needs @gotgenes/pi-anthropic-auth" = "Not shared: Pi needs @gotgenes/pi-anthropic-auth";
+"Not shared: ~/.pi/agent/extensions could not be written" = "Not shared: ~/.pi/agent/extensions could not be written";
+"Same account as Pi" = "Same account as Pi";
+"Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out." = "Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out.";
+"Latest conversation" = "Latest conversation";
+"New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running." = "New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running.";
+"Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again." = "Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again.";
+"Check Again" = "Check Again";
+"Copy the install command" = "Copy the install command";
+"Pi is not installed on this Mac." = "Pi is not installed on this Mac.";
+"Reading Pi's login…" = "Reading Pi's login…";
+"Not signed in to Anthropic. Run pi and use /login first." = "Not signed in to Anthropic. Run pi and use /login first.";
+"Pi's own account" = "Pi's own account";

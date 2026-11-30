@@ -62,6 +62,7 @@ for Always Allow on Mac3.
     ./test-opening.sh              launch paths against disposable, signed-out profiles
     ./test-sidebar.sh              sidebar sync against real Chromium storage; needs Claude and Node
     ./test-relay.sh                the shared-usage relay over loopback, against a stand-in service
+    ./test-pi.sh                   this Mac's Pi through a test relay, against a stand-in; needs Pi
     ./release.sh [--install]       tests, builds universal, draws the icon, signs, packages
 
 With only the Command Line Tools installed, the macOS 27 SDK they default to

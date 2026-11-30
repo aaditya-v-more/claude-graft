@@ -103,6 +103,14 @@ struct HTTPHead: Equatable {
         return count == 0 ? HTTPBody.none : .length(count)
     }
 
+    /// Written back out as it was read, for a head the relay changed.
+    var data: Data {
+        var text = line.joined(separator: " ") + "\r\n"
+        for field in fields { text += "\(field.name): \(field.value)\r\n" }
+        text += "\r\n"
+        return text.data(using: .isoLatin1) ?? Data(text.utf8)
+    }
+
     func responseBody(to method: String) -> HTTPBody {
         guard let status else { return .untilClose }
         if method == "HEAD" || (100..<200).contains(status) || status == 204 || status == 304 {
@@ -178,6 +186,39 @@ struct ChunkedFraming {
         index = input.endIndex
         guard line.count <= 16384 else { throw Failure.malformed }
         return false
+    }
+}
+
+/// Pi's requests reach the relay as plain HTTP on its own port, addressed
+/// `/pi/<session>/…` by the add-on Graft gives Pi. The session is what keeps a
+/// conversation on one account; the rest is the path the service is asked for.
+enum PiDoor {
+    static let prefix = "/pi/"
+    /// pi-anthropic-auth's billing block. A request without it is not shaped
+    /// the way the service takes one from a subscription login, so it goes out
+    /// under Pi's own login and no other.
+    static let shaped = Data("x-anthropic-billing-header:".utf8)
+
+    /// Nil unless the request names this relay as its host: a browser page
+    /// that pointed a name of its own at loopback names that instead.
+    static func open(target: String, host: String?, port: UInt16) -> (session: String, target: String)? {
+        guard target.hasPrefix(prefix), let host = host?.lowercased(),
+              host == "127.0.0.1:\(port)" || host == "localhost:\(port)" else { return nil }
+        let rest = target.dropFirst(prefix.count)
+        guard let slash = rest.firstIndex(of: "/") else { return nil }
+        let session = rest[..<slash]
+        guard (1...64).contains(session.count),
+              session.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
+        return (String(session), String(rest[slash...]))
+    }
+
+    /// The head as the service is sent it.
+    static func addressed(_ head: HTTPHead, to target: String) -> HTTPHead {
+        var head = head
+        head.line[1] = target
+        head.fields.removeAll { $0.name.caseInsensitiveCompare("host") == .orderedSame }
+        head.fields.insert(HTTPField(name: "Host", value: UsagePool.host), at: 0)
+        return head
     }
 }
 

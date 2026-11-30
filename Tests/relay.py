@@ -73,7 +73,7 @@ class Service(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
         seen.append({"method": self.command, "path": self.path, "token": token, "body": body,
-                     "session": self.headers.get("X-Claude-Code-Session-Id")})
+                     "session": self.headers.get("X-Claude-Code-Session-Id"), "host": self.headers.get("Host")})
         state = accounts.get(token)
         if self.path.split("?")[0] != "/v1/messages" or self.command != "POST" or state is None:
             payload = json.dumps({"token": token, "path": self.path}).encode()
@@ -910,6 +910,61 @@ control({"configure": {"enabled": False, "members": [member("A", "tok-A", borrow
 response, payload, went = ask(conn, "tok-A", session="s10")
 check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everything as Claude sent it")
 conn.close()
+
+# Pi reaches the relay as plain HTTP on its own port, at /pi/<session>/, through
+# the add-on Graft gives it. P borrows B and lends nothing; B ranks first.
+SHAPED = (b'{"model":"claude-test","messages":[],"system":[{"type":"text","text":'
+          b'"x-anthropic-billing-header: cc_version=2.1.0.abc; cc_entrypoint=claude-desktop; cch=12345;"}]}')
+accounts["tok-P"] = {"5h": 0.10, "7d": 0.20, "7d-reset": now + 6 * 86400, "reject": False}
+
+def door(token, session="pi-one", path="/v1/messages?beta=true", body=SHAPED, method="POST", host=None, conn=None):
+    before = len(seen)
+    plain = conn or http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    if host: headers["Host"] = host
+    plain.request(method, "/pi/%s%s" % (session, path) if session else path,
+                  body=body if method == "POST" else None, headers=headers)
+    response = plain.getresponse()
+    payload = response.read()
+    if conn is None: plain.close()
+    return response, payload, seen[before:]
+
+check(control({}).get("pi") is True, "the relay says it takes Pi's requests, which an older one never says")
+control({"configure": {"enabled": True, "first": ["B"], "members": [
+    member("P", "tok-P", lend=False, borrows=["B"]),
+    dict(member("B", "tok-B"), limits=pushed(accounts["tok-B"]["7d-reset"]))]}})
+response, payload, went = door("tok-P")
+check(response.status == 200 and [w["token"] for w in went] == ["tok-B"],
+      "a Pi request is answered by the account Pi borrows")
+check(went and went[0]["path"] == "/v1/messages?beta=true" and went[0]["host"] == "api.anthropic.com",
+      "and reaches the service at the service's own path and name, the session taken off")
+check(payload == b"".join(STREAM), "and its answer streams back byte for byte")
+pi_session = next((s for s in control({})["sessions"] if s["id"] == "pi-one"), None)
+check(pi_session is not None and pi_session["from"] == "P" and pi_session.get("servedBy") == "B",
+      "the session in the address is the conversation the relay keeps where it was answered")
+
+kept = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+answers = [door("tok-P", session="pi-two", conn=kept) for _ in range(2)]
+kept.close()
+check([[w["token"] for w in went] for _, _, went in answers] == [["tok-B"], ["tok-B"]],
+      "one connection Pi keeps open carries its requests one after another")
+
+response, payload, went = door("tok-P", body=b'{"model":"claude-test","messages":[]}')
+check([w["token"] for w in went] == ["tok-P"],
+      "a request pi-anthropic-auth did not shape goes out under Pi's own login alone")
+response, payload, went = door("tok-P", path="/api/oauth/profile", method="GET")
+check([w["token"] for w in went] == ["tok-P"] and went[0]["path"] == "/api/oauth/profile",
+      "what is not a model request passes through the door with its own login")
+response, payload, went = door("tok-stranger")
+check([w["token"] for w in went] == ["tok-stranger"] and went[0]["path"] == "/v1/messages?beta=true",
+      "a login the relay was not given passes through the door untouched")
+response, payload, went = door("tok-P", host="pages.example:%d" % port)
+check(response.status == 404 and went == [],
+      "a request naming another host, as a browser page aimed at loopback would, goes nowhere")
+response, payload, went = door("tok-P", session="../etc")
+check(response.status == 404 and went == [], "a session that is not an id goes nowhere")
+response, payload, went = door("tok-P", session=None, path="/v1/messages")
+check(response.status == 400 and went == [], "a plain request anywhere else is still refused")
 
 # A tunnel for anything else is not opened, only passed along.
 raw = socket.create_connection(("127.0.0.1", port))

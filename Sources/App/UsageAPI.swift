@@ -73,6 +73,22 @@ enum UsageAPI {
         return (uuid, address)
     }
 
+    /// The account and organization a login Graft did not make belongs to:
+    /// Pi's. Blocking, like `fetch`.
+    static func owner(token: String, timeout: TimeInterval = 10) -> CommandLineLogin.Account? {
+        (try? answer(whose, token: token, timeout: timeout)).flatMap(owner(from:))
+    }
+
+    static func owner(from body: [String: Any]) -> CommandLineLogin.Account? {
+        guard let account = body["account"] as? [String: Any],
+              let uuid = account["uuid"] as? String, !uuid.isEmpty else { return nil }
+        let organization = body["organization"] as? [String: Any]
+        return CommandLineLogin.Account(account: uuid,
+                                        organization: (organization?["uuid"] as? String)?.lowercased(),
+                                        email: (account["email"] ?? account["email_address"]) as? String,
+                                        organizationName: organization?["name"] as? String)
+    }
+
     private static func answer(_ url: URL, token: String, timeout: TimeInterval) throws -> [String: Any] {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"

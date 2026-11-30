@@ -221,7 +221,9 @@ final class Relay {
         if command.quit == true {
             await stepAside()
         }
-        return await state.status(binary: binary, pid: getpid(), started: started)
+        var status = await state.status(binary: binary, pid: getpid(), started: started)
+        status.pi = true
+        return status
     }
 
     /// Stops listening at once and lets go of the lock, so the relay replacing
@@ -260,7 +262,7 @@ final class Relay {
     /// A CONNECT for the service is opened when Claude Code made it; every
     /// other is passed through untouched, and so is an `http://` request in
     /// absolute form, for a client that sends everything to the one proxy it
-    /// was given.
+    /// was given. Pi's requests arrive addressed to the relay itself.
     private func tunnel(_ connection: NWConnection) async {
         let client = Wire(connection, label: "relay.front")
         do {
@@ -292,6 +294,9 @@ final class Relay {
                 }
                 try await far.send(raw)
                 await splice(client, far)
+            } else if head.target.hasPrefix(PiDoor.prefix) {
+                let exchange = Exchange(client: client, state: state, upstream: options.upstream, door: options.port)
+                await exchange.serve(from: (head, raw))
             } else {
                 try? await client.send(HTTPMessage.failure(400, "Bad Request", "The relay only forwards CONNECT."))
                 client.close()

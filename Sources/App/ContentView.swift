@@ -26,6 +26,8 @@ struct ContentView: View {
     static let commandLineID = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
     /// Claude Code's tokens on this Mac, by account and model.
     static let analyticsID = UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!
+    /// Pi, the coding agent, which borrows like the command line.
+    static let piID = UUID(uuidString: "00000000-0000-0000-0000-00000000000C")!
 
     @EnvironmentObject private var store: ShortcutStore
     @ObservedObject private var pool = Shared.usagePool
@@ -150,6 +152,8 @@ struct ContentView: View {
             CommandLineView(showPage: { selection = $0 })
         } else if selection == Self.analyticsID {
             TokenUsageView(center: tokens ?? Shared.tokenUsage)
+        } else if selection == Self.piID {
+            PiView(showPage: { selection = $0 })
         } else if let selection, let index = store.shortcuts.firstIndex(where: { $0.id == selection }) {
             ShortcutDetail(shortcut: $store.shortcuts[index],
                            requestDelete: { requestDeletion(of: selection) })
@@ -266,6 +270,10 @@ struct ContentView: View {
                 .tag(Self.claudesID)
                 page("Claude Code CLI", icon: "terminal", id: "command-line", tag: Self.commandLineID,
                      value: "Claude Code in a terminal, an editor or T3 Code")
+                // Nobody without Pi has any use for the row.
+                if PiHarness.isInstalled || !pool.lenders(of: UsagePoolController.piKey).isEmpty {
+                    page("Pi", icon: PiView.symbol, id: "pi", tag: Self.piID, value: "The Pi coding agent")
+                }
             }
 
             // One line each under a heading that says it once: a caption on

@@ -614,6 +614,9 @@ struct PoolStatus: Codable, Equatable {
     /// Each `PoolConfiguration.next` choice a conversation has taken, by
     /// choice, to that conversation's session.
     var taken: [String: String]? = nil
+    /// Takes Pi's requests at `PiDoor`. Pi's add-on asks before sending any,
+    /// since a relay from before answers them with an error.
+    var pi: Bool? = nil
 }
 
 enum PoolSocket {

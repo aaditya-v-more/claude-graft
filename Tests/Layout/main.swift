@@ -41,6 +41,12 @@ Graft.runningClaudesOverride = { [] }
 // Claude Code's own settings and login stay out of reach, as Graft's state does.
 CommandLineEnvironment.settingsFileOverride = temporary.appending(path: "claude-settings.json")
 Graft.claudeConfigFileOverride = temporary.appending(path: "claude.json")
+// Pi's folder too: Pi installed without pi-anthropic-auth, and given an account
+// to draw on below, which is the fullest its page gets.
+PiHarness.agentDirectoryOverride = temporary.appending(path: "pi-agent")
+try fm.createDirectory(at: PiHarness.agentDirectory, withIntermediateDirectories: true)
+try JSONSerialization.data(withJSONObject: ["packages": ["npm:pi-web-search"]])
+    .write(to: PiHarness.agentDirectory.appending(path: "settings.json"))
 Shared.usage.mayPromptUnasked = false
 // Claude 2 is created, borrows Claude's chats and draws on two accounts,
 // which is the fullest a shortcut's pane gets; Claude 3 is a draft. A bundle
@@ -65,6 +71,7 @@ try JSONEncoder().encode(UsageSharing(lenders: [
     UsagePoolController.mainKey: [UsagePoolController.key(for: shortcut), lentAccount.id],
     UsagePoolController.key(for: shortcut): [UsagePoolController.mainKey, lentAccount.id],
     UsagePoolController.commandLineKey: [UsagePoolController.mainKey, lentAccount.id],
+    UsagePoolController.piKey: [lentAccount.id],
 ])).write(to: UsagePool.settingsFile)
 Shared.usagePool.attach(store: Shared.store, usage: Shared.usage)
 let app = NSApplication.shared
@@ -352,10 +359,11 @@ let pages = [
     Page(name: "settings", selection: ContentView.settingsID, profile: nil),
     Page(name: "guide", selection: ContentView.guideID, profile: nil),
     Page(name: "command-line", selection: ContentView.commandLineID, profile: nil),
+    Page(name: "pi", selection: ContentView.piID, profile: nil),
     Page(name: "analytics", selection: ContentView.analyticsID, profile: nil),
 ]
 let ownPages = [ContentView.accountsID, ContentView.dictationID, ContentView.settingsID, ContentView.guideID,
-                ContentView.commandLineID, ContentView.analyticsID]
+                ContentView.commandLineID, ContentView.piID, ContentView.analyticsID]
 // The account signed in here, with figures of its own, as one the usage
 // endpoint answers for has them.
 let accountFigures = [
@@ -541,7 +549,7 @@ for page in pages {
                     let claudesRow = element("\(ControlSurface.window).sidebar.claudes", in: tree)
                     check(claudesRow?.pressable == true && (claudesRow?.frame.height ?? 99) <= 24,
                           "\(place): every Claude is behind one line among the pages, and it opens without a pointer (\(claudesRow?.frame.height ?? -1))")
-                    for row in ["accounts", "analytics", "dictation", "settings", "guide", "command-line"] {
+                    for row in ["accounts", "analytics", "dictation", "settings", "guide", "command-line", "pi"] {
                         check(element("\(ControlSurface.window).sidebar.\(row)", in: tree) != nil,
                               "\(place): the sidebar leads to \(row)")
                     }
@@ -575,6 +583,17 @@ for page in pages {
                           "\(place): adding an account for the command line can be asked for by name")
                     check(element("window.command-line.order.change", in: tree)?.pressable == true,
                           "\(place): the order of use is one press away, on the Accounts page")
+                } else if page.selection == ContentView.piID {
+                    check(element("window.pi.login", in: tree)?.value.isEmpty == false,
+                          "\(place): Pi's page says whose login Pi has, or that it has none")
+                    check(element("window.pi.install-command", in: tree) != nil
+                            && element("window.pi.copy-install", in: tree)?.pressable == true
+                            && element("window.pi.check-again", in: tree)?.pressable == true,
+                          "\(place): a Pi without pi-anthropic-auth is told how to install it, and can check again")
+                    check(element("window.shared-usage.add", in: tree) != nil,
+                          "\(place): adding an account for Pi can be asked for by name")
+                    check(element("window.pi.order.change", in: tree)?.pressable == true,
+                          "\(place): Pi's order of use is one press away too")
                 }
                 if page.profile == nil, !ownPages.contains(page.selection) {
                     // One sign-in for all three: each page heads itself with

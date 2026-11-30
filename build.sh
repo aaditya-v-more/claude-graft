@@ -76,6 +76,7 @@ compile "$APP/Contents/Resources/graft-launch" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
     "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
+    "$ROOT/Sources/Shared/PiHarness.swift" \
     "$ROOT/Sources/Launcher/main.swift"
 
 # A process of its own so that it goes on answering while Graft is quit: a
@@ -97,6 +98,7 @@ compile "$APP/Contents/MacOS/ClaudeGraft" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
     "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
+    "$ROOT/Sources/Shared/PiHarness.swift" \
     "$ROOT"/Sources/App/*.swift
 
 echo "embedding Sparkle"
@@ -132,6 +134,8 @@ fi
 for localization in "$ROOT"/Resources/*.lproj; do
     ditto "$localization" "$APP/Contents/Resources/$(basename "$localization")"
 done
+# What Graft puts in Pi's extensions folder while Pi draws on another account.
+cp "$ROOT/Sources/Pi/claude-graft.ts" "$APP/Contents/Resources/claude-graft.ts"
 
 codesign --force $SIGN_FLAGS --sign "$IDENTITY" "$APP" >/dev/null
 
