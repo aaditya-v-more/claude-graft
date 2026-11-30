@@ -17,16 +17,25 @@ internal sealed class TaskbarBadges : IDisposable
     private readonly Dictionary<nint, (TaskbarBadge.Kind Kind, bool Light)> _worn = new();
     private readonly Dictionary<(TaskbarBadge.Kind Kind, bool Light, int Size), nint> _icons = new();
 
+    private nint _taskbar;
+
     public void Show(IReadOnlyDictionary<string, (nint Window, TaskbarBadge.Kind Kind)> wanted)
     {
+        // A restarted Explorer has dropped every overlay, so each is put back.
+        var taskbar = FindWindow("Shell_TrayWnd", null);
+        if (taskbar != _taskbar) { _worn.Clear(); _list = null; _taskbar = taskbar; }
         var light = TaskbarStrip.TaskbarIsLight();
         var windows = wanted.Values.Select(w => w.Window).ToHashSet();
-        // A window that is gone takes its overlay with it; a new one starts bare.
-        foreach (var gone in _worn.Keys.Where(w => !windows.Contains(w)).ToList()) _worn.Remove(gone);
+        // A window dropped from the list may still be on the taskbar, so its dot comes off with it.
+        foreach (var (gone, worn) in _worn.Where(w => !windows.Contains(w.Key)).ToList())
+        {
+            if (worn.Kind != TaskbarBadge.Kind.None && IsWindow(gone)) Set(gone, TaskbarBadge.Kind.None, false);
+            _worn.Remove(gone);
+        }
         foreach (var (window, kind) in wanted.Values)
         {
-            var was = _worn.TryGetValue(window, out var worn) ? worn.Kind : TaskbarBadge.Kind.None;
-            if (kind == was && (kind == TaskbarBadge.Kind.None || worn.Light == light)) continue;
+            // A window seen for the first time is told even of None: a Graft before this one may have left a dot.
+            if (_worn.TryGetValue(window, out var worn) && kind == worn.Kind && (kind == TaskbarBadge.Kind.None || worn.Light == light)) continue;
             if (Set(window, kind, light)) _worn[window] = (kind, light);
         }
     }
@@ -103,6 +112,7 @@ internal sealed class TaskbarBadges : IDisposable
         [PreserveSig] int SetOverlayIcon(nint hwnd, nint icon, [MarshalAs(UnmanagedType.LPWStr)] string? description);
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string cls, string? name);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
