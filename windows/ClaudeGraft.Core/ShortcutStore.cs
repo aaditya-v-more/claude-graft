@@ -32,7 +32,11 @@ public sealed class ShortcutStore
     {
         try
         {
-            Shortcuts = StateFile.Read<List<Shortcut>>(File, Options);
+            var shortcuts = StateFile.Read<List<Shortcut>>(File, Options);
+            if (shortcuts.Any(s => s is null || s.Name is null || s.Folder is null
+                || s.Source is null || !Enum.IsDefined(s.Source.Kind)))
+                throw new UnreadableStateException(File, new JsonException("Invalid shortcut in list."));
+            Shortcuts = shortcuts;
             LoadError = null;
         }
         catch (UnreadableStateException e)
@@ -82,6 +86,7 @@ public sealed class ShortcutStore
                         return current.ProfileDir;
                     current = next;
                     break;
+                default: return current.ProfileDir;
             }
         }
     }
@@ -205,10 +210,16 @@ public sealed class ShortcutStore
     /// login and a history nothing in Graft could reach again.
     public string? DeletionRefusal(Shortcut shortcut, bool deletingProfile, bool isOpen)
     {
-        var sharedWithAnother = Shortcuts.Any(s => s.Id != shortcut.Id
-            && s.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase));
-        if (!deletingProfile || !isOpen || sharedWithAnother) return null;
+        if (!deletingProfile || !isOpen) return null;
+        try { if (SharesFolder(shortcut)) return null; }
+        catch (IOException) { } // If ownership is unclear, keep the open profile.
         return L10n.Format("“{0}” is still open, so nothing was removed. Quit it, then remove it again.", shortcut.Name.Trim());
+    }
+
+    private bool SharesFolder(Shortcut shortcut)
+    {
+        var profile = WindowsPaths.Resolve(shortcut.ProfileDir);
+        return Shortcuts.Any(s => s.Id != shortcut.Id && Fs.SamePath(WindowsPaths.Resolve(s.ProfileDir), profile));
     }
 
     /// Removes the shortcut. The profile folder — a login and a chat history —
@@ -224,7 +235,7 @@ public sealed class ShortcutStore
     {
         EnsureWritable();
         if (Get(id) is not Shortcut shortcut) return null;
-        var sharedWithAnother = Shortcuts.Any(s => s.Id != id && s.Folder == shortcut.Folder);
+        var sharedWithAnother = SharesFolder(shortcut);
 
         string? problem = null;
         if (deletingProfile)
@@ -232,8 +243,7 @@ public sealed class ShortcutStore
             if (sharedWithAnother)
                 problem = L10n.Text("The profile folder was kept: another shortcut still uses it.");
             else
-                try { Graft.DeleteProfile(shortcut.ProfileDir, ClaudeProcesses.IsRunning); }
-                catch (ProfileException e) { problem = e.Message; }
+                Graft.DeleteProfile(shortcut.ProfileDir, ClaudeProcesses.IsRunning);
         }
 
         // Nothing runs this shortcut's launcher again to undo its mirroring, so a

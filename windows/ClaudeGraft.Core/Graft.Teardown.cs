@@ -61,6 +61,9 @@ public static partial class Graft
     /// byte that the stash does not name; returns how many went.
     private static int HandBack(string mine, string theirs)
     {
+        var profile = ProfileOfChatFolder(mine);
+        if (!Directory.Exists(mine) || !Directory.Exists(theirs)
+            || !Junction.ResolvesInside(mine, profile) || Junction.ResolvesInside(theirs, profile)) return 0;
         MirrorChatFolders(mine, theirs);
 
         // Which of the merged records this profile brought, asked of the stash

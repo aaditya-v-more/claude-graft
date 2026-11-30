@@ -21,6 +21,8 @@ public sealed class ProjectCenter
     public Dictionary<Guid, State> ProjectStates { get; } = new();
 
     private readonly Dictionary<Guid, List<ClaudeProject>> _lists = new();
+    private readonly Dictionary<Guid, int> _projectLoads = new();
+    private int _nextProjectLoad;
     private HashSet<Guid> _known;
     private (Guid, DateTimeOffset)? _lastSignIn;
     /// Whether the pane has asked yet: a sign-in made before it was ever shown
@@ -55,6 +57,7 @@ public sealed class ProjectCenter
             _known = ids;
             foreach (var gone in _lists.Keys.Where(k => !ids.Contains(k)).ToList()) _lists.Remove(gone);
             foreach (var gone in ProjectStates.Keys.Where(k => !ids.Contains(k)).ToList()) ProjectStates.Remove(gone);
+            foreach (var gone in _projectLoads.Keys.Where(k => !ids.Contains(k)).ToList()) _projectLoads.Remove(gone);
             foreach (var gone in SearchStates.Keys.Where(k => !ids.Contains(k)).ToList()) SearchStates.Remove(gone);
             foreach (var gone in _codeLists.Keys.Where(k => !ids.Contains(k)).ToList()) _codeLists.Remove(gone);
             Results = Results.Where(h => ids.Contains(h.Account)).ToList();
@@ -67,7 +70,10 @@ public sealed class ProjectCenter
         {
             _lastSignIn = signIn;
             ProjectStates.Remove(signIn.Account);
+            _lists.Remove(signIn.Account);
+            _projectLoads.Remove(signIn.Account);
             _codeLists.Remove(signIn.Account);
+            Merge();
             if (_asked) _ = Load(signIn.Account);
             // A search on screen is run again so it covers the new account too.
             if (Searched is { } query) Search(query);
@@ -85,6 +91,8 @@ public sealed class ProjectCenter
     private async Task Load(Guid id)
     {
         if (Accounts.Account(id) is null || ProjectStates.GetValueOrDefault(id) == State.Loading) return;
+        var generation = ++_nextProjectLoad;
+        _projectLoads[id] = generation;
         ProjectStates[id] = State.Loading;
         Changed?.Invoke();
         try
@@ -109,21 +117,21 @@ public sealed class ProjectCenter
             if (channelStatus == 200 && ClaudeAPI.Channels(channels, id) is { } beta) found.AddRange(beta);
             else Diagnostics.Note("projects.beta refused", new Dictionary<string, object?> { ["status"] = channelStatus });
             // Signed out while this ran: what it found goes with the account.
-            if (Accounts.Account(id) is null) return;
+            if (_projectLoads.GetValueOrDefault(id) != generation) return;
             _lists[id] = found;
             ProjectStates[id] = State.Ready;
             Accounts.NoteSignIn(id, accepted: true);
         }
         catch (ClaudeWebSession.WebFailure e) when (e.Reason == ClaudeWebSession.Failure.SignedOut)
         {
-            if (Accounts.Account(id) is null) return;
+            if (_projectLoads.GetValueOrDefault(id) != generation) return;
             _lists.Remove(id);
             ProjectStates[id] = State.SignedOut;
             Accounts.NoteSignIn(id, accepted: false);
         }
         catch (Exception e) when (e is ClaudeWebSession.WebFailure or System.Text.Json.JsonException)
         {
-            if (Accounts.Account(id) is null) return;
+            if (_projectLoads.GetValueOrDefault(id) != generation) return;
             ProjectStates[id] = State.Failed;
             Diagnostics.Note("projects.list failed", new Dictionary<string, object?> { ["reason"] = e.Message });
         }
@@ -198,7 +206,7 @@ public sealed class ProjectCenter
             var (status, body) = await session.Send("POST", SearchAPI.SearchPath(org), SearchAPI.SearchBody(query));
             if (status != 200 || SearchAPI.Chats(body, id) is not { } chats)
                 throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
-            var code = await CodeSessions(id, org, session);
+            var code = await CodeSessions(id, org, session, generation);
             var local = await LocalSessions(code.Read);
             found = [.. chats, .. SearchAPI.CodeHits(query, id, Accounts.Account(id)?.AccountUuid, org,
                 code.Sessions, code.Complete, code.Read, local)];
@@ -229,7 +237,7 @@ public sealed class ProjectCenter
 
     /// An account whose session list will not answer still has its chats
     /// searched; only the chats' failure fails it.
-    private async Task<(List<RemoteCodeSession> Sessions, bool Complete, DateTimeOffset Read)> CodeSessions(Guid id, string org, ClaudeWebSession session)
+    private async Task<(List<RemoteCodeSession> Sessions, bool Complete, DateTimeOffset Read)> CodeSessions(Guid id, string org, ClaudeWebSession session, int generation)
     {
         if (_codeLists.TryGetValue(id, out var kept) && DateTimeOffset.UtcNow - kept.Read < CodeListLifetime)
             return (kept.Sessions, kept.Complete, kept.Read);
@@ -254,7 +262,8 @@ public sealed class ProjectCenter
             }
         }
         catch (ClaudeWebSession.WebFailure) { return (found, false, started); }
-        _codeLists[id] = (started, found, complete);
+        if (generation == _searchGeneration && Accounts.Account(id)?.Org == org)
+            _codeLists[id] = (started, found, complete);
         return (found, complete, started);
     }
 

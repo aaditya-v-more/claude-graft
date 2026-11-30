@@ -25,10 +25,9 @@ public static class StateFile
     /// <see cref="UnreadableStateException"/> for anything else.
     public static T Read<T>(string path, JsonSerializerOptions options) where T : class, new()
     {
-        if (!File.Exists(path)) return new T();
         byte[] data;
         try { data = ReadShared(path); }
-        catch (FileNotFoundException) { return new T(); }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new T(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new UnreadableStateException(path, e);

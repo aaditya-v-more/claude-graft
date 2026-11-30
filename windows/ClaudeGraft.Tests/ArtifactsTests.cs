@@ -159,6 +159,20 @@ public class ArtifactAPITests
         Assert.Equal("Site.docx", ArtifactExport.FileName("Site", ArtifactExportFormat.Word, false));
     }
 
+    [Fact(DisplayName = "a failed export leaves the previous file intact and removes its partial replacement")]
+    public void FailedReplacement()
+    {
+        using var temp = new TempDir();
+        var destination = temp.Write("report.zip", "previous export");
+        Assert.Throws<IOException>(() => AtomicWrite.Replace(destination, partial =>
+        {
+            File.WriteAllText(partial, "incomplete");
+            throw new IOException();
+        }));
+        Assert.Equal("previous export", File.ReadAllText(destination));
+        Assert.Equal(new[] { destination }, Directory.GetFiles(temp.Path));
+    }
+
     [Fact(DisplayName = "addresses pasted from a mail header are read once each, and what is not an address is dropped")]
     public void Addresses() =>
         Assert.Equal(["ana@example.com", "bo@example.org"],

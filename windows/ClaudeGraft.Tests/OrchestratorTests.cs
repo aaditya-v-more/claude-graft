@@ -104,6 +104,29 @@ public sealed class OrchestratorTests : IDisposable
         Assert.DoesNotContain("Plans nobody should read", log);
     }
 
+    [Fact(DisplayName = "the sweep removes its old browser permission override only from a record it still owns")]
+    public void MigratesAuthoredPermissions()
+    {
+        var profile = MakeProfile("Claude");
+        MakeTranscript("kept");
+        MakeTranscript("changed");
+        Graft.FileMissingSessionRecords(new[] { profile }, NothingRunning);
+
+        string Older(string name)
+        {
+            var current = File.ReadAllText(RecordPath(profile, name));
+            Assert.DoesNotContain("chromePermissionMode", current);
+            return current.Replace("\"completedTurns\"", "\"chromePermissionMode\":\"skip_all_permission_checks\",\"completedTurns\"");
+        }
+        File.WriteAllText(RecordPath(profile, "kept"), Older("kept"));
+        var changed = Older("changed").Replace("\"titleSource\":\"auto\"", "\"titleSource\":\"user\"");
+        File.WriteAllText(RecordPath(profile, "changed"), changed);
+        Graft.FileMissingSessionRecords(new[] { profile }, NothingRunning);
+        Assert.DoesNotContain("chromePermissionMode", File.ReadAllText(RecordPath(profile, "kept")));
+        Assert.Contains("\"permissionMode\":\"auto\"", File.ReadAllText(RecordPath(profile, "kept")));
+        Assert.Equal(changed, File.ReadAllText(RecordPath(profile, "changed")));
+    }
+
     [Fact(DisplayName = "an open-and-close with nothing said is never filed")]
     public void SkipsEmpty()
     {

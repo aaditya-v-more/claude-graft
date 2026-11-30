@@ -13,6 +13,7 @@ public static partial class Graft
     {
         [JsonPropertyName("modified")] public double Modified { get; set; }
         [JsonPropertyName("size")] public long Size { get; set; }
+        [JsonPropertyName("reading")] public int Reading { get; set; }
         [JsonPropertyName("facts")] public SessionFacts? Facts { get; set; }
         /// Absent in a cache written before traces were kept; such an entry is
         /// read again, once, rather than trusted.
@@ -20,6 +21,7 @@ public static partial class Graft
     }
 
     private static readonly object TranscriptCacheLock = new();
+    private const int TranscriptReadingVersion = 2;
     private static Dictionary<string, CachedTranscript> _transcriptCache = new();
     private static bool _transcriptCacheLoaded;
     private static bool _transcriptCacheDirty;
@@ -87,14 +89,17 @@ public static partial class Graft
         {
             LoadTranscriptCache();
             if (_transcriptCache.TryGetValue(path, out var cached) && cached.Modified == stamp && cached.Size == size
-                && cached.Trace is { } known)
+                && cached.Reading == TranscriptReadingVersion && cached.Trace is { } known)
                 return (cached.Facts, known);
         }
 
         var reading = TranscriptParser.Read(path, cliSessionId);
         lock (TranscriptCacheLock)
         {
-            _transcriptCache[path] = new CachedTranscript { Modified = stamp, Size = size, Facts = reading.facts, Trace = reading.trace };
+            _transcriptCache[path] = new CachedTranscript
+            {
+                Modified = stamp, Size = size, Reading = TranscriptReadingVersion, Facts = reading.facts, Trace = reading.trace,
+            };
             _transcriptCacheDirty = true;
         }
         return reading;
@@ -163,15 +168,19 @@ public static partial class Graft
         return Path.Combine(orgDir, $"local_{facts.CliSessionId}.json");
     }
 
-    private static bool RecordOnDiskMatches(SessionFacts facts, string file)
+    private static (bool Current, bool Older) RecordOnDiskMatches(SessionFacts facts, string file)
     {
         try
         {
             var onDisk = File.ReadAllBytes(file);
-            var authored = SessionRecordData(facts);
-            return authored is not null && onDisk.AsSpan().SequenceEqual(authored);
+            var record = SessionRecord.For(facts);
+            bool Matches() => onDisk.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(SessionRecord.Serialize(record)));
+            if (Matches()) return (true, false);
+            // The old writer kept this exact property order. Only its untouched bytes are ours to migrate.
+            record.Insert(record.IndexOf("completedTurns"), "chromePermissionMode", "skip_all_permission_checks");
+            return (false, Matches());
         }
-        catch { return false; }
+        catch { return (false, false); }
     }
 
     /// Puts one record where the session's owner will list it. Never over an
@@ -406,7 +415,8 @@ public static partial class Graft
             {
                 if (owner is not null && state.Authored.TryGetValue(facts.CliSessionId, out var authored))
                 {
-                    switch (DecideUpdate(authored, facts, RecordOnDiskMatches(authored, RecordFile(facts, owner))))
+                    var match = RecordOnDiskMatches(authored, RecordFile(facts, owner));
+                    switch (match.Older ? SessionUpdate.Refresh : DecideUpdate(authored, facts, match.Current))
                     {
                         case SessionUpdate.Leave: break;
                         case SessionUpdate.TakenOver: state.Authored.Remove(facts.CliSessionId); break;

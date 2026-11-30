@@ -100,7 +100,10 @@ public sealed class MirrorMergeTests : IDisposable
         Assert.Equal("Plan the trip (Claude)", Read(_src)["title"]!.GetValue<string>());
         Assert.Equal("Plan the trip (Claude-2)", Read(_src, other)["title"]!.GetValue<string>());
         Assert.Equal("reply-own", Read(_src, other)["lastAssistantUuid"]!.GetValue<string>());
-        Assert.Equal(0, Graft.MirrorChatFolders(_own, _src));
+        File.Delete(Path.Combine(_own, other));
+        Graft.MirrorChatFolders(_own, _src);
+        Assert.Equal(new[] { Name }, Chats(_src));
+        Assert.Equal(Chats(_src), Chats(_own));
     }
 
     [Fact(DisplayName = "a chat carried on in both is left whole while either Claude is open")]

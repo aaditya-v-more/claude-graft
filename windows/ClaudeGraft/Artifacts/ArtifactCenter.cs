@@ -145,12 +145,14 @@ public sealed class ArtifactCenter
     private void SignedIn(Guid id, ArtifactAPI.Identity identity)
     {
         _signIn = null;
-        var wasAnother = Account(id) is { } before && before.AccountUuid != identity.AccountUuid;
+        var scopeChanged = Account(id) is { } before
+            && (before.AccountUuid != identity.AccountUuid || before.Org != identity.Org);
         var (accounts, retired) = ArtifactAccounts.SignedIn(Accounts, id, identity);
         Accounts = accounts;
         SaveAccounts();
         foreach (var earlier in retired) Retire(earlier);
-        if (wasAnother) _lists.Remove(id);
+        if (scopeChanged) _lists.Remove(id);
+        Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
         if (retired.Count > 0) Status = L10n.Format("Signed in to {0} again", identity.Email);
         _sessions.GetValueOrDefault(id)?.Reset();
         LastSignIn = (id, DateTimeOffset.UtcNow);
@@ -464,10 +466,13 @@ public sealed class ArtifactCenter
     /// The organization an account's things live under, asked once and kept.
     public async Task<string> OrganizationOf(Guid id)
     {
-        var account = Account(id) ?? new ArtifactAccount(id, null, null, null);
+        var account = Account(id) ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.SignedOut);
         if (account.Org is null || account.Email is null)
         {
             var identity = await Session(id).Identity();
+            var current = Account(id) ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.SignedOut);
+            if (!ReferenceEquals(account, current))
+                return current.Org ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
             account = account with { Email = identity.Email, AccountUuid = identity.AccountUuid, Org = identity.Org };
             var index = Accounts.FindIndex(a => a.Id == id);
             if (index >= 0)
