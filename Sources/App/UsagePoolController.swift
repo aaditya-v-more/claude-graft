@@ -308,6 +308,11 @@ final class UsagePoolController: ObservableObject {
     private var peeking = false
     private var peekAgain = false
     private lazy var storeWatch = StoreWatch { [weak self] in self?.peek() }
+    private lazy var transcriptWatch = TranscriptWatch { [weak self] session, url in
+        guard let self else { return }
+        self.queue.async { self.transcriptWritten(session, at: url) }
+        self.peek()
+    }
     private var watchers = 0
     private var syncing = false
     private var syncAgain = false
@@ -402,6 +407,7 @@ final class UsagePoolController: ObservableObject {
                     if self.status != status { self.status = status }
                     if self.filed != records.filed { self.filed = records.filed }
                     if self.focused != records.focused { self.focused = records.focused }
+                    self.awaitTranscripts(records.awaiting)
                     if self.settleNext() { self.sync() }
                 }
                 self.peekAgainIfAsked()
@@ -415,6 +421,32 @@ final class UsagePoolController: ObservableObject {
     private func followStores() {
         let sharing = self.sharing.lenders.values.contains(where: { !$0.isEmpty })
         storeWatch.watch(sharing ? claudes.compactMap(profile(of:)).map(Self.recordStore(of:)) : [])
+        if !sharing { transcriptWatch.wait(for: []) }
+    }
+
+    /// Main thread. One more look for each transcript newly awaited, after the
+    /// watch is up, finds one written between the look that missed it and the
+    /// watch starting; it is asked of the caller's `peekAgainIfAsked`.
+    private func awaitTranscripts(_ awaiting: Set<String>) {
+        let sharing = self.sharing.lenders.values.contains(where: { !$0.isEmpty })
+        let fresh = awaiting.subtracting(transcriptWatch.awaited)
+        transcriptWatch.wait(for: sharing ? awaiting : [])
+        guard sharing, !fresh.isEmpty else { return }
+        queue.async { for session in fresh { self.transcriptMisses[session] = nil } }
+        peekAgain = true
+    }
+
+    /// On `queue`.
+    func transcriptWritten(_ session: String, at url: URL) {
+        transcriptURLs[session] = url
+        transcriptMisses[session] = nil
+    }
+
+    /// The last resort, for a conversation the watches missed: every
+    /// transcript not found is looked for again now, not within the minute.
+    func refresh() {
+        queue.async { self.transcriptMisses.removeAll() }
+        sync()
     }
 
     private func peekAgainIfAsked() {
@@ -1476,6 +1508,7 @@ final class UsagePoolController: ObservableObject {
                 if self.environment != environment { self.environment = environment }
                 if self.filed != records.filed { self.filed = records.filed }
                 if self.focused != records.focused { self.focused = records.focused }
+                self.awaitTranscripts(records.awaiting)
                 if self.settleNext(over: delivered) { self.syncAgain = true }
                 self.syncing = false
                 if self.syncAgain {
@@ -1592,10 +1625,12 @@ final class UsagePoolController: ObservableObject {
     /// id every request carries, which is the record's `cliSessionId`. Records
     /// are read again only when their files change. On `queue`.
     func lookUpRecords(_ sessions: [PoolSession], profiles: [(String, URL)], now: Date = Date())
-        -> (filed: [String: Filed], focused: [String: Focus]) {
+        -> (filed: [String: Filed], focused: [String: Focus], awaiting: Set<String>) {
         // Every conversation the relay remembers, not only the last half
         // hour's: the one on screen may have been quiet for longer.
         let from = Dictionary(sessions.map { ($0.id, $0.from) }, uniquingKeysWith: { first, _ in first })
+        let begun = Dictionary(sessions.compactMap { session in session.startedAt.map { (session.id, $0) } },
+                               uniquingKeysWith: { first, _ in first })
         // Every record each store holds, by session: the one with the newest
         // focus where a session has a record under two accounts.
         var held: [String: [String: Filed]] = [:]
@@ -1763,6 +1798,7 @@ final class UsagePoolController: ObservableObject {
 
         var found: [String: Filed] = [:]
         var missing: Set<String> = []
+        var awaiting: Set<String> = []
         for session in from.keys {
             // Its own Claude's record decides. A copy in a store that shares
             // its chats lingers until the next pass that mirrors them, and
@@ -1790,10 +1826,14 @@ final class UsagePoolController: ObservableObject {
                 filed.title = filed.title ?? read
             }
             filed.noTranscript = commandLine && transcriptURLs[session] == nil
+            // Its transcript lands a few seconds after the relay sees the first call.
+            if filed.noTranscript, let begun = begun[session], now.timeIntervalSince(begun) < 120 {
+                awaiting.insert(session)
+            }
             found[session] = filed
         }
         if !unreadable { missingBefore = missing }
-        return (found, focused)
+        return (found, focused, awaiting)
     }
 
     /// Read again only when the transcript has grown, since a conversation
@@ -2043,6 +2083,75 @@ final class StoreWatch {
         FSEventStreamRelease(stream)
         self.stream = nil
         watched = []
+    }
+
+    deinit {
+        stop()
+    }
+}
+
+/// Says when the command line writes the transcript of a conversation it has
+/// just begun. Every turn of every conversation writes to the same folder, so
+/// it is watched only while a transcript is awaited, and a change is matched
+/// by its file's name alone.
+final class TranscriptWatch {
+    private var stream: FSEventStreamRef?
+    private(set) var awaited: Set<String> = []
+    private let written: (String, URL) -> Void
+
+    init(written: @escaping (String, URL) -> Void) {
+        self.written = written
+    }
+
+    /// Main thread. The folder is made by the command line's first
+    /// conversation, so a watch that could not start is tried on the next call.
+    func wait(for sessions: Set<String>) {
+        awaited = sessions
+        if sessions.isEmpty { stop() } else if stream == nil { start() }
+    }
+
+    /// The awaited sessions a batch of changed paths names.
+    static func sessions(in paths: [String], awaited: Set<String>) -> [(String, URL)] {
+        paths.compactMap { path in
+            let url = URL(fileURLWithPath: path)
+            let session = url.deletingPathExtension().lastPathComponent
+            return url.pathExtension == "jsonl" && awaited.contains(session) ? (session, url) : nil
+        }
+    }
+
+    private func saw(_ paths: [String]) {
+        for (session, url) in Self.sessions(in: paths, awaited: awaited) where awaited.remove(session) != nil {
+            written(session, url)
+        }
+        if awaited.isEmpty { stop() }
+    }
+
+    private func start() {
+        let folder = Graft.claudeProjects.resolvingSymlinksInPath()
+        guard Graft.isDirectory(folder) else { return }
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                           retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, paths, _, _ in
+            guard let info,
+                  let paths = Unmanaged<NSArray>.fromOpaque(paths).takeUnretainedValue() as? [String] else { return }
+            Unmanaged<TranscriptWatch>.fromOpaque(info).takeUnretainedValue().saw(paths)
+        }
+        let flags = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
+        guard let stream = FSEventStreamCreate(kCFAllocatorDefault, callback, &context, [folder.path] as CFArray,
+                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.1,
+                                               FSEventStreamCreateFlags(flags))
+        else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        self.stream = stream
+    }
+
+    private func stop() {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+        self.stream = nil
     }
 
     deinit {

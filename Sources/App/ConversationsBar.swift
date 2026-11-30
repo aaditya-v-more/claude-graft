@@ -144,6 +144,13 @@ struct ConversationsView: View {
                     Text("Last 24 hours")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Button { pool.refresh() } label: {
+                        Image(systemName: "arrow.clockwise").font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Look for new conversations now")
+                    .accessibilityLabel(L10n.text("Refresh Conversations"))
+                    .identified("conversations.refresh")
                 }
                 SourcePicker(source: $source, counts: Dictionary(uniqueKeysWithValues: ConversationSource.allCases.map {
                     ($0, listed.filter($0.includes).count)

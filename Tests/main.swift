@@ -8150,6 +8150,35 @@ do {
     check(commandLine.filed["s-earlier"]?.noTranscript == false && commandLine.filed["s-earlier"]?.title == "Earlier",
           "one resumed in a terminal from Claude's sidebar is found by its transcript and keeps its record's title")
 
+    // The relay sees a command line's first call a few seconds before its transcript is written.
+    let beginning = PoolSession(id: "s-beginning", from: UsagePoolController.commandLineKey, servedBy: "main",
+                                lastAt: now, requests: 1, model: nil, passedOver: [], startedAt: now)
+    let longRunning = PoolSession(id: "s-long-running", from: UsagePoolController.commandLineKey, servedBy: "main",
+                                  lastAt: now, requests: 1, model: nil, passedOver: [])
+    let beforeWritten = terminalPool.lookUpRecords([beginning, longRunning], profiles: profiles, now: now)
+    check(beforeWritten.filed["s-beginning"]?.noTranscript == true && beforeWritten.awaiting == ["s-beginning"],
+          "a transcript is waited for only for a command line conversation the relay saw begin")
+    for id in ["s-beginning", "s-long-running"] {
+        try! (#"{"type":"user","message":{"role":"user","content":"hii"},"sessionId":"\#(id)"}"# + "\n")
+            .write(to: projects.appending(path: "\(id).jsonl"), atomically: true, encoding: .utf8)
+    }
+    let changed = ["s-long-running.jsonl", "s-beginning/subagents/agent-s-beginning.jsonl", "s-beginning.jsonl"]
+        .map { projects.appending(path: $0).path }
+    let written = TranscriptWatch.sessions(in: changed, awaited: beforeWritten.awaiting)
+    check(written.map(\.0) == ["s-beginning"],
+          "a change in the transcripts folder is matched to the conversation awaited by the file's name alone")
+    for (session, url) in written { terminalPool.transcriptWritten(session, at: url) }
+    let afterWritten = terminalPool.lookUpRecords([beginning, longRunning], profiles: profiles,
+                                                  now: now.addingTimeInterval(6))
+    check(afterWritten.filed["s-beginning"]?.noTranscript == false && afterWritten.awaiting.isEmpty,
+          "once its transcript is written it is listed on the next look, not a minute later, and no longer waited for")
+    check(afterWritten.filed["s-long-running"]?.noTranscript == true,
+          "while one the relay did not see begin is still looked for once a minute")
+    let quiet = PoolSession(id: "s-quiet", from: UsagePoolController.commandLineKey, servedBy: "main",
+                            lastAt: now, requests: 1, model: nil, passedOver: [], startedAt: now)
+    check(terminalPool.lookUpRecords([quiet], profiles: profiles, now: now.addingTimeInterval(180)).awaiting.isEmpty,
+          "and a call that keeps no transcript is not waited for past its first two minutes")
+
     gone(mainProfile, "r-deleted")
     gone(mainProfile, "r-mirrored")
     let second = pool.lookUpRecords(sessions, profiles: profiles, now: now)
