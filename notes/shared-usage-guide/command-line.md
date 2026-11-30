@@ -133,17 +133,17 @@ conversations and a click anywhere else the dropdown, and assistive clients
 find Show Conversations among the item's actions. Until 30 November 2026 they
 were a second `NSStatusItem`, which macOS put at the far end of the status
 items with other apps' between the two, and the owner asked for one item. The
-list shows what the relay carried in the last day, newest first,
-under All, Desktop or CLI, each row with its Claude or the command line, the
-account answering it, and a menu of its Claude's own accounts: a conversation
-moves only within what its Claude draws on, from its next request. While the
-bubbles are reachable the dropdown leaves out its Shared chats section, and with
-it that section's Next conversation row; the list has one above it for
-the Claude in front and one for the command line, each with the accounts it
-draws on ([account-selection.md](account-selection.md)). The Claude in front is
-`FrontmostClaude`'s, which keeps the last Claude while Graft is in front and has
-none while a terminal is, so a terminal in front leaves the command line's row
-alone.
+list shows what the relay carried in the last day, newest first, under All,
+Desktop, CLI or Pi ([pi.md](pi.md)), each row with its Claude, the command line
+or Pi, the account answering it, and a menu of its Claude's own accounts: a
+conversation moves only within what its Claude draws on, from its next request.
+While the bubbles are reachable the dropdown leaves out its Shared chats
+section, and with it that section's Next conversation row; the list has one
+above it for the Claude in front, one for the command line and one for Pi, each
+with the accounts it draws on ([account-selection.md](account-selection.md)).
+The Claude in front is `FrontmostClaude`'s, which keeps the last Claude while
+Graft is in front and has none while a terminal is, so a terminal in front
+leaves the command line's row alone.
 
 A command line session that left no transcript is not listed. T3 Code names
 each thread with a second call run with persistence off, and listed, that call

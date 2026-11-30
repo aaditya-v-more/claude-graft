@@ -31,14 +31,16 @@ made empty for the case with `mkdir ~/pi-case`.
    missing. In a new Terminal window run
    `cd ~/pi-case && PI_CACHE_RETENTION=short pi` and send
    `Reply with the word ready.`
-   Expect: the answer arrives, with no error. Within 30 seconds Pi's page in
-   Graft shows Latest conversation: Test A. The second menu bar item does not
-   list the conversation.
+   Expect: the answer arrives, with no error. Within 30 seconds the second menu
+   bar item offers Pi beside All, Desktop and CLI, and under Pi lists the
+   conversation as "Reply with the word ready.", its chip naming Test A. Run
+   `/name Pi case` in the same Pi.
+   Expect: within 30 seconds the row is named "Pi case".
 4. Wait six minutes, then send `Reply with the word back.` in the same Pi.
    Expect: Pi first says the prompt cache expired and it is compacting, then
    shows a Cold compact card naming the model that wrote the summary, not one
-   saying it failed, and then the answer. Pi's page in Graft still shows
-   Test A as Latest conversation.
+   saying it failed, and then the answer. The row named "Pi case" is still the
+   only Pi conversation listed, and its chip still names Test A.
 5. Quit Graft from Quit in its dropdown and send `Reply with the word still.`
    in the same Pi.
    Expect: the answer arrives. `ls ~/.pi/agent/extensions` still lists

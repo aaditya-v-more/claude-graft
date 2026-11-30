@@ -42,14 +42,6 @@ struct PiView: View {
                     state
                 }
                 if !shaped { needsShaping }
-                if let latest {
-                    LabeledContent("Latest conversation") {
-                        Text(latest)
-                            .lineLimit(1)
-                    }
-                    .spoken(L10n.text("Latest conversation"), value: latest)
-                    .identified("pi.latest")
-                }
             }
 
             SharedUsageSection(claude: UsagePoolController.piKey)
@@ -119,7 +111,6 @@ struct PiView: View {
                 .identified("pi.check-again")
             }
         }
-        .identified("pi.needs-shaping")
     }
 
     private var login: String {
@@ -129,17 +120,6 @@ struct PiView: View {
         case .signedOut: return L10n.text("Not signed in to Anthropic. Run pi and use /login first.")
         case .signedIn(let account): return account?.signedIn ?? L10n.text("Signed in")
         }
-    }
-
-    /// Who answered Pi last, and when: Pi names its conversations in files of
-    /// its own, so they are not listed in the menu bar.
-    private var latest: String? {
-        guard let session = pool.status?.sessions.filter({ $0.from == UsagePoolController.piKey })
-                .max(by: { $0.lastAt < $1.lastAt }),
-              let answering = session.servedBy else { return nil }
-        let who = answering == UsagePoolController.piKey ? L10n.text("Pi's own account") : pool.name(of: answering)
-        let when = RelativeDateTimeFormatter().localizedString(for: session.lastAt, relativeTo: Date())
-        return L10n.format("%@ · %@", who, when)
     }
 
     /// In the words of the two choices the Accounts page offers.

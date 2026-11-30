@@ -716,6 +716,9 @@
 "Set Up Claude Code CLI…" = "Настроить Claude Code CLI…";
 "Claude Code in a terminal draws on no other account yet." = "Claude Code в терминале пока не использует другие аккаунты.";
 "A conversation shows here once Claude Code sends its first request." = "Разговор появится здесь, когда Claude Code отправит первый запрос.";
+"Set Up Pi…" = "Настроить Pi…";
+"Pi draws on no other account yet." = "Pi пока не использует другие аккаунты.";
+"A conversation shows here once Pi sends its first request." = "Разговор появится здесь, когда Pi отправит первый запрос.";
 "A conversation shows here once a Claude that draws on other accounts sends its first request." = "Разговор появится здесь, когда Claude, использующий другие аккаунты, отправит первый запрос.";
 "Just now" = "Только что";
 "Accounts %@ draws on" = "Аккаунты, которые использует %@";
@@ -765,7 +768,6 @@
 "Not shared: ~/.pi/agent/extensions could not be written" = "Не общее: не удалось записать в ~/.pi/agent/extensions";
 "Same account as Pi" = "Тот же аккаунт, что у Pi";
 "Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out." = "У Pi свой вход в Anthropic, сделанный командой /login в самом Pi. Graft читает его только для того, чтобы узнавать запросы Pi и чей это вход, и никогда не входит и не выходит за Pi.";
-"Latest conversation" = "Последний разговор";
 "New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running." = "Новые сеансы Pi берут эти аккаунты при запуске; уже идущий сохраняет то, с чем начался, и идёт напрямую в Anthropic, когда ретранслятор не запущен.";
 "Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again." = "Другой аккаунт может отвечать Pi только через @gotgenes/pi-anthropic-auth: он отправляет запросы Pi так, как Anthropic принимает их от входа по подписке. Установите его в Pi и проверьте снова.";
 "Check Again" = "Проверить снова";
@@ -773,4 +775,3 @@
 "Pi is not installed on this Mac." = "Pi не установлен на этом Mac.";
 "Reading Pi's login…" = "Читаю вход Pi…";
 "Not signed in to Anthropic. Run pi and use /login first." = "Вход в Anthropic не выполнен. Сначала запустите pi и выполните /login.";
-"Pi's own account" = "Собственный аккаунт Pi";

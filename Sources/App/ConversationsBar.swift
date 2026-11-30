@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 /// The conversations more than one account can answer, each with the Claude
-/// it is in, or the command line, and the account answering it, opened from
+/// it is in, or the command line or Pi, and the account answering it, opened from
 /// speech bubbles at the end of Graft's own item. The dropdown keeps to the
 /// figures. The bubbles are there only while something draws on another account.
 @MainActor
@@ -76,6 +76,7 @@ enum ConversationSource: String, CaseIterable, Identifiable {
     case all
     case desktop
     case commandLine
+    case pi
 
     var id: String { rawValue }
 
@@ -84,6 +85,7 @@ enum ConversationSource: String, CaseIterable, Identifiable {
         case .all: return L10n.text("All")
         case .desktop: return L10n.text("Desktop")
         case .commandLine: return L10n.text("CLI")
+        case .pi: return L10n.text("Pi")
         }
     }
 
@@ -92,9 +94,16 @@ enum ConversationSource: String, CaseIterable, Identifiable {
     func covers(_ claude: String) -> Bool {
         switch self {
         case .all: return true
-        case .desktop: return claude != UsagePoolController.commandLineKey
+        case .desktop: return claude != UsagePoolController.commandLineKey && claude != UsagePoolController.piKey
         case .commandLine: return claude == UsagePoolController.commandLineKey
+        case .pi: return claude == UsagePoolController.piKey
         }
+    }
+
+    /// Pi's only where Pi draws on someone, or has a conversation listed.
+    static func offered(listing chats: [UsagePoolController.Chat], piBorrows: Bool) -> [ConversationSource] {
+        piBorrows || chats.contains(where: { $0.claude == UsagePoolController.piKey })
+            ? allCases : allCases.filter { $0 != .pi }
     }
 }
 
@@ -111,6 +120,8 @@ struct ConversationsView: View {
 
     var body: some View {
         let listed = chats ?? pool.conversations()
+        let sources = ConversationSource.offered(listing: listed, piBorrows: !piDrawsOnNobody)
+        let source = sources.contains(self.source) ? self.source : .all
         let shown = listed.filter(source.includes)
         let upcoming = (next ?? offered).filter { source.covers($0.claude) }
         // Held to the screen as the first item's dropdown is: the list keeps the
@@ -134,9 +145,8 @@ struct ConversationsView: View {
                     .accessibilityLabel(L10n.text("Refresh Conversations"))
                     .identified("conversations.refresh")
                 }
-                SourcePicker(source: $source, counts: Dictionary(uniqueKeysWithValues: ConversationSource.allCases.map {
-                    ($0, listed.filter($0.includes).count)
-                }))
+                SourcePicker(source: Binding(get: { source }, set: { self.source = $0 }), sources: sources,
+                             counts: Dictionary(uniqueKeysWithValues: sources.map { ($0, listed.filter($0.includes).count) }))
             }
             .padding(.horizontal, 14)
             .padding(.top, 12)
@@ -151,7 +161,7 @@ struct ConversationsView: View {
                     .padding(.vertical, 4)
                     Divider()
                 }
-                empty
+                empty(source)
             } else {
                 VStack(spacing: 0) {
                     ForEach(upcoming, id: \.claude) { NextConversationRow(next: $0) }
@@ -180,11 +190,11 @@ struct ConversationsView: View {
         }
     }
 
-    /// A new conversation begins in the Claude in front or on the command
-    /// line, so theirs are the next ones that can be sent somewhere.
+    /// A new conversation begins in the Claude in front, on the command line
+    /// or in Pi, so theirs are the next ones that can be sent somewhere.
     private var offered: [UsagePoolController.NextConversation] {
         guard chats == nil else { return [] }
-        return [pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey]
+        return [pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey, UsagePoolController.piKey]
             .compactMap { pool.nextConversation(in: $0) }
     }
 
@@ -192,9 +202,14 @@ struct ConversationsView: View {
         pool.lenders(of: UsagePoolController.commandLineKey).isEmpty
     }
 
-    private var empty: some View {
+    private var piDrawsOnNobody: Bool {
+        pool.lenders(of: UsagePoolController.piKey).isEmpty
+    }
+
+    private func empty(_ source: ConversationSource) -> some View {
         VStack(spacing: 6) {
-            Image(systemName: source == .commandLine ? "terminal" : "bubble.left.and.bubble.right")
+            Image(systemName: source == .commandLine ? "terminal" : source == .pi ? PiView.symbol
+                  : "bubble.left.and.bubble.right")
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(.tertiary)
                 .padding(.bottom, 2)
@@ -202,7 +217,7 @@ struct ConversationsView: View {
             Text("No conversations yet")
                 .font(.callout.weight(.medium))
                 .identified("conversations.empty")
-            Text(emptyDetail)
+            Text(emptyDetail(source))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -212,6 +227,11 @@ struct ConversationsView: View {
                     .controlSize(.small)
                     .padding(.top, 4)
                     .identified("conversations.set-up-command-line")
+            } else if source == .pi, piDrawsOnNobody {
+                Button("Set Up Pi…") { openMainWindow(ContentView.piID) }
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                    .identified("conversations.set-up-pi")
             }
         }
         .frame(maxWidth: .infinity)
@@ -219,28 +239,33 @@ struct ConversationsView: View {
         .padding(.horizontal, 28)
     }
 
-    private var emptyDetail: String {
+    private func emptyDetail(_ source: ConversationSource) -> String {
         switch source {
         case .commandLine where commandLineDrawsOnNobody:
             return L10n.text("Claude Code in a terminal draws on no other account yet.")
         case .commandLine:
             return L10n.text("A conversation shows here once Claude Code sends its first request.")
+        case .pi where piDrawsOnNobody:
+            return L10n.text("Pi draws on no other account yet.")
+        case .pi:
+            return L10n.text("A conversation shows here once Pi sends its first request.")
         case .all, .desktop:
             return L10n.text("A conversation shows here once a Claude that draws on other accounts sends its first request.")
         }
     }
 }
 
-/// Three choices that read as one control, built from buttons so each keeps
-/// an identifier of its own; a segmented picker gives them none.
+/// Choices that read as one control, built from buttons so each keeps an
+/// identifier of its own; a segmented picker gives them none.
 private struct SourcePicker: View {
     @Binding var source: ConversationSource
+    let sources: [ConversationSource]
     let counts: [ConversationSource: Int]
     @Namespace private var selection
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(ConversationSource.allCases) { option in
+            ForEach(sources) { option in
                 let count = counts[option] ?? 0
                 Button {
                     source = option
@@ -347,14 +372,14 @@ private struct ConversationRow: View {
 }
 
 /// The Claude's own icon, in the colour the first item lights it in, or a
-/// terminal for the command line.
+/// terminal for the command line and π for Pi.
 private struct ClaudeMark: View {
     let claude: String
     @ObservedObject private var pool = Shared.usagePool
 
     var body: some View {
-        if claude == UsagePoolController.commandLineKey {
-            Image(systemName: "terminal")
+        if claude == UsagePoolController.commandLineKey || claude == UsagePoolController.piKey {
+            Image(systemName: claude == UsagePoolController.piKey ? PiView.symbol : "terminal")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 18, height: 18)
@@ -432,8 +457,8 @@ private struct NextConversationRow: View {
             }
         } label: {
             HStack(spacing: 4) {
-                if next.chosen == UsagePoolController.commandLineKey {
-                    Image(nsImage: TerminalMark.image).frame(width: 14, height: 14)
+                if let mark = DrawnMark.image(for: next.chosen) {
+                    Image(nsImage: mark).frame(width: 14, height: 14)
                 } else if let key = next.chosen, let icon = FrontIcon.image(for: pool.preset(of: key)) {
                     Image(nsImage: icon).resizable().frame(width: 14, height: 14)
                 }
@@ -462,11 +487,20 @@ private struct NextConversationRow: View {
     }
 }
 
-/// The command line's mark, drawn rather than taken as a symbol: a symbol in a
-/// menu's label is read out in place of the menu's own name, hidden or not.
-private enum TerminalMark {
-    static let image: NSImage = {
-        let symbol = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)?
+/// The command line's and Pi's marks, drawn rather than taken as symbols: a
+/// symbol in a menu's label is read out in place of the menu's own name,
+/// hidden or not.
+private enum DrawnMark {
+    private static let terminal = drawn("terminal")
+    private static let pi = drawn(PiView.symbol)
+
+    /// Nil for a Claude or an account, which have icons of their own.
+    static func image(for key: String?) -> NSImage? {
+        key == UsagePoolController.commandLineKey ? terminal : key == UsagePoolController.piKey ? pi : nil
+    }
+
+    private static func drawn(_ name: String) -> NSImage {
+        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
         let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
             guard let symbol else { return false }
@@ -476,7 +510,7 @@ private enum TerminalMark {
         }
         image.isTemplate = true
         return image
-    }()
+    }
 }
 
 /// The account answering a conversation, as a chip whose menu moves it. The
@@ -504,8 +538,8 @@ private struct AnsweringChip: View {
             }
         } label: {
             HStack(spacing: 4) {
-                if UsagePoolController.answeringKey(chat) == UsagePoolController.commandLineKey {
-                    Image(nsImage: TerminalMark.image).frame(width: 14, height: 14)
+                if let mark = DrawnMark.image(for: UsagePoolController.answeringKey(chat)) {
+                    Image(nsImage: mark).frame(width: 14, height: 14)
                 } else if let key = UsagePoolController.answeringKey(chat),
                           let icon = FrontIcon.image(for: pool.preset(of: key)) {
                     Image(nsImage: icon).resizable().frame(width: 14, height: 14)

@@ -716,6 +716,9 @@
 "Set Up Claude Code CLI…" = "Set Up Claude Code CLI…";
 "Claude Code in a terminal draws on no other account yet." = "Claude Code in a terminal draws on no other account yet.";
 "A conversation shows here once Claude Code sends its first request." = "A conversation shows here once Claude Code sends its first request.";
+"Set Up Pi…" = "Set Up Pi…";
+"Pi draws on no other account yet." = "Pi draws on no other account yet.";
+"A conversation shows here once Pi sends its first request." = "A conversation shows here once Pi sends its first request.";
 "A conversation shows here once a Claude that draws on other accounts sends its first request." = "A conversation shows here once a Claude that draws on other accounts sends its first request.";
 "Just now" = "Just now";
 "Accounts %@ draws on" = "Accounts %@ draws on";
@@ -765,7 +768,6 @@
 "Not shared: ~/.pi/agent/extensions could not be written" = "Not shared: ~/.pi/agent/extensions could not be written";
 "Same account as Pi" = "Same account as Pi";
 "Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out." = "Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out.";
-"Latest conversation" = "Latest conversation";
 "New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running." = "New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running.";
 "Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again." = "Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again.";
 "Check Again" = "Check Again";
@@ -773,4 +775,3 @@
 "Pi is not installed on this Mac." = "Pi is not installed on this Mac.";
 "Reading Pi's login…" = "Reading Pi's login…";
 "Not signed in to Anthropic. Run pi and use /login first." = "Not signed in to Anthropic. Run pi and use /login first.";
-"Pi's own account" = "Pi's own account";

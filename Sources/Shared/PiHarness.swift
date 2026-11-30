@@ -22,16 +22,94 @@ enum PiHarness {
         return FileManager.default.fileExists(atPath: agentDirectory.path, isDirectory: &folder) && folder.boolValue
     }
 
+    private static func settings() -> [String: Any]? {
+        (try? Data(contentsOf: agentDirectory.appending(path: "settings.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
     /// Pi lists a package as its source, `npm:…` or `git:…`, or as an object
     /// carrying one.
     static func hasAnthropicAuth() -> Bool {
-        guard let data = try? Data(contentsOf: agentDirectory.appending(path: "settings.json")),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let packages = root["packages"] as? [Any]
-        else { return false }
+        guard let packages = settings()?["packages"] as? [Any] else { return false }
         return packages.contains { entry in
             let source = (entry as? String) ?? ((entry as? [String: Any])?["source"] as? String) ?? ""
             return source.contains("gotgenes/pi-anthropic-auth")
+        }
+    }
+
+    /// Its `sessionDir` setting when that names a folder outright: a relative
+    /// one, `--session-dir` and the environment belong to one Pi alone.
+    static var sessionsDirectory: URL {
+        if let set = settings()?["sessionDir"] as? String {
+            let path = (set as NSString).expandingTildeInPath
+            if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        }
+        return agentDirectory.appending(path: "sessions")
+    }
+
+    /// `<time>_<session>.jsonl`, in a folder named after where Pi ran.
+    static func sessionFile(of session: String) -> URL? {
+        let fm = FileManager.default
+        let root = sessionsDirectory
+        let suffix = "_\(session).jsonl"
+        for folder in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !folder.hasPrefix(".") {
+            let place = root.appending(path: folder)
+            if let name = ((try? fm.contentsOfDirectory(atPath: place.path)) ?? []).first(where: { $0.hasSuffix(suffix) }) {
+                return place.appending(path: name)
+            }
+        }
+        return nil
+    }
+
+    /// What Pi's own list of sessions calls one: the name `/name` gave it, or
+    /// else the first thing asked in it, on one line. Each read goes on from
+    /// where the last stopped, since Pi only ever adds to the file.
+    struct SessionTitle: Equatable {
+        private(set) var offset: UInt64 = 0
+        private(set) var named: String?
+        private(set) var asked: String?
+        var title: String? { named ?? asked }
+
+        mutating func read(_ url: URL) {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? handle.close() }
+            let size = (try? handle.seekToEnd()) ?? 0
+            // Shorter than what was read: no longer the file that was read.
+            if size < offset { self = SessionTitle() }
+            guard size > offset, (try? handle.seek(toOffset: offset)) != nil else { return }
+            let data = handle.readDataToEndOfFile()
+            // A line still being written waits for the next read.
+            guard let end = data.lastIndex(of: 0x0A) else { return }
+            for line in data[data.startIndex..<end].split(separator: 0x0A) {
+                if line.range(of: Self.info) != nil, let info = Self.entry(line, type: "session_info") {
+                    // The latest wins, and one with no name takes the name back.
+                    named = Self.oneLine(info["name"] as? String)
+                } else if asked == nil, line.range(of: Self.user) != nil,
+                          let message = Self.entry(line, type: "message")?["message"] as? [String: Any],
+                          message["role"] as? String == "user" {
+                    asked = Self.oneLine(Self.text(of: message["content"]))
+                }
+            }
+            offset += UInt64(data.distance(from: data.startIndex, to: end) + 1)
+        }
+
+        private static let info = Data("\"type\":\"session_info\"".utf8)
+        private static let user = Data("\"role\":\"user\"".utf8)
+
+        private static func entry(_ line: Data, type: String) -> [String: Any]? {
+            let entry = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
+            return entry?["type"] as? String == type ? entry : nil
+        }
+
+        private static func text(of content: Any?) -> String? {
+            if let text = content as? String { return text }
+            return (content as? [[String: Any]])?.filter { $0["type"] as? String == "text" }
+                .compactMap { $0["text"] as? String }.joined(separator: " ")
+        }
+
+        private static func oneLine(_ text: String?) -> String? {
+            guard let words = text?.split(whereSeparator: \.isWhitespace), !words.isEmpty else { return nil }
+            return String(words.joined(separator: " ").prefix(200))
         }
     }
 

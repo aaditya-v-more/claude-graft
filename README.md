@@ -71,7 +71,8 @@ using, and moves one to another of its own accounts from its next message.
 **Pi too.** The Pi coding agent can draw on the same accounts once it has
 [@gotgenes/pi-anthropic-auth](https://www.npmjs.com/package/@gotgenes/pi-anthropic-auth).
 Its page appears when Pi is on the Mac, and nothing of Pi's is touched until
-you give it an account to draw on.
+you give it an account to draw on. Its conversations are listed under Pi in the
+second menu bar item, named as Pi's own list names them, and move like any other.
 
 **Usage at a glance.** Every account's five-hour and weekly usage in the menu
 bar or taskbar, and which one is answering the chat in front of you.
@@ -104,8 +105,9 @@ Anthropic alone. While Claude Code CLI draws on other accounts, Graft adds two
 lines to Claude Code's settings, takes them out when it quits, and reads the
 command line's login only to recognise its requests. While Pi draws on other
 accounts, Graft puts one file in Pi's extensions folder that sends Pi's
-requests to Graft's relay, and reads Pi's login only to recognise its requests
-and to ask Anthropic whose it is. Analytics reads Claude
+requests to Graft's relay, reads Pi's login only to recognise its requests
+and to ask Anthropic whose it is, and reads Pi's conversation files only for the
+names of the conversations it lists. Analytics reads Claude
 Code's transcripts on your Mac and keeps only their token counts, in Graft's
 cache, sending nothing. Dictation listens only while you hold or have double-tapped its
 key; what it hears goes to Anthropic to be written down, with the login of a

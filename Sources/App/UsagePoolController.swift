@@ -375,6 +375,9 @@ final class UsagePoolController: ObservableObject {
     private var transcriptTitles: [String: (stamp: Date, title: String?)] = [:]
     private var transcriptURLs: [String: URL] = [:]
     private var transcriptMisses: [String: Date] = [:]
+    /// Pi's sessions, kept as Claude Code's transcripts are.
+    private var piTitles: [String: (url: URL, stamp: Date, reading: PiHarness.SessionTitle)] = [:]
+    private var piMisses: [String: Date] = [:]
 
     init() {
         sharing = (try? Data(contentsOf: UsagePool.settingsFile))
@@ -476,7 +479,10 @@ final class UsagePoolController: ObservableObject {
     /// The last resort, for a conversation the watches missed: every
     /// transcript not found is looked for again now, not within the minute.
     func refresh() {
-        queue.async { self.transcriptMisses.removeAll() }
+        queue.async {
+            self.transcriptMisses.removeAll()
+            self.piMisses.removeAll()
+        }
         sync()
     }
 
@@ -1242,7 +1248,7 @@ final class UsagePoolController: ObservableObject {
     }
 
     /// Every conversation the conversations bar lists: each the relay carried
-    /// in the last day, from a Claude or the command line that draws on
+    /// in the last day, from a Claude, the command line or Pi that draws on
     /// another account, newest first.
     func conversations() -> [Chat] {
         guard let status else { return [] }
@@ -1255,9 +1261,7 @@ final class UsagePoolController: ObservableObject {
     /// and the menu bar stops naming it; so has one in a Claude that no
     /// longer draws on anybody.
     private func isShown(_ session: PoolSession) -> Bool {
-        // Pi keeps its conversations in files of its own, which name none of
-        // them, so a row would be a session id; its page says where it is.
-        session.from != Self.piKey && !lenders(of: session.from).isEmpty
+        !lenders(of: session.from).isEmpty
             && filed[session.id].map { !$0.archived && !$0.gone && !$0.noTranscript } != false
     }
 
@@ -1725,8 +1729,6 @@ final class UsagePoolController: ObservableObject {
     /// are read again only when their files change. On `queue`.
     func lookUpRecords(_ sessions: [PoolSession], profiles: [(String, URL)], now: Date = Date())
         -> (filed: [String: Filed], focused: [String: Focus], awaiting: Set<String>) {
-        // No transcript of Claude's holds a session of Pi's.
-        let sessions = sessions.filter { $0.from != Self.piKey }
         // Every conversation the relay remembers, not only the last half
         // hour's: the one on screen may have been quiet for longer.
         let from = Dictionary(sessions.map { ($0.id, $0.from) }, uniquingKeysWith: { first, _ in first })
@@ -1901,6 +1903,11 @@ final class UsagePoolController: ObservableObject {
         var missing: Set<String> = []
         var awaiting: Set<String> = []
         for session in from.keys {
+            if from[session] == Self.piKey {
+                let young = begun[session].map { now.timeIntervalSince($0) < 120 } ?? false
+                found[session] = piFiled(session, now: now, young: young)
+                continue
+            }
             // Its own Claude's record decides. A copy in a store that shares
             // its chats lingers until the next pass that mirrors them, and
             // read first it kept a deleted conversation on the bar.
@@ -1934,7 +1941,37 @@ final class UsagePoolController: ObservableObject {
             found[session] = filed
         }
         if !unreadable { missingBefore = missing }
+        piTitles = piTitles.filter { from[$0.key] == Self.piKey }
+        piMisses = piMisses.filter { from[$0.key] == Self.piKey }
         return (found, focused, awaiting)
+    }
+
+    /// Read again only when the session's file has changed, and from where
+    /// the last read stopped; looked for every few seconds in a session's
+    /// first two minutes and once a minute after. A file that was read and
+    /// is no longer there was deleted from Pi's own list. On `queue`.
+    private func piFiled(_ session: String, now: Date, young: Bool) -> Filed {
+        if var known = piTitles[session] {
+            guard let stamp = Graft.modificationDate(atPath: known.url.path) else {
+                return Filed(title: known.reading.title, gone: true)
+            }
+            if stamp != known.stamp {
+                known.reading.read(known.url)
+                known.stamp = stamp
+                piTitles[session] = known
+            }
+            return Filed(title: known.reading.title)
+        }
+        if let missed = piMisses[session], now.timeIntervalSince(missed) < (young ? 5 : 60) { return Filed() }
+        guard let url = PiHarness.sessionFile(of: session), let stamp = Graft.modificationDate(atPath: url.path) else {
+            piMisses[session] = now
+            return Filed()
+        }
+        piMisses[session] = nil
+        var reading = PiHarness.SessionTitle()
+        reading.read(url)
+        piTitles[session] = (url, stamp, reading)
+        return Filed(title: reading.title)
     }
 
     /// Read again only when the transcript has grown, since a conversation

@@ -7580,6 +7580,86 @@ do {
             && !fm.fileExists(atPath: PiHarness.addOnFile.path),
           "and once Pi draws on nobody, the add-on is taken out again")
 
+    let piSettings = piFolder.appending(path: "settings.json")
+    check(PiHarness.sessionsDirectory == piFolder.appending(path: "sessions"),
+          "Pi keeps its conversations in its own folder unless told otherwise")
+    let elsewhereForPi = root.appending(path: "pi-elsewhere")
+    try! JSONSerialization.data(withJSONObject: ["sessionDir": elsewhereForPi.path]).write(to: piSettings)
+    let movedOutright = PiHarness.sessionsDirectory == elsewhereForPi
+    try! JSONSerialization.data(withJSONObject: ["sessionDir": "~/pi-elsewhere"]).write(to: piSettings)
+    let movedHome = PiHarness.sessionsDirectory.path == ("~/pi-elsewhere" as NSString).expandingTildeInPath
+    try! JSONSerialization.data(withJSONObject: ["sessionDir": "pi-elsewhere"]).write(to: piSettings)
+    check(movedOutright && movedHome && PiHarness.sessionsDirectory == piFolder.appending(path: "sessions"),
+          "a folder named in its settings is followed, and one relative to wherever Pi runs is not")
+    piPackages(["git:github.com/aaditya-v-more/pi-cold-compact", "npm:@gotgenes/pi-anthropic-auth"])
+
+    let piCase = piFolder.appending(path: "sessions/--Users-test-pi-case--")
+    try! fm.createDirectory(at: piCase, withIntermediateDirectories: true)
+    let piFile = piCase.appending(path: "2026-11-30T09-00-00-000Z_0199a1b2-c3d4.jsonl")
+    func piAppend(_ text: String) {
+        guard let handle = try? FileHandle(forWritingTo: piFile) else { return try! Data(text.utf8).write(to: piFile) }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data(text.utf8))
+        try? handle.close()
+    }
+    func piLine(_ entry: [String: Any]) -> String {
+        String(decoding: try! JSONSerialization.data(withJSONObject: entry, options: [.withoutEscapingSlashes]),
+               as: UTF8.self) + "\n"
+    }
+    let piHeader = piLine(["type": "session", "version": 3, "id": "0199a1b2-c3d4", "cwd": "/Users/test/pi-case"])
+    piAppend(piHeader + piLine(["type": "message", "id": "m1", "message": [
+        "role": "user", "content": [["type": "text", "text": "\n  Make the login page load faster\nIt takes four seconds."]],
+    ] as [String: Any]]))
+    check(PiHarness.sessionFile(of: "0199a1b2-c3d4") == piFile && PiHarness.sessionFile(of: "c3d4") == nil,
+          "a Pi conversation's file is found by the session id at the end of its name, and only by the whole id")
+    var piTitle = PiHarness.SessionTitle()
+    piTitle.read(piFile)
+    let firstAsked = "Make the login page load faster It takes four seconds."
+    check(piTitle.title == firstAsked,
+          "an unnamed Pi conversation goes by the first thing asked in it, on one line, as Pi's own list shows it")
+    piAppend(piLine(["type": "message", "id": "m2", "message": ["role": "assistant", "content": "Done."]])
+             + piLine(["type": "session_info", "id": "m3", "name": "Login speed"])
+             + piLine(["type": "message", "id": "m4", "message": ["role": "user", "content": "And the sign-up page?"]]))
+    piTitle.read(piFile)
+    check(piTitle.title == "Login speed", "the name it is given wins over what was asked, then or since")
+    piAppend(piLine(["type": "session_info", "id": "m5"]))
+    piTitle.read(piFile)
+    check(piTitle.title == firstAsked, "and once the name is taken back, the first question returns")
+    piAppend(#"{"type":"session_info","id":"m6","name":"Faster lo"#)
+    piTitle.read(piFile)
+    let halfRead = piTitle.title == firstAsked
+    piAppend(#"gin"}"# + "\n")
+    piTitle.read(piFile)
+    let piSize = UInt64((try? Data(contentsOf: piFile))?.count ?? 0)
+    check(halfRead && piTitle.title == "Faster login" && piTitle.offset == piSize,
+          "a line Pi is still writing is read once it ends, and each read goes on from where the last stopped")
+    try! Data((piHeader + piLine(["type": "message", "id": "n1", "message": ["role": "user", "content": "Plain question"]]))
+        .utf8).write(to: piFile)
+    piTitle.read(piFile)
+    check(piTitle.title == "Plain question", "a file written anew is read from its start, its old name forgotten")
+
+    let piLooks = UsagePoolController()
+    let piChats = ["0199a1b2-c3d4", "0199a1b2-ffff"].map {
+        PoolSession(id: $0, from: pi, servedBy: "second", lastAt: now, requests: 1, model: nil, passedOver: [],
+                    startedAt: now)
+    }
+    let firstLook = piLooks.lookUpRecords(piChats, profiles: [], now: now)
+    check(firstLook.filed["0199a1b2-c3d4"]?.title == "Plain question"
+            && firstLook.filed["0199a1b2-ffff"].map { $0.title == nil } == true,
+          "the conversations bar names a Pi conversation from Pi's file, and one with no file yet goes untitled")
+    try! Data((piLine(["type": "session", "id": "0199a1b2-ffff"])
+               + piLine(["type": "message", "id": "o1", "message": ["role": "user", "content": "Just begun"]])).utf8)
+        .write(to: piCase.appending(path: "2026-11-30T09-01-00-000Z_0199a1b2-ffff.jsonl"))
+    let tooSoon = piLooks.lookUpRecords(piChats, profiles: [], now: now.addingTimeInterval(2))
+    let onceWritten = piLooks.lookUpRecords(piChats, profiles: [], now: now.addingTimeInterval(6))
+    check(tooSoon.filed["0199a1b2-ffff"].map { $0.title == nil } == true
+            && onceWritten.filed["0199a1b2-ffff"]?.title == "Just begun",
+          "a conversation just begun is looked for again a few seconds on, once Pi has written its file")
+    try! fm.removeItem(at: piCase.appending(path: "2026-11-30T09-01-00-000Z_0199a1b2-ffff.jsonl"))
+    let deleted = piLooks.lookUpRecords(piChats, profiles: [], now: now.addingTimeInterval(8))
+    check(deleted.filed["0199a1b2-ffff"]?.gone == true && deleted.filed["0199a1b2-c3d4"]?.gone == false,
+          "and one deleted from Pi's own list leaves the bar, as a chat deleted in Claude does")
+
     let piPort = UsagePool.port
     check(PiDoor.open(target: "/pi/9f1c-42/v1/messages?beta=true", host: "127.0.0.1:\(piPort)", port: piPort)?
             .session == "9f1c-42"
@@ -8727,10 +8807,10 @@ do {
     check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
           "the dropdown offers the next conversation even with no conversation listed")
     let item = source("Sources/App/ConversationsBar.swift")
-    check(item.contains("[pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey]")
+    check(item.contains("[pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey, UsagePoolController.piKey]")
             && item.contains("let upcoming = (next ?? offered).filter { source.covers($0.claude) }")
             && item.contains("ForEach(upcoming, id: \\.claude) { NextConversationRow(next: $0) }"),
-          "the conversations item offers the next conversation in the Claude in front and on the command line, above what it lists")
+          "the conversations item offers the next conversation in the Claude in front, on the command line and in Pi, above what it lists")
     let terminal = PoolNext(id: "n4", claude: UsagePoolController.commandLineKey, to: "second", at: now,
                             until: now.addingTimeInterval(600))
     check(UsagePoolController.standing([terminal], lenders: [UsagePoolController.commandLineKey: ["second"]], now: now)

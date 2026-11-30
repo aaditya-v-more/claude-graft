@@ -90,10 +90,23 @@ Trash does the same.
 
 ## Conversations
 
-**A Pi conversation is recorded under Pi's session id, from `pi`,** and kept out
-of the menu bar's list: Pi names its sessions in files of its own, so a row
-would be a bare id. The Pi page names the account that answered the latest one
-and when. A Pi conversation cannot be moved by hand.
+**A Pi conversation is recorded under Pi's session id, from `pi`,** and listed
+under Pi in the conversations bar, beside Desktop and CLI, where its chip moves
+it like any other. The Pi choice is there only while Pi draws on someone or has
+a conversation listed, so the bar of a Mac without Pi is as it was.
+
+**A row is named as Pi's own `/resume` list names it:** the latest
+`session_info` entry's name, an empty one taking it back, or else the first user
+message's text on one line. Both come from the session's file,
+`<time>_<session>.jsonl` in a folder of `~/.pi/agent/sessions` named after
+where Pi ran (`PiHarness.SessionTitle`). Pi only appends to it, so each read
+starts where the last stopped and leaves a half-written last line for the next.
+A conversation's file is looked for every five seconds in its first two minutes
+and once a minute after that, and read only when it changes. One whose file was
+read and has gone was deleted from Pi's `/resume` list, and leaves the bar. A
+`sessionDir` in Pi's own settings is followed when it names a folder outright;
+one relative to where Pi runs, one in a project's settings or `--session-dir`
+belongs to one Pi alone, and its conversations go untitled.
 
 ## pi-cold-compact and pi-cache-keeper
 
@@ -118,12 +131,12 @@ again there, though pi-cold-compact counts it as warm.
 
 ## Testing
 
-The suite checks what Graft reads of Pi and what it writes there, and
-`PiDoor`'s parsing. `./test-relay.sh` drives the door: lending, the shaping
-guard, the Host and session checks. `./test-pi.sh` runs the Pi on the Mac, with
-whichever of pi-anthropic-auth, pi-cold-compact and pi-cache-keeper it has,
-through a test relay to a stand-in, on a scratch folder with a made-up login:
-the lent answer, the label, a cold compaction whose summary is written by the
-fallback model in the same conversation on the same account, a new session, and
-the way to the service once the relay is gone. The signed-in run is
-[`Tests/manual/pi.md`](../../Tests/manual/pi.md).
+The suite checks what Graft reads of Pi, conversation names included, what it
+writes there, and `PiDoor`'s parsing. `./test-relay.sh` drives the door:
+lending, the shaping guard, the Host and session checks. `./test-pi.sh` runs the
+Pi on the Mac, with whichever of pi-anthropic-auth, pi-cold-compact and
+pi-cache-keeper it has, through a test relay to a stand-in, on a scratch folder
+with a made-up login: the lent answer, the label, a cold compaction whose
+summary is written by the fallback model in the same conversation on the same
+account, a new session, and the way to the service once the relay is gone. The
+signed-in run is [`Tests/manual/pi.md`](../../Tests/manual/pi.md).

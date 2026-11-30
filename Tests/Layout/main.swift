@@ -1047,8 +1047,8 @@ if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
 }
 conversations.orderOut(nil)
 
-// The menu bar's second item, from figures too: one conversation in Claude and
-// one from the command line whose chosen account had no room.
+// The menu bar's second item, from figures too: one conversation in Claude,
+// one from the command line whose chosen account had no room, and one in Pi.
 let commandLine = UsagePoolController.commandLineKey
 let item = hosted(ConversationsView(openMainWindow: { _ in }, chats: [
     UsagePoolController.Chat(id: "desktop-session", title: "Plan the next release", claude: UsagePoolController.mainKey,
@@ -1062,11 +1062,19 @@ let item = hosted(ConversationsView(openMainWindow: { _ in }, chats: [
                              claude: commandLine, servedBy: commandLine, assigned: nil,
                              choices: [commandLine, UsagePoolController.mainKey],
                              lastAt: now.addingTimeInterval(-600), passedOver: false),
+    UsagePoolController.Chat(id: "pi-session", title: "Make the login page load faster", claude: UsagePoolController.piKey,
+                             servedBy: lentAccount.id, assigned: nil,
+                             choices: [UsagePoolController.piKey, lentAccount.id],
+                             lastAt: now.addingTimeInterval(-900), passedOver: false),
 ]).environment(\.controlSurface, ControlSurface.conversations), title: "Conversations item check")
 let itemTree = checkAccessibility(item, surface: ControlSurface.conversations, "the conversations item")
 check(ConversationSource.allCases.allSatisfy {
           element("conversations.conversations.source.\($0.rawValue)", in: itemTree)?.pressable == true },
-      "the conversations item offers All, Desktop and CLI, each by name")
+      "the conversations item offers All, Desktop, CLI and Pi, each by name")
+check(element("conversations.conversation.pi-session", in: itemTree)?.value == L10n.format("in %@", "Pi")
+        && element("conversations.conversation.pi-session.account", in: itemTree)?.name
+            == L10n.format("Account answering “%@”", "Make the login page load faster"),
+      "a conversation in Pi says so, and is moved by the same menu as the others")
 check(element("conversations.conversation.terminal-session.account", in: itemTree)?.name
         == L10n.format("Account answering “%@”", "Tidy the relay's logs"),
       "a conversation from the command line is moved as one in Claude is, by a menu that says which")
@@ -1081,7 +1089,7 @@ check((longTitle?.frame.maxX ?? 0) > (longChip?.frame.minX ?? .infinity),
       "a long title runs on above its account's chip rather than stopping where the chip begins")
 check((item.contentView?.fittingSize.width ?? 0) <= 381,
       "the conversations item keeps to its width (\(Int(item.contentView?.fittingSize.width ?? 0)))")
-check((item.contentView?.fittingSize.height ?? 999) < 320,
+check((item.contentView?.fittingSize.height ?? 999) < 380,
       "and is only as tall as what it lists, not as the screen (\(Int(item.contentView?.fittingSize.height ?? 0)))")
 if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
     let language = Bundle.main.preferredLocalizations.first ?? "en"
@@ -1975,8 +1983,8 @@ do {
     check(splitBounds.minX >= -1 && splitBounds.maxX <= hosting.bounds.maxX + 1,
           "\(place): the page keeps to the window's width")
     let sidebarList = split.arrangedSubviews.first.map(descendants)?.compactMap { $0 as? NSOutlineView }.first
-    check(sidebarList.map { $0.numberOfRows <= 13 } == true,
-          "\(place): twenty Claudes take the one row in the sidebar that one does")
+    check(sidebarList.map { $0.numberOfRows <= 14 } == true,
+          "\(place): twenty Claudes take the one row in the sidebar that one does (\(sidebarList?.numberOfRows ?? 0))")
     let foot = NSHostingController(rootView: ClaudeUpdateStatus(stacked: true))
         .sizeThatFits(in: CGSize(width: 220, height: 1000)).height
     if let scroll = sidebarList?.enclosingScrollView {
