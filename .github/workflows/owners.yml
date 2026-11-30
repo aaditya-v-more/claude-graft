@@ -1,0 +1,66 @@
+# Who may merge what, read from CODEOWNERS: a pull request passes when every
+# file it changes belongs to its author or to someone who approved it. Windows
+# work then merges on its own checks, and the rest still waits for its owner.
+# It stands in for GitHub's code-owner review, which never counts an author.
+name: Owners
+
+# pull_request_target runs main's copy of this file, so a change to the rule is
+# judged by the rule as it was. A review runs the branch's copy; the check is a
+# guard against merging by mistake, not against a collaborator.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # Required on main by this name.
+  owners:
+    name: owners
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const author = pr.user.login.toLowerCase();
+            // Everything is the repository owner's unless handed over, and they merge anything.
+            if (author === owner.toLowerCase()) return core.info(`${author} owns the repository`);
+
+            const file = await github.rest.repos.getContent({ owner, repo, path: '.github/CODEOWNERS', ref: pr.base.sha });
+            const glob = p => p.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+              .replace(/\*\*/g, '\0').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\0/g, '.*');
+            const rules = Buffer.from(file.data.content, 'base64').toString().split('\n')
+              .map(line => line.replace(/#.*/, '').trim()).filter(Boolean)
+              .map(line => {
+                const [pattern, ...people] = line.split(/\s+/);
+                // As in .gitignore: a slash before the end anchors a pattern to the root.
+                const anchored = pattern.replace(/\/$/, '').includes('/');
+                const body = glob(pattern.replace(/^\/|\/$/g, ''));
+                return {
+                  match: new RegExp(`^${anchored ? '' : '(?:.*/)?'}${body}${pattern.endsWith('/') ? '/.*' : '(?:/.*)?'}$`),
+                  people: people.map(p => p.replace(/^@/, '').toLowerCase()),
+                };
+              });
+            // The last matching line wins.
+            const ownersOf = path => rules.reduce((found, rule) => rule.match.test(path) ? rule.people : found, []);
+
+            const latest = new Map();
+            for (const review of await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: pr.number }))
+              if (review.state !== 'COMMENTED') latest.set(review.user.login.toLowerCase(), review.state);
+            const approved = new Set([...latest].filter(([, state]) => state === 'APPROVED').map(([login]) => login));
+            if (approved.has(owner.toLowerCase())) return core.info(`approved by ${owner}`);
+
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number });
+            const paths = files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
+            const waiting = paths.filter(path => {
+              const people = ownersOf(path);
+              return people.length > 0 && !people.includes(author) && !people.some(p => approved.has(p));
+            });
+            if (waiting.length === 0) return core.info(`every file is ${author}'s or approved by its owner`);
+            core.setFailed(`Waiting for an owner to approve:\n${waiting.map(p => `  ${p}: ${ownersOf(p).join(', ')}`).join('\n')}`);
