@@ -42,6 +42,15 @@ lists the releases itself, so Windows finds the update either way. Since
 `release.sh` refuses a tag that exists, the Mac then takes the next number
 rather than adding a build from a later commit to an older tag.
 
+**Windows can be released without the owner.** Since 30 Nov 2026 anyone with
+write access may create a tag, and only the owner may move or delete one (the
+tag ruleset "Only the owner moves or deletes tags"). A personal repository
+cannot single out one collaborator, so the Windows maintainers both have it.
+Main asks for the `owners` check instead of a code-owner review, because
+GitHub never counts a pull request's author: a pull request whose files all
+belong to its author or to an approver under `.github/CODEOWNERS` merges on
+its checks, and `VERSION` is shared so a Windows-only version can be raised.
+
 **A deleted release keeps its tag name.** Releases here are immutable, and
 GitHub will not let the tag of a deleted immutable release be made again: the
 push is refused as a restricted creation, even for the owner. The 2.1.0 release
