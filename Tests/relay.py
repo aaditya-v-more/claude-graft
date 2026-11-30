@@ -1069,6 +1069,10 @@ gone_args = [copy, "--support", gone_support, "--port", str(free_port()), "--soc
              "--command-line-settings", os.path.join(gone, "settings.json")]
 left = subprocess.Popen(gone_args, cwd=gone, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
+# A fresh copy can take over a second to start listening, and it looks only after that.
+for _ in range(200):
+    if os.path.exists(os.path.join(gone, "g.sock")): break
+    time.sleep(0.05)
 time.sleep(1.5)
 check(environment(closed_claude)["envVars"] == "pooled-1" and left.poll() is None,
       "a relay whose file is still there leaves every Claude as it is")
