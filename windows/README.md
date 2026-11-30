@@ -64,13 +64,22 @@ release first if the Mac has not. Each version needs its notes in
 `windows/release-notes/<version>.md`; the workflow stops without them.
 
 A version can go out on Windows alone. Raise `VERSION` to a number the Mac has
-not tagged, add its notes, and merge that; then push the tag `v<version>` on
-the merge commit. The workflow makes the release as a draft with the Windows
-notes. Publish it with "Set as the latest release" unticked: the site and the
-README take the Mac's download from the latest release, and Velopack finds the
-update whichever release is latest. The Mac then takes the next number. A pull
-request that changes only files `.github/CODEOWNERS` gives its author, such as
-`windows/`, merges once its checks pass; anything else waits for its owner.
+not tagged, and add `windows/release-notes/<version>.md` and the site's
+`docs/release-notes/<version>.html`, which the suite requires for whatever
+`VERSION` says; copy the newest page's "Upgrading from 1.0.x" section into it.
+Merge that, then push the tag `v<version>` on the merge commit. The workflow
+makes the release as a draft with the Windows notes. Publish it with "Set as
+the latest release" unticked: the site and the README take the Mac's download
+from the latest release, and Velopack finds the update whichever release is
+latest. Then move the Windows download links in `README.md`, this README and
+`docs/index.html` to the new version's setup, all three together, since the
+suite holds them level and the daily distribution check fails while they name
+an older setup. The Mac then takes the next number.
+
+A pull request that changes only files `.github/CODEOWNERS` gives its author
+merges once its checks pass; anything else waits for its owner. Tyler holds
+every file a Windows-only release changes and both Windows workflows, and his
+own pull requests merge on their checks wherever they reach outside `.github/`.
 
 The release carries an installer and the update packages, not a portable copy:
 only an installed Graft can update itself. It installs per user under

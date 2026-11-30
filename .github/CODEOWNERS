@@ -6,5 +6,14 @@
 *                           @aaditya-v-more
 /windows/                   @snowtyler @jamesql
 /Tests/manual/windows-*.md  @aaditya-v-more @snowtyler @jamesql
+
+# What a Windows-only release changes: the version, its page of notes on the
+# site, and the Windows download links the suite holds level across all three.
 /VERSION                    @aaditya-v-more @snowtyler
+/docs/release-notes/        @aaditya-v-more @snowtyler
+/README.md                  @aaditya-v-more @snowtyler
+/docs/index.html            @aaditya-v-more @snowtyler
+
 /.github/                   @aaditya-v-more
+/.github/workflows/windows-checks.yml   @aaditya-v-more @snowtyler
+/.github/workflows/windows-release.yml  @aaditya-v-more @snowtyler
