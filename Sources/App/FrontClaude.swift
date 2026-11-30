@@ -249,6 +249,33 @@ enum PoolStrip {
     }
 }
 
+/// The end of Graft's item that opens the conversations: speech bubbles,
+/// parted from the rest by a hairline so the item reads as two buttons.
+enum ChatsMark {
+    /// Either side of the hairline.
+    static let gap: CGFloat = 5
+
+    static func image(font: NSFont) -> NSImage? {
+        let sized = NSImage.SymbolConfiguration(pointSize: font.pointSize - 1, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil),
+              let glyph = symbol.withSymbolConfiguration(sized)?.size else { return nil }
+        let image = NSImage(size: NSSize(width: gap * 2 + 1 + glyph.width, height: glyph.height),
+                            flipped: false) { rect in
+            // Resolved as the bar draws, since its appearance follows the
+            // wallpaper behind it; never cached, so a change is drawn afresh.
+            let ink = NSColor(cgColor: NSColor.labelColor.cgColor) ?? .labelColor
+            NSColor.tertiaryLabelColor.setFill()
+            NSRect(x: gap, y: 1, width: 1, height: rect.height - 2).fill()
+            symbol.withSymbolConfiguration(sized.applying(.init(paletteColors: [ink])))?
+                .draw(in: NSRect(x: gap * 2 + 1, y: 0, width: glyph.width, height: glyph.height))
+            return true
+        }
+        image.cacheMode = .never
+        image.accessibilityDescription = L10n.text("Conversations")
+        return image
+    }
+}
+
 /// The status item's title once it shows the Claude in front.
 enum FrontTitle {
     /// How far each picture is drawn below the centre of its own box.
@@ -272,14 +299,15 @@ enum FrontTitle {
     /// No colour is given to the figure, so it keeps the one the bar chooses
     /// for the wallpaper behind it; only the icon and the tag bring their own.
     static func make(icon: NSImage?, tag: NSImage?, figure: Graft.Usage.Headline?,
-                     font: NSFont, ticker: NSImage? = nil, afterImage: Bool = true) -> NSAttributedString {
+                     font: NSFont, ticker: NSImage? = nil, afterImage: Bool = true,
+                     chats: NSImage? = nil) -> NSAttributedString {
         let title = NSMutableAttributedString()
         // The gap is there to part the title from the symbol before it; with
         // no symbol it is a space the bar spends on nothing.
         func gap(_ text: String) -> NSAttributedString {
             NSAttributedString(string: title.length == 0 && !afterImage ? "" : text, attributes: [.font: font])
         }
-        for picture in [icon, tag].compactMap({ $0 }) {
+        func lowered(_ picture: NSImage) -> NSAttributedString {
             let size = picture.size
             let lowered = NSImage(size: NSSize(width: size.width, height: size.height + drop * 2),
                                   flipped: false) { _ in
@@ -287,14 +315,18 @@ enum FrontTitle {
                 return true
             }
             lowered.accessibilityDescription = picture.accessibilityDescription
+            lowered.cacheMode = picture.cacheMode
             let attachment = NSTextAttachment()
             attachment.image = lowered
             // The box grows by the same amount above and below where the
             // picture alone would have sat, which is what keeps the block.
             attachment.bounds = NSRect(x: 0, y: ((font.capHeight - size.height) / 2).rounded() - drop,
                                        width: lowered.size.width, height: lowered.size.height)
+            return NSAttributedString(attachment: attachment)
+        }
+        for picture in [icon, tag].compactMap({ $0 }) {
             title.append(gap(" "))
-            title.append(NSAttributedString(attachment: attachment))
+            title.append(lowered(picture))
         }
         if let figure {
             title.append(gap(" "))
@@ -312,6 +344,8 @@ enum FrontTitle {
             title.append(gap("  "))
             title.append(NSAttributedString(attachment: attachment))
         }
+        // Last, so the end of the item is the part that opens them.
+        if let chats { title.append(lowered(chats)) }
         return title
     }
 
@@ -474,10 +508,16 @@ enum NewChatTicker {
         func place(in button: NSButton) {
             guard let strip else { return }
             let title = button.attributedTitle
-            guard title.length > 0, let window = button.window,
-                  let attachment = title.attribute(.attachment, at: title.length - 1,
-                                                   effectiveRange: nil) as? NSTextAttachment,
-                  attachment.image === image
+            // Found by its picture rather than as the last piece: the
+            // conversations' bubbles may follow it.
+            var at: Int?
+            title.enumerateAttribute(.attachment, in: NSRange(location: 0, length: title.length)) { value, range, stop in
+                guard (value as? NSTextAttachment)?.image === image else { return }
+                at = range.location
+                stop.pointee = true
+            }
+            guard let at, let window = button.window,
+                  let attachment = title.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment
             else {
                 placedFor = nil
                 strip.isHidden = true
@@ -493,8 +533,10 @@ enum NewChatTicker {
             let height = button.bounds.height
             // Not found only if AppKit stopped drawing the picture where it is
             // asked to; the end of the title, centred, keeps the text readable.
-            let (left, top) = markedCorner(in: button, title: title, blank: attachment, scale: scale)
-                ?? (((button.cell as? NSButtonCell)?.titleRect(forBounds: button.bounds).maxX ?? 0) - size.width,
+            let after = title.attributedSubstring(from: NSRange(location: at + 1, length: title.length - at - 1))
+                .size().width
+            let (left, top) = markedCorner(in: button, title: title, blank: attachment, at: at, scale: scale)
+                ?? (((button.cell as? NSButtonCell)?.titleRect(forBounds: button.bounds).maxX ?? 0) - after - size.width,
                     ((height - size.height) / 2).rounded())
             let frame = NSRect(x: left, y: button.isFlipped ? top : height - top - size.height,
                                width: size.width, height: size.height)
@@ -524,7 +566,7 @@ enum NewChatTicker {
         /// copy of the title, its last picture marked, into a picture of its
         /// own; why is in notes/shared-usage-guide/dropdown-and-foreground-tracking.md.
         private func markedCorner(in button: NSButton, title: NSAttributedString, blank: NSTextAttachment,
-                                  scale: CGFloat) -> (CGFloat, CGFloat)? {
+                                  at: Int, scale: CGFloat) -> (CGFloat, CGFloat)? {
             let bounds = button.bounds
             let wide = Int((bounds.width * scale).rounded(.up)), high = Int((bounds.height * scale).rounded(.up))
             guard wide > 0, high > 0, let cell = (button.cell as? NSButtonCell)?.copy() as? NSButtonCell,
@@ -544,7 +586,7 @@ enum NewChatTicker {
             stand.image = solid
             stand.bounds = blank.bounds
             let marked = NSMutableAttributedString(attributedString: title)
-            marked.addAttribute(.attachment, value: stand, range: NSRange(location: title.length - 1, length: 1))
+            marked.addAttribute(.attachment, value: stand, range: NSRange(location: at, length: 1))
             // Let go of the button first, or the copy's title asks it to draw.
             cell.controlView = nil
             cell.attributedTitle = marked

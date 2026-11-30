@@ -4,7 +4,7 @@ Platforms: macOS (15 or later)
 Needs: two signed-in accounts (Claude and Test A)
 Setup: The build under test running, its item in the menu bar and Show
 Conversations in Menu Bar on, as it is unless turned off, so the conversations
-item (the speech bubbles) is beside it. Test A drawing on Claude
+item (the speech bubbles at the end of Graft's item, past a hairline) is there. Test A drawing on Claude
 (`shared-usage.md` step 1) and open. An empty scratch folder for the sessions.
 Graft's window, dropdown and conversations item closed. Leave alone: every
 conversation in Test A other than the ones this case starts, its sidebar and

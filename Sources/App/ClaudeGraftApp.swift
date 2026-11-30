@@ -100,7 +100,8 @@ struct SettingsView: View {
                 FrontClaudeControl()
                     .disabled(!settings.showInMenuBar)
                 Toggle("Show Conversations in Menu Bar", isOn: $settings.showConversations)
-                    .help("A second item listing recent conversations and the account answering each, while any Claude or the command line draws on another account.")
+                    .help("Speech bubbles at the end of Graft's item that list recent conversations and the account answering each, while any Claude or the command line draws on another account.")
+                    .disabled(!settings.showInMenuBar)
                     .identified("show-conversations")
                 ManualUpdateControl()
                 HoldUpdatesControl()
@@ -185,12 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             Installer.refreshLaunchers(in: shortcuts)
         }
-        menuBar = MenuBarController(store: Shared.store,
-                                    settings: Shared.settings,
-                                    usage: Shared.usage,
-                                    openMainWindow: { [weak self] in self?.showMainWindow() })
-        // After the first item, so on a full bar this is the one macOS has no room for.
-        conversationsBar = ConversationsBarController(settings: Shared.settings) { [weak self] page in
+        let conversationsBar = ConversationsBarController(settings: Shared.settings) { [weak self] page in
             self?.showMainWindow()
             guard let page else { return }
             // A window opened afresh builds its view first.
@@ -198,6 +194,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NotificationCenter.default.post(name: .showPage, object: page)
             }
         }
+        self.conversationsBar = conversationsBar
+        menuBar = MenuBarController(store: Shared.store,
+                                    settings: Shared.settings,
+                                    usage: Shared.usage,
+                                    conversations: conversationsBar,
+                                    openMainWindow: { [weak self] in self?.showMainWindow() })
         watchForWindowClose()
         watchForShutdown()
         watchForClaudeQuitting()
