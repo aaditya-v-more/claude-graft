@@ -508,8 +508,17 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         }
         guard let button = item?.button else { return }
         let chats = chatsRect(in: button)
-        if let chats, let event = NSApp.currentEvent, event.type == .leftMouseUp,
-           button.convert(event.locationInWindow, from: nil).x >= chats.minX {
+        // Where the pointer is, not where the event says: a status item's
+        // click did not arrive as a mouse-up in its own window, and every
+        // click on the bubbles opened the dropdown.
+        let pointer = button.window.map { button.convert($0.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil) }
+        let onBubbles = chats.map { chats in pointer.map { $0.x >= chats.minX && $0.x <= chats.maxX + 2 } ?? false } ?? false
+        if let chats {
+            Diagnostics.note("menu.click", ["part": onBubbles ? "conversations" : "dropdown",
+                                            "event": NSApp.currentEvent.map { Int($0.type.rawValue) } ?? -1,
+                                            "x": Int(pointer?.x ?? -1), "from": Int(chats.minX)])
+        }
+        if let chats, onBubbles {
             popover.performClose(nil)
             conversations.toggle(from: button, at: chats)
             return

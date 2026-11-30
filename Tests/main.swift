@@ -2768,10 +2768,10 @@ do {
     let menuBar = read("App/MenuBarController.swift")
     check(menuBar.contains("setAccessibilityIdentifier(\"status-item\")"),
           "the menu bar item can be asked for by a name that does not change with its figure")
-    check(menuBar.contains("conversations.toggle(from: button, at: chats)")
+    check(menuBar.contains("conversations.toggle(from: button, at: chats)") && menuBar.contains("NSEvent.mouseLocation")
             && menuBar.contains("NSAccessibilityCustomAction(name: L10n.text(\"Show Conversations\")")
             && !read("App/ConversationsBar.swift").contains("NSStatusBar.system.statusItem"),
-          "a click on the bubbles at the end of the item opens the conversations, which have no item of their own, and assistive clients reach them as one of its actions")
+          "a click on the bubbles at the end of the item, told by where the pointer is, opens the conversations, which have no item of their own, and assistive clients reach them as one of its actions")
     check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, next, chat]"),
           "and says in words whose figure it shows, which account answers, what its symbol stands for, which conversation has just begun and where the next one starts")
     check(menuBar.contains("answering.flatMap(pool.entry(of:)) ?? $0")
