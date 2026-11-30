@@ -5,7 +5,7 @@ Needs: two signed-in accounts (Claude and Test A), and Pi signed in to Anthropic
 Setup: The build under test running. Claude and Test A signed in to different
 accounts. Pi 1.7 or later installed, with `@gotgenes/pi-anthropic-auth`,
 `pi-cold-compact` and `pi-cache-keeper` among the packages `pi list` shows, and
-signed in to Anthropic on Claude's account with `/login` inside Pi
+signed in to Anthropic on Claude's account with `/login anthropic` inside Pi
 (**Owner:** the sign-in code). Nothing lent to Pi yet: Pi's page in Graft lists
 no account under Shared usage. Before anything else, copy Pi's settings with
 `cp ~/.pi/agent/settings.json ~/pi-settings-before.json`, note what

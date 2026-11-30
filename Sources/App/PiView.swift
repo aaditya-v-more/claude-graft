@@ -32,8 +32,10 @@ struct PiView: View {
                         Text(login)
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            // An address keeps to one line; what to do next is read whole.
+                            .lineLimit(signedIn ? 1 : nil)
                             .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .spoken("Pi", value: login)
                     .identified("pi.login")
@@ -117,9 +119,17 @@ struct PiView: View {
         guard PiHarness.isInstalled else { return L10n.text("Pi is not installed on this Mac.") }
         switch pool.pi {
         case .unread: return L10n.text("Reading Pi's login…")
-        case .signedOut: return L10n.text("Not signed in to Anthropic. Run pi and use /login first.")
+        // pi-anthropic-auth is what lets a subscription login answer, so it comes first.
+        case .signedOut where !shaped:
+            return L10n.text("Not signed in to Anthropic. Install pi-anthropic-auth first, then run pi and use /login anthropic.")
+        case .signedOut: return L10n.text("Not signed in to Anthropic. Run pi and use /login anthropic.")
         case .signedIn(let account): return account?.signedIn ?? L10n.text("Signed in")
         }
+    }
+
+    private var signedIn: Bool {
+        if case .signedIn = pool.pi { return true }
+        return false
     }
 
     /// In the words of the two choices the Accounts page offers.

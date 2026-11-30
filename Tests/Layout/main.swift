@@ -586,6 +586,9 @@ for page in pages {
                 } else if page.selection == ContentView.piID {
                     check(element("window.pi.login", in: tree)?.value.isEmpty == false,
                           "\(place): Pi's page says whose login Pi has, or that it has none")
+                    check(element("window.pi.login", in: tree)?.value == L10n.text(
+                              "Not signed in to Anthropic. Install pi-anthropic-auth first, then run pi and use /login anthropic."),
+                          "\(place): a Pi with neither pi-anthropic-auth nor a login is told to install it before signing in")
                     check(element("window.pi.install-command", in: tree) != nil
                             && element("window.pi.copy-install", in: tree)?.pressable == true
                             && element("window.pi.check-again", in: tree)?.pressable == true,

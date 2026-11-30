@@ -774,4 +774,5 @@
 "Copy the install command" = "Скопировать команду установки";
 "Pi is not installed on this Mac." = "Pi не установлен на этом Mac.";
 "Reading Pi's login…" = "Читаю вход Pi…";
-"Not signed in to Anthropic. Run pi and use /login first." = "Вход в Anthropic не выполнен. Сначала запустите pi и выполните /login.";
+"Not signed in to Anthropic. Install pi-anthropic-auth first, then run pi and use /login anthropic." = "Вход в Anthropic не выполнен. Сначала установите pi-anthropic-auth, затем запустите pi и выполните /login anthropic.";
+"Not signed in to Anthropic. Run pi and use /login anthropic." = "Вход в Anthropic не выполнен. Запустите pi и выполните /login anthropic.";
