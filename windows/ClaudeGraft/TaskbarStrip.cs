@@ -27,6 +27,8 @@ internal sealed class TaskbarStrip : IDisposable
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _ui;
     private bool _scrolling;
     private DateTime _scrolledAt;
+    private bool _barLight, _energySaver;
+    private double _barScale;
     private readonly FrameClock _clock;
     private Face? _face;
     private bool _hover, _pressed, _shown;
@@ -94,7 +96,8 @@ internal sealed class TaskbarStrip : IDisposable
             }
         }
         Place();
-        if (changed) Draw();
+        // A strip Place just hid has nothing to draw, and drawing would start its scroll.
+        if (changed && _shown) Draw();
     }
 
     private static bool Same(Face a, Face b) =>
@@ -104,6 +107,10 @@ internal sealed class TaskbarStrip : IDisposable
 
     private void Place()
     {
+        // Read here rather than on every scroll frame, where a registry read at 144 Hz adds up.
+        _barLight = TaskbarIsLight();
+        _barScale = Scale(FindWindow("Shell_TrayWnd", null));
+        _energySaver = EnergySaverOn();
         if (_window.Attach(FindWindow("Shell_TrayWnd", null))) _shown = false;
         if (_window.Handle == 0) return;
         var where = Where();
@@ -184,9 +191,9 @@ internal sealed class TaskbarStrip : IDisposable
     private void Draw()
     {
         if (_window.Handle == 0 || _face is not { } face || _at.Right <= _at.Left) return;
-        var scale = Scale(FindWindow("Shell_TrayWnd", null));
+        var scale = _barScale = Scale(FindWindow("Shell_TrayWnd", null));
         int Px(double dip) => (int)Math.Round(dip * scale);
-        var light = TaskbarIsLight();
+        var light = _barLight = TaskbarIsLight();
         var ink = light ? Color.FromArgb(235, 0, 0, 0) : Color.FromArgb(240, 255, 255, 255);
         using var font = new Font("Segoe UI", (float)(9 * scale), FontStyle.Regular, GraphicsUnit.Point);
         using var bold = new Font("Segoe UI Semibold", (float)(9 * scale), FontStyle.Regular, GraphicsUnit.Point);
@@ -397,7 +404,8 @@ internal sealed class TaskbarStrip : IDisposable
     private static void DrawEdge(Graphics g, Rectangle outer, Rectangle inner, int radius, int line, int glow)
     {
         using var ring = Rounded(outer, radius);
-        ring.AddPath(Rounded(inner, Math.Max(1, radius - line)), false);
+        using var hole = Rounded(inner, Math.Max(1, radius - line));
+        ring.AddPath(hole, false);
         ring.FillMode = FillMode.Alternate;
         // 12 over 15 makes 26: (26 - 15) / (255 - 15) of full white.
         var lift = Color.FromArgb(12, 255, 255, 255);
@@ -420,7 +428,8 @@ internal sealed class TaskbarStrip : IDisposable
     private static void DrawLightEdge(Graphics g, Rectangle outer, Rectangle inner, int radius, int line, int shade)
     {
         using var ring = Rounded(outer, radius);
-        ring.AddPath(Rounded(inner, Math.Max(1, radius - line)), false);
+        using var hole = Rounded(inner, Math.Max(1, radius - line));
+        ring.AddPath(hole, false);
         ring.FillMode = FillMode.Alternate;
         using (var flat = new SolidBrush(Color.FromArgb(5, 0, 0, 0))) g.FillPath(flat, ring);
         if (shade == 0) return;
@@ -575,7 +584,11 @@ internal sealed class TaskbarStrip : IDisposable
         if (moving) Draw();
         else if (scrolled && !ScrollFrame()) Draw();
         if (!Animating) ClearSlides();
-        if (!Animating && _washClock is null && !_scrolling) _clock.Stop();
+        if (!Animating && _washClock is null && !(_scrolling && DateTime.UtcNow >= _scrollFrom))
+        {
+            _clock.Stop();
+            if (_scrolling) WakeForScroll();
+        }
     }
 
     private void Expire()
@@ -606,7 +619,19 @@ internal sealed class TaskbarStrip : IDisposable
     {
         if (_scrolling) return;
         _scrolling = true;
-        _clock.Start();
+        if (DateTime.UtcNow >= _scrollFrom) _clock.Start(); else WakeForScroll();
+    }
+
+    // A title waits before it moves, and the frame clock sleeps through the wait rather
+    // than tick at the display's rate with nothing to do.
+    private void WakeForScroll()
+    {
+        var wait = _scrollFrom - DateTime.UtcNow;
+        _ = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero).ContinueWith(_ => _ui.TryEnqueue(() =>
+        {
+            if (!_scrolling) return;
+            if (DateTime.UtcNow >= _scrollFrom) _clock.Start(); else WakeForScroll();
+        }));
     }
 
     private void StopScroll()
@@ -623,7 +648,7 @@ internal sealed class TaskbarStrip : IDisposable
         var now = DateTime.UtcNow;
         if (now < _scrollFrom) return false;
         // Energy saver holds the scroll near 60 a second; it costs nearly twice as much at 180 Hz.
-        if (_scrollAt is not null && (now - _scrolledAt).TotalMilliseconds < 15 && EnergySaverOn()) return false;
+        if (_scrollAt is not null && (now - _scrolledAt).TotalMilliseconds < 15 && _energySaver) return false;
         _scrolledAt = now;
         if (_scrollAt is null) { _scrollAt = now; _scrollBase = _offset; }
         _offset = _scrollBase + (now - _scrollAt.Value).TotalSeconds * ScrollSpeed;
@@ -644,7 +669,7 @@ internal sealed class TaskbarStrip : IDisposable
         if (_cache is not { } c || Animating || _washClock is not null || _window.Handle == 0) return false;
         var k = c.Key;
         if (!ReferenceEquals(_face, k.Face) || _hover != k.Hover || _pressed != k.Pressed || _wash != k.Wash
-            || !_at.Equals(k.At) || TaskbarIsLight() != k.Light || Scale(FindWindow("Shell_TrayWnd", null)) != k.Scale) return false;
+            || !_at.Equals(k.At) || _barLight != k.Light || _barScale != k.Scale) return false;
         var surface = _surface is { } s && s.Width == c.Width && s.Height == c.Height ? s : (_surface = DibSurface.Replace(_surface, c.Width, c.Height));
         if (surface is null) return false;
         c.Paint(surface, _offset * k.Scale % c.Loop);
