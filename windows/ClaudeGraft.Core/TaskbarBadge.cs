@@ -16,4 +16,7 @@ public static class TaskbarBadge
         ChatFocus.Turn.Done when !watched => Kind.Done,
         _ => Kind.None,
     };
+
+    // A turn that ended before Graft was running is old news, not one finished out of sight.
+    public static bool Watched(long? seen, long? ended, long startedAt) => seen == ended || ended < startedAt;
 }

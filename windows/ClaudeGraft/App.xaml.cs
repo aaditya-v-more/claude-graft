@@ -511,8 +511,10 @@ public partial class App : Application
     {
         var (turn, ended) = ChatOnScreen.TurnFor(profile);
         if (inFront && turn == ChatFocus.Turn.Done) _turnSeen[Path.GetFullPath(profile)] = ended;
-        return TaskbarBadge.For(turn, _turnSeen.GetValueOrDefault(Path.GetFullPath(profile)) == ended);
+        return TaskbarBadge.For(turn, TaskbarBadge.Watched(_turnSeen.GetValueOrDefault(Path.GetFullPath(profile)), ended, StartedAt));
     }
+
+    private static readonly long StartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     private readonly TaskbarBadges _badges = new();
 
