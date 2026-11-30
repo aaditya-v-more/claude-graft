@@ -966,6 +966,42 @@ check(response.status == 404 and went == [], "a session that is not an id goes n
 response, payload, went = door("tok-P", session=None, path="/v1/messages")
 check(response.status == 400 and went == [], "a plain request anywhere else is still refused")
 
+# A Pi conversation stays with the account that answered it until that account
+# is full, then with the one it moved to until that is full too.
+ONGOING = SHAPED.replace(b'"messages":[]', b'"messages":[{"role":"user","content":"hi"},'
+                         b'{"role":"assistant","content":"Hi."},{"role":"user","content":"again"}]')
+accounts["tok-J"] = {"5h": 0.10, "7d": 0.20, "7d-reset": now + 2 * 86400, "reject": False}
+accounts["tok-K"] = {"5h": 0.10, "7d": 0.20, "7d-reset": now + 4 * 86400, "reject": False}
+def pi_pool(first, observed, lenders=("J", "K")):
+    control({"configure": {"enabled": True, "first": list(first), "members": [
+        member("P", "tok-P", lend=False, borrows=list(lenders))] + [
+        dict(member(id, "tok-" + id), limits=pushed(accounts["tok-" + id]["7d-reset"], observed)) for id in lenders]}})
+pi_pool(["J", "K"], 200)
+response, payload, went = door("tok-P", session="pi-held")
+check([w["token"] for w in went] == ["tok-J"], "a Pi conversation begins on the first account in the order")
+pi_pool(["K", "J"], 210)
+response, payload, went = door("tok-P", session="pi-held", body=ONGOING)
+check([w["token"] for w in went] == ["tok-J"], "and stays there when the order changes")
+response, payload, went = door("tok-P", session="pi-new")
+check([w["token"] for w in went] == ["tok-K"], "while a Pi conversation begun then goes by the new order")
+accounts["tok-J"]["reject"] = True
+response, payload, went = door("tok-P", session="pi-held", body=ONGOING)
+check(response.status == 200 and [w["token"] for w in went] == ["tok-J", "tok-K"],
+      "a Pi conversation moves once its account has no room, rather than fail")
+accounts["tok-J"]["reject"] = False
+# Taken out and put back, J is forgotten with its refusal, as if its window had reset.
+pi_pool(["K"], 220, lenders=("K",))
+pi_pool(["J", "K"], 230)
+response, payload, went = door("tok-P", session="pi-other")
+check([w["token"] for w in went] == ["tok-J"], "once that account has room again, new Pi conversations begin there")
+response, payload, went = door("tok-P", session="pi-held", body=ONGOING)
+check([w["token"] for w in went] == ["tok-K"], "but the one that moved stays on the account it moved to")
+accounts["tok-K"]["reject"] = True
+response, payload, went = door("tok-P", session="pi-held", body=ONGOING)
+check(response.status == 200 and [w["token"] for w in went] == ["tok-K", "tok-J"],
+      "and moves on only when that account has no room either")
+accounts["tok-K"]["reject"] = False
+
 # A tunnel for anything else is not opened, only passed along.
 raw = socket.create_connection(("127.0.0.1", port))
 raw.sendall(b"CONNECT 127.0.0.1:%d HTTP/1.1\r\nHost: x\r\n\r\n" % upstream_port)

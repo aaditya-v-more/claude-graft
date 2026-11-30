@@ -133,7 +133,11 @@ again there, though pi-cold-compact counts it as warm.
 
 The suite checks what Graft reads of Pi, conversation names included, what it
 writes there, and `PiDoor`'s parsing. `./test-relay.sh` drives the door:
-lending, the shaping guard, the Host and session checks. `./test-pi.sh` runs the
+lending, the shaping guard, the Host and session checks, and a conversation that
+stays on the account that answered it when the order changes, moves only once
+that account is full, and stays where it went even after the first has room
+again. Given a relay that ignores the session in the address, those last checks
+fail. `./test-pi.sh` runs the
 Pi on the Mac, with whichever of pi-anthropic-auth, pi-cold-compact and
 pi-cache-keeper it has, through a test relay to a stand-in, on a scratch folder
 with a made-up login: the lent answer, the label, a cold compaction whose
