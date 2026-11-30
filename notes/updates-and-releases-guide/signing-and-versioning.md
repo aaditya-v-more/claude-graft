@@ -49,7 +49,10 @@ cannot single out one collaborator, so the Windows maintainers both have it.
 Main asks for the `owners` check instead of a code-owner review, because
 GitHub never counts a pull request's author: a pull request whose files all
 belong to its author or to an approver under `.github/CODEOWNERS` merges on
-its checks, and `VERSION` is shared so a Windows-only version can be raised.
+its checks. Tyler also holds `VERSION`, the site's release notes, the three
+pages with Windows download links and both Windows workflows, which is all a
+Windows-only release changes, and his own pull requests pass the check
+anywhere outside `.github/`, which keeps the rule and the checks main needs.
 
 **A deleted release keeps its tag name.** Releases here are immutable, and
 GitHub will not let the tag of a deleted immutable release be made again: the

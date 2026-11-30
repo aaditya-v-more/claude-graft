@@ -31,6 +31,9 @@ jobs:
             const author = pr.user.login.toLowerCase();
             // Everything is the repository owner's unless handed over, and they merge anything.
             if (author === owner.toLowerCase()) return core.info(`${author} owns the repository`);
+            // Their own pull requests merge on their checks anywhere but .github/, which holds
+            // this rule and the checks main stands on.
+            const maintainers = ['snowtyler'];
 
             const file = await github.rest.repos.getContent({ owner, repo, path: '.github/CODEOWNERS', ref: pr.base.sha });
             const toRegex = p => p.replace(/[.+^${}()|[\]\\]/g, '\\$&')
@@ -60,7 +63,8 @@ jobs:
             const paths = files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
             const waiting = paths.filter(path => {
               const people = ownersOf(path);
-              return people.length > 0 && !people.includes(author) && !people.some(p => approved.has(p));
+              if (people.length === 0 || people.includes(author) || people.some(p => approved.has(p))) return false;
+              return !maintainers.includes(author) || path.startsWith('.github/');
             });
             if (waiting.length === 0) return core.info(`every file is ${author}'s or approved by its owner`);
             core.setFailed(`Waiting for an owner to approve:\n${waiting.map(p => `  ${p}: ${ownersOf(p).join(', ')}`).join('\n')}`);
