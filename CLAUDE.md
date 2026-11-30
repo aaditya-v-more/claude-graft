@@ -49,8 +49,9 @@ judged from runs on real machines, each kept with its evidence.
 Steps that need a person on a real machine are cases in `Tests/manual/`. A
 case says what must not be touched and how to put the machine back, and never
 releases, commits or touches a chat. A keychain prompt, permission or
-setting it meets is answered by whoever runs the case: Allow, never Always
-Allow.
+setting it meets is answered by whoever runs the case: choose Allow unless the
+[usage and Start Session case](Tests/manual/usage-and-start-session.md) calls
+for Always Allow on Mac3.
 
 ## Commands
 
@@ -70,5 +71,5 @@ any of these. The why is in [notes/updates-and-releases.md](notes/updates-and-re
 
 ## Topic guides
 
-- <a id="rules"></a><a id="opening-a-profile--notesopening-profilesmd"></a><a id="sharing-chats--noteschat-sharingmd"></a><a id="session-records--notessession-recordsmd"></a><a id="usage-and-credentials--notesusage-and-credentialsmd"></a><a id="shared-usage--notesshared-usagemd"></a>[Profile and sharing rules](notes/claude-guide/profile-and-sharing-rules.md)
+- <a id="rules"></a><a id="opening-a-profile--notesopening-profilesmd"></a><a id="sharing-chats--noteschat-sharingmd"></a><a id="session-records--notessession-recordsmd"></a><a id="usage-and-credentials--notesusage-and-credentialsmd"></a><a id="shared-usage--notesshared-usagemd"></a><a id="dictation--notesdictationmd"></a>[Profile and sharing rules](notes/claude-guide/profile-and-sharing-rules.md)
 - <a id="artifacts--notesartifactsmd"></a><a id="projects-and-search--notesprojects-and-searchmd"></a><a id="interface--notesinterfacemd"></a><a id="updates-and-releases--notesupdates-and-releasesmd-notesupdate-relaunchmd"></a><a id="sidebar-and-desktop-settings--notessidebar-and-settingsmd"></a><a id="website-and-search--noteswebsite-and-searchmd"></a><a id="diagnostics-and-verification--notesdiagnostics-and-verificationmd"></a>[Artifacts, interface and release rules](notes/claude-guide/artifacts-interface-and-release-rules.md)

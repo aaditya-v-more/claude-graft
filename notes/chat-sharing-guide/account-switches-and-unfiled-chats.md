@@ -76,3 +76,42 @@ are compared, `originCwd` is set back to `cwd` before hashing, so the local
 alias is not an edit and nothing is copied for it. Records that are not scratch
 records, and any whose `cwd` and `originCwd` disagree about which scratch folder
 they mean, are left exactly as they are.
+
+**Asking costs a parse, so most records are never asked.** Every pass puts the
+question to every record on both sides of every pair, several times over, and
+2.2.0 answered it by parsing the whole record each time with nothing draining
+the results until the pass ended. A machine with 8 profiles, 18 pairs and about
+66,000 records (16 GB of JSON, 2 % of it unfiled chats) grew Graft to 40–84 GB
+within minutes of launch, and macOS killed it each time; 2.0.1, which only
+hashed the bytes, had stayed small. Now a record is parsed only when its bytes
+hold both `"originCwd"` and `scratch-workspaces`. Neither Claude's
+`JSON.stringify` nor `JSONSerialization` escapes a letter or `-`, and an escaped
+slash leaves `scratch-workspaces` whole, so no unfiled chat is passed over. Each
+name is mirrored in a pool of its own, and so is every pass, as are the
+sweep's, the menu bar's and sidebar sync's reads of a record: the reporter's
+copy of that change stayed near 0.3 GB through a whole first pass.
+
+What it leaves alone is the reading. Every pass still reads and hashes every
+record on both sides while holding the state lock, so at that size a pass costs
+minutes of disk and CPU. Remembering each file's inode, size and modification
+time against its digest would make a quiet pass a series of `lstat` calls.
+
+Windows asked the same question the same way, parsing every record several
+times a pass. Its collector kept the memory flat, so it never grew, but the
+parsing was all there; it takes the same byte check now, ignoring case as its
+path match does. Both also rewrote `mirrored-chats.json` at the end of every
+pass. The file holds every pair, so a quiet square-up over 18 pairs wrote all
+of it out 18 times; a pass now saves it only when its pair's baseline changed.
+
+The suite's "What the background walks cost" section keeps all this from
+coming back. It reads the live heap (`malloc_zone_statistics`) rather than the
+footprint, which keeps freed pages and so hides a walk that reuses what the
+walk before it freed. Against a history of long records made of many small
+objects, which is what costs a parse, the first mirror pass, sweep and menu-bar
+look each peak under 8 MB (150 MB and 50 MB without the pools), thirty more of
+each hold nothing, ten quiet passes change no file, a quiet pass costs under
+twice the reading of its records (five times without the byte check), and the
+diagnostics log stops at two generations. Long records of a few big strings
+showed almost no difference, since a parse that keeps one string keeps little.
+The Windows tests check the writes, and the allocation of a quiet pass against
+that of reading its records, which counts exactly where CPU time would not.

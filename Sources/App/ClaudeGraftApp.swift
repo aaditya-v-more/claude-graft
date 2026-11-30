@@ -58,15 +58,37 @@ enum Shared {
     static let claudeUpdates = ClaudeDesktopUpdater()
     static let usagePool = UsagePoolController()
     static let accountSignIn = AccountSignIn(pool: usagePool)
+    static let autoSessions = AutoSessions()
+    static let whatsNew = WhatsNewPresenter()
+    static let dictation = DictationController()
+    static let dictationHistory = DictationHistory()
+    static let tokenUsage = TokenUsageCenter()
     @MainActor static let artifacts = ArtifactCenter()
     @MainActor static let projects = ProjectCenter(accounts: artifacts)
+    @MainActor static let webUsage = WebUsageReader()
 }
 
 struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var pool = Shared.usagePool
     @State private var problem: String?
+    /// The same rows as a page of the main window, which sizes itself.
+    var asPage = false
 
     var body: some View {
+        if asPage {
+            rows.navigationSubtitle(L10n.text("Settings"))
+        } else {
+            // A grouped form scrolls, so it asks for no height of its own and a
+            // window sized from it opens as a titlebar; held to its rows, the
+            // window is exactly as tall as what is in it.
+            rows.fixedSize(horizontal: false, vertical: true)
+                .frame(width: 420)
+                .environment(\.controlSurface, ControlSurface.settings)
+        }
+    }
+
+    private var rows: some View {
         Form {
             Section {
                 Toggle("Open at Login", isOn: Binding(
@@ -77,6 +99,9 @@ struct SettingsView: View {
                     .identified("show-in-menu-bar")
                 FrontClaudeControl()
                     .disabled(!settings.showInMenuBar)
+                Toggle("Show Conversations in Menu Bar", isOn: $settings.showConversations)
+                    .help("A second item listing recent conversations and the account answering each, while any Claude or the command line draws on another account.")
+                    .identified("show-conversations")
                 ManualUpdateControl()
                 HoldUpdatesControl()
             } footer: {
@@ -91,13 +116,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        // A grouped form scrolls, so it asks for no height of its own and a
-        // window sized from it opens as a titlebar; held to its rows, the
-        // window is exactly as tall as what is in it.
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 420)
         .onAppear { settings.refreshLoginItem() }
-        .environment(\.controlSurface, ControlSurface.settings)
     }
 }
 
@@ -105,6 +124,7 @@ struct SettingsView: View {
 /// icon goes with the window so it behaves like the utility it is.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
+    private var conversationsBar: ConversationsBarController?
     /// Guards against hiding the app before its first window ever appears.
     private var hasShownWindow = false
     /// Set by Quit in the dropdown, and by nothing else. See `applicationShouldTerminate`.
@@ -118,8 +138,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var systemIsGoingDown = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let wantsWindow = UserDefaults.standard.object(forKey: Self.windowOpenKey) as? Bool ?? true
-        Shared.startHidden = !wantsWindow && Shared.settings.showInMenuBar
+        let lastWindow = UserDefaults.standard.object(forKey: Self.windowOpenKey) as? Bool
+        Shared.whatsNew.start(usedBefore: lastWindow != nil)
+        Links.showWhatsNew = { Shared.whatsNew.showAgain() }
+        // An update with something to show opens the window once, however it
+        // was left: the sheet has nowhere else to appear.
+        Shared.startHidden = lastWindow == false && Shared.settings.showInMenuBar
+            && Shared.whatsNew.showing == nil
         // A login launch puts nothing on screen, so there is nobody to read a
         // keychain dialog; the first poll stays quiet and the prompt waits for
         // the window or the dropdown.
@@ -139,7 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before anything that might wait on the network: a Claude connected to
         // the pool after a restart has no Claude Code until the relay is back.
         Shared.usagePool.start(store: Shared.store, usage: Shared.usage)
+        Shared.autoSessions.start(store: Shared.store, usage: Shared.usage, pool: Shared.usagePool)
         Shared.updater.start(holding: Shared.settings)
+        Shared.dictation.start(settings: Shared.settings)
         // No prompts, no windows: filing records is a thing the menu bar
         // does on its own whether anyone is looking or not. Once, here —
         // the pass that matters runs in a shortcut's launcher, on its way
@@ -162,13 +189,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     settings: Shared.settings,
                                     usage: Shared.usage,
                                     openMainWindow: { [weak self] in self?.showMainWindow() })
+        // After the first item, so on a full bar this is the one macOS has no room for.
+        conversationsBar = ConversationsBarController(settings: Shared.settings) { [weak self] page in
+            self?.showMainWindow()
+            guard let page else { return }
+            // A window opened afresh builds its view first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                NotificationCenter.default.post(name: .showPage, object: page)
+            }
+        }
         watchForWindowClose()
         watchForShutdown()
         watchForClaudeQuitting()
+        DispatchQueue.global(qos: .utility).async {
+            SidebarSync.withLaunchLock { SidebarSync.clearOldHelpers() }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// Claude Code reads its settings as it starts, so one started after a
+    /// restart, before Graft and its relay are back, would reach nothing. The
+    /// lines go back in once this Graft is running again.
+    func applicationWillTerminate(_ notification: Notification) {
+        CommandLineEnvironment.takeOut()
     }
 
     /// Quit in the dropdown, and nothing else. Every other route to terminate

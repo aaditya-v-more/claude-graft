@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+extension Notification.Name {
+    /// Asks the main window for one of its pages, by its sidebar id.
+    static let showPage = Notification.Name("ClaudeGraft.showPage")
+}
+
 struct ContentView: View {
     /// Stands for Claude's own profile in the sidebar, which has no shortcut.
     static let mainProfileID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
@@ -10,25 +15,46 @@ struct ContentView: View {
     /// Every signed-in account's projects, and one search across their chats.
     static let projectsID = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
     static let searchID = UUID(uuidString: "00000000-0000-0000-0000-000000000004")!
+    /// Every account's sessions and order, and the ones signed in through Graft.
+    static let accountsID = UUID(uuidString: "00000000-0000-0000-0000-000000000005")!
+    /// The one sidebar row every Claude is behind, however many there are.
+    static let claudesID = UUID(uuidString: "00000000-0000-0000-0000-000000000006")!
+    static let dictationID = UUID(uuidString: "00000000-0000-0000-0000-000000000007")!
+    static let settingsID = UUID(uuidString: "00000000-0000-0000-0000-000000000008")!
+    static let guideID = UUID(uuidString: "00000000-0000-0000-0000-000000000009")!
+    /// Claude Code outside Claude, which borrows like a Claude and has no profile.
+    static let commandLineID = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
+    /// Claude Code's tokens on this Mac, by account and model.
+    static let analyticsID = UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!
 
     @EnvironmentObject private var store: ShortcutStore
+    @ObservedObject private var pool = Shared.usagePool
+    @ObservedObject private var news = Shared.whatsNew
     @State private var selection: UUID? = ContentView.mainProfileID
     @State private var pendingDeletion: UUID?
     @State private var pendingDeletionIsOpen = false
     @State private var problem: String?
     @State private var problemTitle = L10n.text("The shortcut was deleted")
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The Claude the Claudes row goes back to.
+    @State private var lastClaude = ContentView.mainProfileID
+    /// Whether the sidebar is listing the Claudes rather than the pages.
+    @State private var listsClaudes: Bool
 
     /// Nil in the app, which shows `Shared.artifacts`; the layout suite hands
     /// in sample rows, since the real list is asked of claude.ai.
     private let artifacts: ArtifactCenter?
     private let projects: ProjectCenter?
+    private let tokens: TokenUsageCenter?
 
     init(selection: UUID? = ContentView.mainProfileID, artifacts: ArtifactCenter? = nil,
-         projects: ProjectCenter? = nil) {
+         projects: ProjectCenter? = nil, listsClaudes: Bool = false,
+         tokens: TokenUsageCenter? = nil) {
         _selection = State(initialValue: selection)
+        _listsClaudes = State(initialValue: listsClaudes)
         self.artifacts = artifacts
         self.projects = projects
+        self.tokens = tokens
     }
 
     var body: some View {
@@ -38,10 +64,15 @@ struct ContentView: View {
         // split view: below anything, the split view draws a second titlebar
         // backdrop over the first section of the form.
         NavigationSplitView(columnVisibility: $columns) {
-            sidebar
-                .listStyle(.sidebar)
-                .safeAreaInset(edge: .bottom, spacing: 0) { sidebarFooter }
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+            // Under the list, never laid over it: an inset has no backdrop
+            // of its own here, and a list long enough to scroll showed
+            // through the foot.
+            VStack(spacing: 0) {
+                sidebar
+                    .listStyle(.sidebar)
+                sidebarFooter
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
             VStack(spacing: 0) {
                 UpdateRecoveryNotice()
@@ -78,6 +109,22 @@ struct ContentView: View {
         } message: {
             Text(problem ?? "")
         }
+        .onChange(of: selection) { chosen in
+            if let chosen, showsClaude { lastClaude = chosen }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showPage)) { note in
+            guard let page = note.object as? UUID else { return }
+            listsClaudes = false
+            selection = page
+        }
+        .sheet(item: $news.showing, onDismiss: { news.listClosed() }) { release in
+            WhatsNewView(release: release)
+                .environment(\.controlSurface, ControlSurface.window)
+        }
+        .sheet(isPresented: $news.asking) {
+            DonateView()
+                .environment(\.controlSurface, ControlSurface.window)
+        }
         // Last, so the toolbar and the dialogs hanging off this view are
         // inside it too.
         .environment(\.controlSurface, ControlSurface.window)
@@ -85,28 +132,60 @@ struct ContentView: View {
 
     @ViewBuilder
     private var profileDetail: some View {
-        if selection == Self.mainProfileID {
-            MainProfileDetail()
-        } else if selection == Self.artifactsID {
+        if selection == Self.artifactsID {
             ArtifactsView(center: artifacts ?? Shared.artifacts)
         } else if selection == Self.projectsID {
             ProjectsView(center: projects ?? Shared.projects)
         } else if selection == Self.searchID {
             ChatSearchView(center: projects ?? Shared.projects)
+        } else if selection == Self.accountsID {
+            AccountsView()
+        } else if selection == Self.dictationID {
+            DictationView()
+        } else if selection == Self.settingsID {
+            SettingsView(asPage: true)
+        } else if selection == Self.guideID {
+            GuideView()
+        } else if selection == Self.commandLineID {
+            CommandLineView(showPage: { selection = $0 })
+        } else if selection == Self.analyticsID {
+            TokenUsageView(center: tokens ?? Shared.tokenUsage)
         } else if let selection, let index = store.shortcuts.firstIndex(where: { $0.id == selection }) {
             ShortcutDetail(shortcut: $store.shortcuts[index],
                            requestDelete: { requestDeletion(of: selection) })
                 .id(selection)
         } else {
-            EmptyState(hasShortcuts: !store.shortcuts.isEmpty, add: add)
+            MainProfileDetail()
         }
+    }
+
+    private var showsClaude: Bool {
+        selection == Self.mainProfileID || store.shortcuts.contains { $0.id == selection }
+    }
+
+    /// Among the pages every Claude is one row, so any of them lights it.
+    private var pageSelection: Binding<UUID?> {
+        Binding(get: { showsClaude ? Self.claudesID : selection },
+                set: { chosen in
+                    // A row clicked away from still has its page showing.
+                    guard let chosen else { return }
+                    if chosen == Self.claudesID { listClaudes() } else { selection = chosen }
+                })
+    }
+
+    /// Into the list of Claudes, on the one last looked at.
+    private func listClaudes() {
+        if !showsClaude {
+            selection = store.shortcut(lastClaude) == nil ? Self.mainProfileID : lastClaude
+        }
+        listsClaudes = true
     }
 
     /// A shortcut that was never created holds nothing, so it just goes.
     private func requestDeletion(of id: UUID) {
         guard id != Self.mainProfileID, let shortcut = store.shortcut(id) else { return }
         if store.isDraft(shortcut) {
-            if selection == id { selection = nil }
+            if selection == id { selection = Self.mainProfileID }
             store.shortcuts.removeAll { $0.id == id }
             return
         }
@@ -126,9 +205,10 @@ struct ContentView: View {
             problem = refusal
             return
         }
-        if selection == pendingDeletion { selection = nil }
+        if selection == pendingDeletion { selection = Self.mainProfileID }
         problemTitle = L10n.text("The shortcut was deleted")
         problem = store.delete(pendingDeletion, deletingProfile: alsoProfile)
+        Shared.manualUpdates.shortcutsChanged()
     }
 
     private var deletionMessage: String {
@@ -152,106 +232,129 @@ struct ContentView: View {
         return L10n.format("Delete “%@”?", shortcut.name)
     }
 
+    /// The pages, or the Claudes in a list of their own that the Claudes row
+    /// opens: listed among the pages, ten of them left no room for the pages.
+    @ViewBuilder
     private var sidebar: some View {
-        List(selection: $selection) {
+        if listsClaudes { claudeList } else { pageList }
+    }
+
+    private var pageList: some View {
+        List(selection: pageSelection) {
             Section("Claude") {
-                Label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Claude")
-                        Text("Installed normally")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "house")
-                        .foregroundStyle(.secondary)
-                }
-                .spoken("Claude", value: L10n.text("Installed normally"))
-                .identified("sidebar.\(Graft.mainProfile.lastPathComponent)")
-                .tag(Self.mainProfileID)
-
-                Label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Artifacts")
-                        Text("Every account")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "square.on.square")
-                        .foregroundStyle(.secondary)
-                }
-                .spoken(L10n.text("Artifacts"), value: L10n.text("Every account"))
-                .identified("sidebar.artifacts")
-                .tag(Self.artifactsID)
-
-                Label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Projects")
-                        Text("Every account")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "folder")
-                        .foregroundStyle(.secondary)
-                }
-                .spoken(L10n.text("Projects"), value: L10n.text("Every account"))
-                .identified("sidebar.projects")
-                .tag(Self.projectsID)
-
-                Label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Search Chats")
-                        Text("Every account")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                }
-                .spoken(L10n.text("Search Chats"), value: L10n.text("Every account"))
-                .identified("sidebar.search")
-                .tag(Self.searchID)
-            }
-
-            Section("Shortcuts") {
-                ForEach(store.shortcuts) { shortcut in
+                HStack(spacing: 4) {
                     Label {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(shortcut.name)
-                            Text(shortcut.installedName == nil
-                                 ? L10n.text("Not created yet")
-                                 : store.label(for: shortcut.source))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text("Claudes")
                     } icon: {
-                        Image(systemName: shortcut.source == .own ? "circle" : "link")
+                        Image(systemName: "rectangle.stack")
                             .foregroundStyle(.secondary)
                     }
-                    .spoken(shortcut.name, value: sidebarValue(for: shortcut))
-                    .identified("sidebar.\(shortcut.profileDir.lastPathComponent)")
-                    .tag(shortcut.id)
-                    .contextMenu {
-                        Button(L10n.text(store.isDraft(shortcut) ? "Discard" : "Delete Shortcut…"),
-                               role: .destructive) {
-                            requestDeletion(of: shortcut.id)
-                        }
-                    }
+                    Spacer(minLength: 4)
+                    Text("\(store.shortcuts.count + 1)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.forward")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
+                // The row already lit says nothing when it is clicked again.
+                .contentShape(Rectangle())
+                .onTapGesture(perform: listClaudes)
+                .spoken(L10n.text("Claudes"), value: L10n.text("Every Claude on this Mac"))
+                .accessibilityAction(.default, listClaudes)
+                .identified("sidebar.claudes")
+                .tag(Self.claudesID)
+                page("Claude Code CLI", icon: "terminal", id: "command-line", tag: Self.commandLineID,
+                     value: "Claude Code in a terminal, an editor or T3 Code")
             }
 
-            Button(action: add) {
-                Label("New Shortcut", systemImage: "plus")
-                    .foregroundStyle(.secondary)
+            // One line each under a heading that says it once: a caption on
+            // every row was four lines the shortcuts above had no room for.
+            Section("Every account") {
+                page("Artifacts", icon: "square.on.square", id: "artifacts", tag: Self.artifactsID)
+                page("Projects", icon: "folder", id: "projects", tag: Self.projectsID)
+                page("Search Chats", icon: "magnifyingglass", id: "search", tag: Self.searchID)
+                page("Accounts", icon: "person.2", id: "accounts", tag: Self.accountsID,
+                     value: "Sessions, order and sign-ins")
+                page("Analytics", icon: "chart.bar", id: "analytics", tag: Self.analyticsID,
+                     value: "Tokens and API cost")
             }
-            .buttonStyle(.plain)
-            .identified("sidebar.new-shortcut")
-            .padding(.vertical, 2)
+
+            Section("Claude Graft") {
+                page("Dictation", icon: "mic", id: "dictation", tag: Self.dictationID,
+                     value: "Claude's built-in dictation, in any app")
+                page("Settings", icon: "gearshape", id: "settings", tag: Self.settingsID,
+                     value: "Menu bar, updates and login")
+                page("How to Use Graft", icon: "book", id: "guide", tag: Self.guideID,
+                     value: "A guide in pictures")
+            }
+        }
+    }
+
+    private var claudeList: some View {
+        List(selection: Binding(get: { selection }, set: { if let chosen = $0 { selection = chosen } })) {
+            Section {
+                claudeRow("Claude", preset: .original, value: L10n.text("Installed normally"),
+                          profile: Graft.mainProfile)
+                    .tag(Self.mainProfileID)
+                ForEach(store.shortcuts) { shortcut in
+                    claudeRow(shortcut.name, preset: shortcut.iconPreset, value: sidebarValue(for: shortcut),
+                              profile: shortcut.profileDir)
+                        .tag(shortcut.id)
+                        .contextMenu {
+                            Button(L10n.text(store.isDraft(shortcut) ? "Discard" : "Delete Shortcut…"),
+                                   role: .destructive) {
+                                requestDeletion(of: shortcut.id)
+                            }
+                        }
+                }
+                Button(action: add) {
+                    Label("New Shortcut", systemImage: "plus")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .identified("sidebar.new-shortcut")
+            } header: {
+                // The heading is the way back: a row of its own for it was
+                // the row ten Claudes had no room for in Russian.
+                Button { listsClaudes = false } label: {
+                    Label("All Pages", systemImage: "chevron.backward")
+                }
+                .buttonStyle(.plain)
+                .identified("sidebar.back")
+            }
         }
         .onDeleteCommand { if let selection { requestDeletion(of: selection) } }
+    }
+
+    /// One line to a Claude, so ten fit without scrolling; what its second
+    /// line used to say is its tooltip and what is read out.
+    private func claudeRow(_ name: String, preset: Shortcut.IconPreset, value: String, profile: URL) -> some View {
+        Label {
+            Text(name).lineLimit(1)
+        } icon: {
+            if let image = FrontIcon.image(for: preset) {
+                Image(nsImage: image).resizable().frame(width: 16, height: 16)
+            } else {
+                Image(systemName: "app.dashed").foregroundStyle(.secondary)
+            }
+        }
+        .help(value)
+        .spoken(name, value: value)
+        .identified("sidebar.\(profile.lastPathComponent)")
+    }
+
+    private func page(_ title: String, icon: String, id: String, tag: UUID,
+                      value: String = "Every account") -> some View {
+        Label {
+            Text(L10n.text(title))
+        } icon: {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+        }
+        .spoken(L10n.text(title), value: L10n.text(value))
+        .identified("sidebar.\(id)")
+        .tag(tag)
     }
 
     /// The foot of the sidebar. There is no About panel and no preferences
@@ -317,33 +420,6 @@ struct ContentView: View {
         shortcut.iconPreset = Shortcut.IconPreset.next(besides: Shared.usagePool.coloursInUse)
         store.shortcuts.append(shortcut)
         selection = shortcut.id
-    }
-}
-
-private struct EmptyState: View {
-    let hasShortcuts: Bool
-    let add: () -> Void
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "square.on.square.dashed")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            Text(L10n.text(hasShortcuts ? "Select a shortcut" : "No shortcuts yet"))
-                .font(.title3)
-                .accessibilityAddTraits(.isHeader)
-            Text("Each shortcut opens Claude on its own account with its own chats,\nand can borrow another account's Claude Code chats if you choose.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if !hasShortcuts {
-                Button("New Shortcut", action: add)
-                    .identified("empty.new-shortcut")
-                    .padding(.top, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
+        listsClaudes = true
     }
 }

@@ -24,7 +24,9 @@ struct ArtifactsView: View {
     static let note = L10n.text("""
         Graft signs in to claude.ai once for each account, in a window of its own, \
         and keeps that sign-in in a web store of its own for that account. One \
-        sign-in serves Artifacts, Projects and Search Chats alike. It is used \
+        sign-in serves Artifacts, Projects and Search Chats alike, and tells the \
+        menu bar the usage of the same account where it is signed in under \
+        Shared usage. It is used \
         only by claude.ai's own pages and is never read by Graft or sent \
         anywhere else. Signing out deletes it.
 
@@ -222,17 +224,27 @@ struct AccountChip: View {
                 .accessibilityHidden(true)
             Menu {
                 if let email = account.email, email != name { Text(email) }
+                // Only an address in more than one: claude.ai sends a sign-in
+                // straight back, with no moment to say which was meant.
+                if let organizations = account.organizations, organizations.count > 1 {
+                    Picker("Organization", selection: Binding(
+                        get: { account.org ?? "" },
+                        set: { center.chooseOrganization($0, for: account.id) })) {
+                        ForEach(organizations) { Text($0.name).tag($0.id) }
+                    }
+                    .pickerStyle(.inline)
+                }
                 Button("Sign In Again…") { center.signInAgain(account.id) }
                 Divider()
                 Button("Sign Out", role: .destructive) { center.signOut(account.id) }
             } label: {
-                Text(name).lineLimit(1)
+                Text([name, account.organizationName].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help(help(state))
             .accessibilityLabel(name)
-            .accessibilityValue(help(state))
+            .accessibilityValue([account.organizationName, help(state)].compactMap { $0 }.joined(separator: ", "))
             .identified("\(scope).account.\(account.id.uuidString.prefix(8))")
         }
     }

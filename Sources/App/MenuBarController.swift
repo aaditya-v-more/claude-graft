@@ -20,11 +20,16 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private var spokenTitle = ""
     /// The conversation on screen, running across the bar.
     private var newChat: UsagePoolController.Chat?
+    /// A choice waiting for the next conversation in the Claude in front,
+    /// which the bar names in place of the conversation on screen.
+    private var nextChat: PoolNext?
+    /// What the text is about: a conversation's session, or a choice waiting.
+    private var tickerSubject: String?
     private var tickerText: String?
     /// What the text would say, drawn or not, so a conversation whose text
     /// gave way still has its account kept current for the spoken title.
     private var tickerWords: String?
-    /// The conversation whose text was taken out of the bar for lack of room.
+    /// What the text was about when it was taken out for lack of room.
     private var tickerRefused: String?
     /// When the text began to move, kept across the pictures one
     /// conversation is shown with, so new words carry on where the old ones
@@ -111,7 +116,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
-        // A right click moves the conversation on screen.
+        // A right click moves the conversation on screen, or picks where the
+        // next one starts.
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.imagePosition = .imageLeading
         item.button?.image = NSImage(systemSymbolName: StatusSymbol.idle,
@@ -128,6 +134,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // Forgotten with the item, or the item put back would find the same
         // conversation already named and never show its text again.
         newChat = nil
+        nextChat = nil
+        tickerSubject = nil
         tickerText = nil
         tickerWords = nil
         tickerRefused = nil
@@ -138,9 +146,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         item = nil
     }
 
-    /// The five-hour figure for whichever Claude is open, or its week if it has
-    /// no five-hour limit, with the rest behind the tooltip. With the Claude in
-    /// front shown, the figure is that one's.
+    /// The five-hour figure for whichever account is being spent, or its week
+    /// if it has no five-hour limit, with the rest behind the tooltip. With the
+    /// Claude in front shown, the figure is that of the account answering the
+    /// conversation on its screen, which is its own until it draws on another.
     private func updateTitle() {
         guard let button = item?.button else { return }
         let updates = Shared.claudeUpdates
@@ -158,8 +167,19 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         let wanted = settings.showFrontIcon || settings.showFrontName
         let named = usage.statusEntry(front: wanted ? Shared.frontmost.profile : nil)
             .flatMap { $0.named ? $0.entry : nil }
+        let pool = Shared.usagePool
+        // The conversation the bar names, so the lit account, the figure and
+        // the words beside them are always about the same one: the one on
+        // screen, or the next while an account waits for it.
+        let members = named.map { pool.members(of: $0.key) } ?? []
+        let waiting = named.flatMap { pool.nextConversation(in: $0.key)?.chosen }
+        let answering = waiting ?? named.flatMap { entry in
+            UsagePoolController.answering(
+                pool.current(front: Shared.frontmost.profile).flatMap { $0.claude == entry.key ? $0 : nil },
+                among: members, account: pool.accountUuid(of:))
+        }
         var icon = named.flatMap { settings.showFrontIcon ? FrontIcon.image(for: preset(of: $0)) : nil }
-        let drawing = icon == nil ? nil : named.flatMap(poolInFront)
+        let drawing = icon == nil ? nil : poolInFront(members, answering: answering, waiting: waiting != nil)
         if let drawing { icon = drawing.strip }
         let tag = named.flatMap {
             settings.showFrontName ? FrontTag.image(name: $0.name, preset: preset(of: $0)) : nil
@@ -172,7 +192,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // update keeps its symbol: that is news the front Claude cannot carry.
         let symbol = alert ?? (front == nil ? StatusSymbol.idle : nil)
         button.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: "Claude Graft") }
-        let headline = front ?? usage.statusEntry(front: nil)?.entry
+        // Beside a Claude drawing on another account, its own figure read as
+        // the one being spent while the other account's ran down unseen.
+        let headline = front.map { answering.flatMap(pool.entry(of:)) ?? $0 }
+            ?? usage.statusEntry(front: nil, besides: pool.accountsWeighed())?.entry
         let figures = headline?.currentUsage
         parts = front != nil || figures != nil ? (icon, tag, figures?.headline) : nil
         // Pictures in a title read out as nothing, so the words go alongside:
@@ -181,7 +204,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         let spoken = headline.flatMap { entry in
             figures.map { FrontTitle.spoken(entry.name, $0) }
         } ?? front?.name
-        spokenTitle = [spoken, drawing?.spoken, updateTip].compactMap { $0 }.joined(separator: ". ")
+        let borrowed = front.flatMap { $0.id != headline?.id && figures != nil ? $0.name : nil }
+        spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip].compactMap { $0 }.joined(separator: ". ")
         applyTitle()
         guard let headline, let figures else {
             button.toolTip = updateTip ?? L10n.text("No usage reported yet")
@@ -190,8 +214,15 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         var lines = [FrontTitle.tooltipLine(headline.name, figures)]
         if headline.isRunning { lines[0] += L10n.text(" — open now") }
-        for entry in usage.entries where entry.id != headline.id {
+        // An account that is also a Claude here is one allowance, said once.
+        let twin = headline.account.flatMap(pool.claude(sameAccountAs:))
+        for entry in usage.entries where entry.id != headline.id && entry.key != twin {
             guard let other = entry.usage else { continue }
+            lines.append(FrontTitle.tooltipLine(entry.name, other))
+        }
+        for account in pool.accountsAlone where account.id != headline.id {
+            guard let entry = pool.entry(forAccount: account.id), let other = entry.usage
+            else { continue }
             lines.append(FrontTitle.tooltipLine(entry.name, other))
         }
         if let updateTip { lines.append(updateTip) }
@@ -226,7 +257,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             button.title = ""
         }
         let chat = newChat.map { NewChatTicker.spoken(title: $0.title, account: answering($0)) }
-        button.setAccessibilityTitle([spokenTitle, chat].compactMap { $0 }.filter { !$0.isEmpty }
+        let next = nextChat.map { NewChatTicker.spokenNext(Shared.usagePool.name(of: $0.to)) }
+        button.setAccessibilityTitle([spokenTitle, next, chat].compactMap { $0 }.filter { !$0.isEmpty }
             .joined(separator: ". "))
     }
 
@@ -246,12 +278,18 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func showNewChat() {
-        let chat = item == nil ? nil : Shared.usagePool.current(front: Shared.frontmost.profile)
-        let words = chat.map { NewChatTicker.text(title: $0.title, account: answering($0)) }
-        guard chat?.id != newChat?.id || words != tickerWords else { return }
-        let text = chat?.id == tickerRefused ? nil : words
+        let pool = Shared.usagePool
+        let chat = item == nil ? nil : pool.current(front: Shared.frontmost.profile)
+        // Whoever has just chosen where the next conversation goes is about
+        // to leave this one, and the bar says what they chose.
+        let next = item == nil ? nil : pool.claudeKey(for: Shared.frontmost.profile).flatMap { pool.next(in: $0) }
+        let words = next.map { NewChatTicker.next(pool.name(of: $0.to)) }
+            ?? chat.map { NewChatTicker.text(title: $0.title, account: answering($0)) }
+        let subject = next.map { "next." + $0.id } ?? chat?.id
+        guard chat?.id != newChat?.id || subject != tickerSubject || words != tickerWords else { return }
+        let text = subject == tickerRefused ? nil : words
+        if subject != tickerSubject { tickerStarted = nil }
         if chat?.id != newChat?.id {
-            tickerStarted = nil
             // Which conversation the bar names, by the start of its id and never
             // its title, so a run can be checked against what was on screen.
             Diagnostics.note("menu.chat", ["session": chat.map { String($0.id.prefix(8)) } ?? "none",
@@ -262,10 +300,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // not one the text pushed there.
         let wasShowing = text != nil && text != tickerText && isShowing
         newChat = chat
+        nextChat = next
+        tickerSubject = subject
         tickerWords = words
         tickerText = text
         applyTitle()
-        if wasShowing, let id = chat?.id { keepReachable(id) }
+        if wasShowing, let subject { keepReachable(subject) }
     }
 
     /// The text makes the item wider, and a bar with no room for the wider
@@ -274,24 +314,42 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     /// for the two minutes the text ran and came back when it went, so the
     /// count, the dropdown and the right click went with it. A figure that can
     /// be reached matters more than the text, so the text gives way for that
-    /// conversation; its words stay in the item's spoken title, and the right
-    /// click still moves it.
-    private func keepReachable(_ id: String) {
+    /// conversation, or that choice; its words stay in the item's spoken
+    /// title, and the right click still offers the same choices.
+    private func keepReachable(_ subject: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self, self.newChat?.id == id, self.tickerText != nil, !self.isShowing
+            guard let self, self.tickerSubject == subject, self.tickerText != nil, !self.isShowing
             else { return }
-            self.tickerRefused = id
+            self.tickerRefused = subject
             self.tickerText = nil
             self.applyTitle()
             Diagnostics.note("menu.ticker withdrawn", ["reason": "no room in the menu bar"])
         }
     }
 
-    /// The same choices as the conversation's row in the dropdown, reached
-    /// without opening it.
-    private func showNewChatMenu(_ chat: UsagePoolController.Chat, from button: NSStatusBarButton) {
+    /// The conversation on screen, with the same choices as its row in the
+    /// dropdown, and where the next conversation in the Claude in front
+    /// starts, both reached without opening the dropdown. Nil when there is
+    /// neither, and the right click opens the dropdown as a left one does.
+    private func rightClickMenu() -> NSMenu? {
         let pool = Shared.usagePool
+        let profile = Shared.frontmost.profile
+        // Read afresh: the bar keeps its copy while its words stay the same,
+        // and choosing the account already answering changes no words.
+        let chat = pool.current(front: profile)
+        let next = pool.nextConversation(in: pool.claudeKey(for: profile))
+        guard chat != nil || next != nil else { return nil }
         let menu = NSMenu()
+        if let chat { addChoices(for: chat, to: menu) }
+        if let next {
+            if chat != nil { menu.addItem(.separator()) }
+            addChoices(for: next, to: menu)
+        }
+        return menu
+    }
+
+    private func addChoices(for chat: UsagePoolController.Chat, to menu: NSMenu) {
+        let pool = Shared.usagePool
         let heading = NSMenuItem(title: chat.title ?? L10n.text("New chat"), action: nil, keyEquivalent: "")
         heading.isEnabled = false
         menu.addItem(heading)
@@ -312,10 +370,46 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             entry.setAccessibilityIdentifier("new-chat.account.\(choice)")
             menu.addItem(entry)
         }
-        // Lent to the item for this one click, so macOS places it as it places
-        // any menu-bar menu. Popped up at a point in the button instead, it
-        // opened with its top above the screen and the conversation's title
-        // hidden behind a scroll arrow.
+    }
+
+    /// For the one conversation begun next; Automatic takes the choice back.
+    private func addChoices(for next: UsagePoolController.NextConversation, to menu: NSMenu) {
+        let pool = Shared.usagePool
+        let heading = NSMenuItem(title: L10n.text("Start the next conversation in"), action: nil,
+                                 keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(heading)
+        if let until = next.until {
+            let note = NSMenuItem(title: L10n.format("Until %@", until.formatted(date: .omitted, time: .shortened)),
+                                  action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(note)
+        }
+        menu.addItem(.separator())
+        let automatic = NSMenuItem(title: L10n.text("Automatic"), action: #selector(chooseNext(_:)),
+                                   keyEquivalent: "")
+        automatic.target = self
+        automatic.representedObject = [next.claude, ""]
+        automatic.state = next.chosen == nil ? .on : .off
+        automatic.setAccessibilityIdentifier("next-chat.automatic")
+        menu.addItem(automatic)
+        menu.addItem(.separator())
+        for choice in next.choices {
+            let entry = NSMenuItem(title: pool.roomTitle(of: choice), action: #selector(chooseNext(_:)),
+                                   keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = [next.claude, choice]
+            entry.state = next.chosen == choice ? .on : .off
+            entry.setAccessibilityIdentifier("next-chat.account.\(choice)")
+            menu.addItem(entry)
+        }
+    }
+
+    /// Lent to the item for this one click, so macOS places it as it places
+    /// any menu-bar menu. Popped up at a point in the button instead, it
+    /// opened with its top above the screen and the conversation's title
+    /// hidden behind a scroll arrow.
+    private func showMenu(_ menu: NSMenu, from button: NSStatusBarButton) {
         item?.menu = menu
         button.performClick(nil)
         item?.menu = nil
@@ -326,25 +420,22 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         Shared.usagePool.assign(pair[0], to: pair[1].isEmpty ? nil : pair[1])
     }
 
+    @objc private func chooseNext(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+        Shared.usagePool.startNext(in: pair[0], on: pair[1].isEmpty ? nil : pair[1])
+    }
+
     /// The accounts a Claude in front draws on, as one picture, with the one
-    /// answering the conversation on screen lit. Nil for a Claude that draws
-    /// on nobody, which keeps its single icon.
-    private func poolInFront(_ entry: UsageMonitor.Entry) -> (strip: NSImage, spoken: String)? {
+    /// answering the conversation on screen lit, or the one waiting for the
+    /// next. Nil for a Claude that draws on nobody, which keeps its single icon.
+    private func poolInFront(_ members: [String], answering: String?,
+                             waiting: Bool = false) -> (strip: NSImage, spoken: String)? {
         let pool = Shared.usagePool
-        let claude = entry.shortcut?.uuidString ?? UsagePoolController.mainKey
-        let members = pool.members(of: claude)
         guard members.count > 1 else { return nil }
-        // The conversation the bar names, so the lit account and the words
-        // beside it are always about the same one.
-        let chat = pool.current(front: Shared.frontmost.profile).flatMap { $0.claude == claude ? $0 : nil }
-        let answering = chat.flatMap(UsagePoolController.answeringKey)
-        // Matched by account, since the relay may name an account by a
-        // different one of its names than the list does.
-        let lit = answering.flatMap { key in
-            members.firstIndex { $0 == key || (pool.accountUuid(of: $0).map { $0 == pool.accountUuid(of: key) } ?? false) }
-        }
+        let lit = answering.flatMap(members.firstIndex(of:))
         guard let strip = PoolStrip.image(members.map(pool.preset(of:)), lit: lit) else { return nil }
-        let spoken = lit.map { L10n.format("Answering now: %@", pool.name(of: members[$0])) }
+        // A waiting account answers nothing yet; the text's words name it.
+        let spoken = lit.flatMap { waiting ? nil : L10n.format("Answering now: %@", pool.name(of: members[$0])) }
             ?? L10n.format("Drawing on %@", members.map(pool.name(of:)).joined(separator: ", "))
         return (strip, spoken)
     }
@@ -359,9 +450,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     @objc private func togglePopover() {
         if let event = NSApp.currentEvent, event.type == .rightMouseUp,
-           let chat = newChat, let button = item?.button {
+           let menu = rightClickMenu(), let button = item?.button {
             popover.performClose(nil)
-            showNewChatMenu(chat, from: button)
+            showMenu(menu, from: button)
             return
         }
         if popover.isShown { popover.performClose(nil); return }

@@ -18,6 +18,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
+    "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Shared/PoolHTTP.swift" \
     "$ROOT/Sources/App/Model.swift" \
     "$ROOT/Sources/App/ChatConflict.swift" \
@@ -25,8 +26,12 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/App/ProfileOpener.swift" \
     "$ROOT/Sources/App/Settings.swift" \
     "$ROOT/Sources/App/UsageAPI.swift" \
+    "$ROOT/Sources/App/WebUsage.swift" \
     "$ROOT/Sources/App/SessionStarter.swift" \
+    "$ROOT/Sources/App/AutoSessions.swift" \
+    "$ROOT/Sources/App/WhatsNew.swift" \
     "$ROOT/Sources/App/ClaudeCredentials.swift" \
+    "$ROOT/Sources/App/CommandLineLogin.swift" \
     "$ROOT/Sources/App/UsageMonitor.swift" \
     "$ROOT/Sources/App/UpdateRecovery.swift" \
     "$ROOT/Sources/App/ClaudeUpdateFlow.swift" \
@@ -38,6 +43,9 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/App/Artifacts.swift" \
     "$ROOT/Sources/App/Projects.swift" \
     "$ROOT/Sources/App/Links.swift" \
+    "$ROOT/Sources/App/Dictation.swift" \
+    "$ROOT/Sources/App/DictationHistory.swift" \
+    "$ROOT/Sources/App/TokenUsage.swift" \
     "$ROOT/Tests/main.swift" \
     -o "$BUILD/tests"
 
@@ -53,6 +61,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
+    "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Launcher/main.swift" \
     -o "$BUILD/graft-launch"
 

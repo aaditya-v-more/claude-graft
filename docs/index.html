@@ -3,28 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Claude Graft — run multiple Claude accounts on Mac or Windows</title>
-<meta name="description" content="Run multiple Claude Desktop accounts at once on Mac or Windows. When one hits its usage limit, Claude Code carries on with another's. Free and open source.">
+<title>Claude Graft | Run multiple Claude accounts on Mac and Windows</title>
+<meta name="description" content="Run multiple Claude Desktop accounts on macOS and Windows. When one hits its usage limit, Claude Code continues with another account. Free and open source.">
 <meta name="robots" content="max-image-preview:large">
 <link rel="canonical" href="https://graft.aadityamore.com/">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#12100d" media="(prefers-color-scheme: dark)">
-<meta property="og:title" content="Claude Graft — run multiple Claude accounts on Mac or Windows">
-<meta property="og:description" content="1× is less but 5× is too much. Run multiple Claude accounts at once on Mac or Windows, and let Claude Code carry on with another's usage when one hits its limit.">
+<meta property="og:title" content="Claude Graft | Run multiple Claude accounts on Mac and Windows">
+<meta property="og:description" content="Run multiple Claude Desktop accounts on macOS and Windows. When one hits its usage limit, Claude Code continues with another account. Free and open source.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://graft.aadityamore.com/">
 <meta property="og:image" content="https://graft.aadityamore.com/images/00-shared-usage.png">
-<meta property="og:image:width" content="1640">
-<meta property="og:image:height" content="1120">
-<meta property="og:image:alt" content="Claude Graft's window, with a Claude drawing on Claude 2 and another account under Shared usage">
+<meta property="og:image:width" content="820">
+<meta property="og:image:height" content="560">
+<meta property="og:image:alt" content="Claude Graft on macOS showing three Claude accounts and their shared usage">
 <meta property="og:site_name" content="Claude Graft">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Claude Graft — run multiple Claude accounts on Mac or Windows">
-<meta name="twitter:description" content="1× is less but 5× is too much. Run multiple Claude accounts at once on Mac or Windows, and let Claude Code carry on with another's usage when one hits its limit.">
+<meta name="twitter:title" content="Claude Graft | Run multiple Claude accounts on Mac and Windows">
+<meta name="twitter:description" content="Run multiple Claude Desktop accounts on macOS and Windows. When one hits its usage limit, Claude Code continues with another account. Free and open source.">
 <meta name="twitter:image" content="https://graft.aadityamore.com/images/00-shared-usage.png">
-<meta name="twitter:image:alt" content="Claude Graft's window, with a Claude drawing on Claude 2 and another account under Shared usage">
+<meta name="twitter:image:alt" content="Claude Graft on macOS showing three Claude accounts and their shared usage">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -50,14 +50,19 @@
       "featureList": [
         "Run multiple Claude Desktop accounts at the same time, each signed in on a profile of its own",
         "Share usage, so Claude Code carries on with another account when one hits its limit",
-        "Every account's five-hour and weekly usage in the menu bar",
-        "Artifacts, projects and chats from every account in one place"
+        "See each account's five-hour and weekly usage in the Mac menu bar or the Windows taskbar flyout",
+        "Open each account's five-hour window automatically on the Mac, as soon as the last one closes or at set times of day",
+        "Artifacts, projects and chats from every account in one place",
+        "Use the high-quality dictation built into Claude Desktop outside Claude, in any app on the Mac: hold a key, speak, and the words are typed where the cursor is"
       ],
       "screenshot": [
         "https://graft.aadityamore.com/images/00-shared-usage.png",
         "https://graft.aadityamore.com/images/03-dropdown.png"
       ],
-      "downloadUrl": "https://github.com/aaditya-v-more/claude-graft/releases/latest",
+      "downloadUrl": [
+        "https://github.com/aaditya-v-more/claude-graft/releases/download/v2.3.0/ClaudeGraft-2.3.0.dmg",
+        "https://github.com/aaditya-v-more/claude-graft/releases/download/v2.2.0/ClaudeGraftApp-win-Setup.exe"
+      ],
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -86,12 +91,17 @@
         },
         {
           "@type": "Question",
+          "name": "Can Claude Graft start my five-hour window for me?",
+          "acceptedAnswer": { "@type": "Answer", "text": "On Mac, yes. Turn on Auto-start for an account and its next five-hour window opens as soon as the last one closes. Under Accounts you can give it times of day instead, and a window opens at each of them. Start Session opens one whenever you like." }
+        },
+        {
+          "@type": "Question",
           "name": "Does it share usage for chats too, or only Claude Code?",
           "acceptedAnswer": { "@type": "Answer", "text": "Only Claude Code inside Claude Desktop. The Chat tab is never shared, and your chats, files, artifacts and connectors stay with each Claude's own account. Only the model's answers come from the other one." }
         },
         {
           "@type": "Question",
-          "name": "Is this the same as duplicating Claude.app?",
+          "name": "Do I need to install a separate copy of Claude Desktop for every account?",
           "acceptedAnswer": { "@type": "Answer", "text": "No copy is made. Every shortcut opens the Claude Desktop you already have on a profile of its own, so every account stays on the current version and one update reaches them all. Each shortcut carries its own launcher and opens whether or not Graft is running." }
         },
         {
@@ -106,8 +116,8 @@
         },
         {
           "@type": "Question",
-          "name": "What does it need?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Install Claude Desktop first. Graft runs on macOS 13 or later (Intel or Apple silicon) and Windows (x64). On Mac, sharing usage needs macOS 15 or later." }
+          "name": "How do I install Claude Graft on Mac or Windows?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Install Claude Desktop first. On Windows (x64), run ClaudeGraftApp-win-Setup.exe and open Claude Graft from Start. On Mac, use the disk image or Homebrew. The Mac app requires macOS 13 or later, and shared usage on Mac requires macOS 15 or later." }
         },
         {
           "@type": "Question",
@@ -291,19 +301,20 @@ p:last-child { margin-bottom: 0; }
 }
 .nav.scrolled { border-bottom-color: var(--line); }
 .nav-in { display: flex; align-items: center; gap: 1.5rem; height: 60px; }
-.brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--ink); text-decoration: none; font-weight: 650; letter-spacing: -.015em; }
+.brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--ink); text-decoration: none; font-weight: 650; letter-spacing: -.015em; white-space: nowrap; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; }
 .nav-links { display: flex; gap: .2rem; margin-left: auto; }
 .nav-links a {
   color: var(--ink-soft); text-decoration: none; font-size: .92rem; font-weight: 520;
-  padding: .45rem .7rem; border-radius: 9px; transition: color .15s, background-color .15s;
+  padding: .45rem .7rem; border-radius: 9px; transition: color .15s, background-color .15s; white-space: nowrap;
 }
 .nav-links a:hover { color: var(--ink); background: var(--bg-deep); }
 .nav-cta { display: flex; align-items: center; gap: .5rem; }
 .gh { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 10px; color: var(--ink-soft); transition: color .15s, background-color .15s; }
 .gh:hover { color: var(--ink); background: var(--bg-deep); }
 .gh svg { width: 20px; height: 20px; fill: currentColor; }
-@media (max-width: 880px) { .nav-links { display: none; } .nav-cta { margin-left: auto; } }
+/* The bar needs about 1,025px for every link on one line. */
+@media (max-width: 1080px) { .nav-links { display: none; } .nav-cta { margin-left: auto; } }
 
 /* ---------- hero ---------- */
 .hero { position: relative; padding: clamp(2.2rem, 5vw, 3.6rem) 0 clamp(3.5rem, 8vw, 6.5rem); overflow: hidden; }
@@ -421,7 +432,7 @@ p:last-child { margin-bottom: 0; }
 }
 .scene .win img { display: block; width: 100%; height: auto; }
 .scene .pop {
-  position: absolute; top: calc(25 * var(--u)); right: calc(118 * var(--u)); width: calc(346 * var(--u));
+  position: absolute; top: calc(25 * var(--u)); right: calc(118 * var(--u)); width: calc(320 * var(--u));
   filter: drop-shadow(0 calc(18 * var(--u)) calc(30 * var(--u)) rgba(0, 0, 0, .5));
   transition: left .25s ease;
 }
@@ -619,7 +630,7 @@ section.sec { padding: clamp(4.5rem, 10vw, 8rem) 0; position: relative; }
 }
 .point .pi svg.i { width: 20px; height: 20px; }
 .point p { color: var(--ink-soft); font-size: .97rem; }
-.drop-shot { position: relative; justify-self: center; width: min(100%, 346px); }
+.drop-shot { position: relative; justify-self: center; width: min(100%, 320px); }
 .drop-shot img { display: block; width: 100%; filter: drop-shadow(0 30px 50px rgba(0, 0, 0, .6)); }
 .drop-shot figcaption { margin-top: 1rem; text-align: center; color: var(--ink-faint); font-size: .88rem; }
 
@@ -731,6 +742,7 @@ code.inline { font: .86em/1.4 var(--mono); background: var(--bg-deep); border: 1
 }
 .install .lead { margin-inline: auto; font-size: 1.05rem; }
 .steps { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: .9rem; max-width: 40rem; margin: 2rem auto 0; }
+.steps p { max-width: 34rem; color: var(--ink-soft); }
 .steps .cmd { width: 100%; text-align: left; }
 .or { display: flex; align-items: center; gap: .8rem; width: 100%; color: var(--ink-faint); font-size: .85rem; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -835,7 +847,6 @@ html.js .reveal.in { opacity: 1; transform: none; }
   <symbol id="i-ring" viewBox="0 0 24 24"><rect x="2.8" y="7.2" width="9.6" height="9.6" rx="2.8"/><rect x="15" y="9" width="6.2" height="6.2" rx="1.8"/></symbol>
   <symbol id="i-marquee" viewBox="0 0 24 24"><path d="M3.5 9h11M3.5 15h17M17.5 6.5 20.5 9l-3 2.5"/></symbol>
   <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.4"/><path d="M5 9v8.6A2 2 0 0 0 7 19.5h10a2 2 0 0 0 2-1.9V9M10 12.5h4"/></symbol>
-  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.2 2.3 6 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.5 5.9-2.3 6.5-6.5Z"/><path d="M18.5 15.5c.2 1.6.9 2.3 2.5 2.5-1.6.2-2.3.9-2.5 2.5-.2-1.6-.9-2.3-2.5-2.5 1.6-.2 2.3-.9 2.5-2.5Z"/></symbol>
   <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 7.5-5 4.5 5 4.5M15.5 7.5l5 4.5-5 4.5M13.5 5l-3 14"/></symbol>
   <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.6 9.2a13.5 13.5 0 0 1 18.8 0M5.7 12.4a9 9 0 0 1 12.6 0M8.8 15.6a4.6 4.6 0 0 1 6.4 0"/><circle cx="12" cy="18.6" r="1.1"/></symbol>
@@ -848,9 +859,11 @@ html.js .reveal.in { opacity: 1; transform: none; }
     <a class="brand" href="#top"><img src="assets/icon.png" width="28" height="28" alt=""><span>Claude Graft</span></a>
     <nav class="nav-links" aria-label="Sections">
       <a href="#shared">Shared usage</a>
-      <a href="#menu-bar">Menu bar</a>
+      <a href="#menu-bar">Usage display</a>
+      <a href="#accounts">Accounts</a>
       <a href="#claudes">Shortcuts</a>
       <a href="#everything">Artifacts</a>
+      <a href="#dictation">Dictation</a>
       <a href="#safe">Safety</a>
     </nav>
     <div class="nav-cta">
@@ -866,8 +879,8 @@ html.js .reveal.in { opacity: 1; transform: none; }
 
 <section class="hero" id="top">
   <div class="wrap hero-copy">
-    <a class="pill" href="#shared"><span class="tag">New in 2.0</span><span class="txt">Claude Code carries on when an account runs out</span><svg class="i"><use href="#i-arrow"/></svg></a>
-    <h1><b>Claude Graft:</b> run multiple Claude accounts on Mac or Windows</h1>
+    <a class="pill" href="#dictation"><span class="tag">New in 2.3</span><span class="txt">Claude's own dictation, in any app on your Mac</span><svg class="i"><use href="#i-arrow"/></svg></a>
+    <h1><b>Claude Graft:</b> run multiple Claude accounts on Mac and Windows</h1>
     <p class="display">1× is less but 5× is <em>too&nbsp;much.</em></p>
     <p class="aside">Or 20× is less, lol.</p>
     <p class="lead">One Claude login is never quite the right amount. <strong>Claude Graft</strong> runs
@@ -875,10 +888,10 @@ html.js .reveal.in { opacity: 1; transform: none; }
     so switching never means signing out. And they share their usage: when one hits its limit, Claude
     Code carries on with another's.</p>
     <div class="cta">
-      <a class="btn btn-primary" data-dmg href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.0.1/ClaudeGraft-2.0.1.dmg">
+      <a class="btn btn-primary" data-dmg href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.3.0/ClaudeGraft-2.3.0.dmg">
         <svg class="i"><use href="#i-download"/></svg> Download for Mac
       </a>
-      <a class="btn btn-primary" data-windows href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.1.1/ClaudeGraftApp-win-Setup.exe">
+      <a class="btn btn-primary" href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.2.0/ClaudeGraftApp-win-Setup.exe">
         <svg class="i"><use href="#i-download"/></svg> Download for Windows
       </a>
       <div class="cmd">
@@ -890,7 +903,6 @@ html.js .reveal.in { opacity: 1; transform: none; }
       </div>
     </div>
     <p class="meta">
-      <span><svg class="i"><use href="#i-sparkle"/></svg><span>Mac version <span data-version>2.0.1</span></span></span>
       <span><svg class="i"><use href="#i-cpu"/></svg>macOS 13+ · Windows (x64)</span>
       <span><svg class="i"><use href="#i-code"/></svg>Free and open source</span>
     </p>
@@ -916,9 +928,9 @@ html.js .reveal.in { opacity: 1; transform: none; }
         </div>
       </div>
       <picture class="win">
-        <img src="shots/claude-dark.webp" width="1640" height="1120" alt="Claude Graft's window, with a Claude drawing on Claude 2 and another account under Shared usage" fetchpriority="high">
+        <img src="shots/claude-dark.webp" width="820" height="560" alt="Claude Graft's window as it opens, with its pages in the sidebar and a Claude drawing on Claude 2 and another account under Shared usage" fetchpriority="high">
       </picture>
-      <div class="pop" data-pop><img src="shots/dropdown.webp" width="692" height="1242" alt="Claude Graft's menu bar dropdown, with each account's five-hour and weekly usage"></div>
+      <div class="pop" data-pop><img src="shots/dropdown.webp" width="320" height="484" alt="Claude Graft's menu bar dropdown listed by Claude, with each account's five-hour, weekly and Fable usage and an Auto-start switch"></div>
       <div class="mini-dock" aria-hidden="true">
         <span class="on"><img src="assets/presets/original.webp" alt=""></span>
         <span class="on"><img src="assets/presets/blue.webp" alt=""></span>
@@ -979,17 +991,17 @@ html.js .reveal.in { opacity: 1; transform: none; }
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-gauge"/></svg></span>
         <h3>Picks the account with room</h3>
-        <p>One under 98% of its five hours and 99% of its week, and the soonest weekly reset first.</p>
+        <p>The first in your order that is under 98% of its five hours and 99% of its week. Left alone, the soonest weekly reset goes first.</p>
       </div>
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-pin"/></svg></span>
         <h3>Keeps a conversation where it is</h3>
-        <p>A conversation stays with the account answering it while its cache lives, so nothing cached is spent twice.</p>
+        <p>A conversation stays on the account it started on until that account runs out, so it keeps its cache and reasoning from turn to turn.</p>
       </div>
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-hand"/></svg></span>
         <h3>Lets you choose</h3>
-        <p>Pick the account for any conversation from the menu bar. Your choice holds until it has been quiet for a day.</p>
+        <p>Pick the account for a conversation from the Mac menu bar or Windows flyout. Your choice holds until the conversation has been quiet for a day.</p>
       </div>
       <div class="fact reveal">
         <span class="n"><svg class="i"><use href="#i-layers"/></svg></span>
@@ -1004,11 +1016,10 @@ html.js .reveal.in { opacity: 1; transform: none; }
 <section class="sec dark" id="menu-bar">
   <div class="wrap">
     <div class="head center reveal">
-      <p class="kicker">Usage in the menu bar</p>
+      <p class="kicker">Usage at a glance</p>
       <h2>Always know <em>who's answering.</em></h2>
-      <p class="lead">Graft's item shows the Claude in front and its account's usage. While it shares,
-      every account it draws on sits beside it, the one answering ringed in red, and the conversation on
-      screen runs across the bar.</p>
+      <p class="lead">Check account usage from the Mac menu bar or the Windows taskbar flyout.
+      The Mac preview below shows which account is answering and the title of the current conversation.</p>
     </div>
 
     <div class="stage reveal">
@@ -1063,9 +1074,34 @@ html.js .reveal.in { opacity: 1; transform: none; }
         </div>
       </div>
       <figure class="drop-shot reveal">
-        <img src="shots/dropdown.webp" width="692" height="1242" loading="lazy" decoding="async"
-             alt="Graft's dropdown: Claude Desktop is up to date, and Claude and Claude 2 each show five-hour and weekly usage with their reset times, Start Session and Open buttons, then switches for Open at Login, Show in Menu Bar and the Claude in front.">
-        <figcaption>Every account's five-hour and weekly usage, kept current while its Claude is closed.</figcaption>
+        <img src="shots/dropdown-by-claude.webp" width="320" height="770" loading="lazy" decoding="async"
+             alt="Graft's dropdown with By account and By Claude at the top, listed by Claude: Claude, Claude 2 and Claude 3 each with the accounts they draw on, every account's five-hour, weekly and Fable usage with Auto-start beside it, and below them three Claude Code conversations, each with the account answering it.">
+        <figcaption>Every account's five-hour, weekly and Fable usage, by Claude or by account, kept current while its Claude is closed.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="sec band" id="accounts">
+  <div class="wrap split">
+    <div class="copy-col reveal">
+      <p class="kicker">Accounts on the Mac</p>
+      <h2>Your five hours, <em>on your schedule.</em></h2>
+      <p class="lead">Every account has a page of its own: what it has used and when its windows reset,
+      which Claudes draw on it, and when its login runs out, with Sign In Again beside one that has.</p>
+      <p>Turn on Auto-start and an account's next five-hour window opens as soon as the last one closes,
+      so it is already running down when you sit down to work. Or give it times of day, and a window opens
+      at each of them, if none is open then, and at no other time.</p>
+      <p>The same page sets the order Shared usage spends your accounts in. Move any of them up or down,
+      or leave the one whose week ends soonest first.</p>
+    </div>
+    <div class="visual reveal">
+      <figure class="shot">
+        <picture>
+          <source srcset="shots/accounts-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="shots/accounts-light.webp" width="820" height="560" loading="lazy" decoding="async"
+               alt="Graft's Accounts page: three accounts in the order they are used, each with its week's usage and an Auto-start switch, and below them one account's five-hour and weekly usage, the Claudes that use it, when its login lasts until, and Sign In Again.">
+        </picture>
       </figure>
     </div>
   </div>
@@ -1102,7 +1138,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
           <figure class="shot">
             <picture>
               <source srcset="shots/claude-2-dark.webp" media="(prefers-color-scheme: dark)">
-              <img src="shots/claude-2-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+              <img src="shots/claude-2-light.webp" width="820" height="560" loading="lazy" decoding="async"
                    alt="Graft's window with Claude 2 selected: it reads Main Claude's chats, shared both ways, shows its plan usage, and draws on Claude and another account under Shared usage.">
             </picture>
           </figure>
@@ -1111,7 +1147,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
           <figure class="shot">
             <picture>
               <source srcset="shots/new-claude-dark.webp" media="(prefers-color-scheme: dark)">
-              <img src="shots/new-claude-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+              <img src="shots/new-claude-light.webp" width="820" height="560" loading="lazy" decoding="async"
                    alt="A new Claude named Claude 3, set to read its own chats, with a Create Shortcut button.">
             </picture>
           </figure>
@@ -1140,19 +1176,19 @@ html.js .reveal.in { opacity: 1; transform: none; }
         <figure class="shot">
           <picture>
             <source srcset="shots/artifacts-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="shots/artifacts-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+            <img src="shots/artifacts-light.webp" width="820" height="560" loading="lazy" decoding="async"
                  alt="The Artifacts pane listing artifacts from two accounts, each with controls for who can open it, sharing, copying its link, opening it and more.">
           </picture>
         </figure>
         <p class="cap">Open any artifact, copy its link, make it private or public, rename, duplicate or delete it,
         and export it as Markdown, PDF, Word or page source. Share one with a group you keep in Graft, each
-        person as a viewer, commenter or editor.</p>
+        person as a viewer, commenter or editor. An address in more than one organization picks which one to show.</p>
       </div>
       <div class="panel" role="tabpanel" id="p-proj" aria-labelledby="t-proj" hidden>
         <figure class="shot">
           <picture>
             <source srcset="shots/projects-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="shots/projects-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+            <img src="shots/projects-light.webp" width="820" height="560" loading="lazy" decoding="async"
                  alt="The Projects pane listing projects from two accounts, with a filter and a button to open each one.">
           </picture>
         </figure>
@@ -1162,13 +1198,37 @@ html.js .reveal.in { opacity: 1; transform: none; }
         <figure class="shot">
           <picture>
             <source srcset="shots/search-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="shots/search-light.webp" width="1640" height="1120" loading="lazy" decoding="async"
+            <img src="shots/search-light.webp" width="820" height="560" loading="lazy" decoding="async"
                  alt="Search Chats with results from two accounts: chats, a Claude Code session on this Mac, and one gone from claude.ai.">
           </picture>
         </figure>
         <p class="cap">Search every account's chats and Claude Code sessions at once, and filter by where a
         session ran or whether a chat is archived. A search goes out when you press Return, never as you type.</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec dark" id="dictation">
+  <div class="wrap split">
+    <div class="copy-col reveal">
+      <p class="kicker">Dictation on the Mac</p>
+      <h2>Claude's dictation, <em>outside Claude.</em></h2>
+      <p class="lead">The high-quality dictation built into Claude Desktop, now in every app on your Mac.
+      Hold the right Command key and speak: the words show in a small panel as you say them, and when you
+      let go they are typed wherever your cursor is, in a document, a browser or a chat.</p>
+      <p>Tap the key twice to keep recording with your hands free, and press it once more when you are
+      done. Escape throws the recording away, the key is yours to choose, and nothing is ever typed into
+      a password field.</p>
+      <p>It listens only while you hold or have double-tapped its key. What it hears goes to Anthropic to
+      be written down, with the login of a Claude you are signed in to. Graft never keeps the sound, and
+      keeps the words only if you turn on History, which stays on your Mac.</p>
+    </div>
+    <div class="visual reveal">
+      <figure class="shot">
+        <img src="shots/dictation-dark.webp" width="820" height="560" loading="lazy" decoding="async"
+             alt="Graft's Dictation page: a switch for Dictate into any app, the dictation key, copying to the clipboard and History, above pictures of holding the key to speak, tapping it twice and pressing Escape.">
+      </figure>
     </div>
   </div>
 </section>
@@ -1214,7 +1274,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
       <div class="card reveal">
         <span class="ci"><svg class="i"><use href="#i-out"/></svg></span>
         <h3>Leaves cleanly</h3>
-        <p>Remove the Homebrew cask and Graft takes its sharing back out of every Claude before it goes.</p>
+        <p>Uninstall through Homebrew on Mac or from Windows Settings. Graft removes its sharing settings from each Claude profile.</p>
       </div>
     </div>
   </div>
@@ -1239,13 +1299,19 @@ html.js .reveal.in { opacity: 1; transform: none; }
         same conversation. You can also pick the account yourself. On Mac, sharing needs macOS 15 or later.</p>
       </div>
       <div class="qa reveal">
+        <h3>Can Claude Graft start my five-hour window for me?</h3>
+        <p>On Mac, yes. Turn on Auto-start for an account and its next five-hour window opens as soon as the
+        last one closes. Under Accounts you can give it times of day instead, and a window opens at each of
+        them. Start Session opens one whenever you like.</p>
+      </div>
+      <div class="qa reveal">
         <h3>Does it share usage for chats too, or only Claude Code?</h3>
         <p>Only Claude Code inside Claude Desktop. The Chat tab is never shared, and your chats, files,
         artifacts and connectors stay with each Claude's own account. Only the model's answers come from
         the other one.</p>
       </div>
       <div class="qa reveal">
-        <h3>Is this the same as duplicating Claude.app?</h3>
+        <h3>Do I need to install a separate copy of Claude Desktop for every account?</h3>
         <p>No copy is made. Every shortcut opens the Claude Desktop you already have on a profile of its
         own, so every account stays on the current version and one update reaches them all. Each shortcut
         carries its own launcher and opens whether or not Graft is running.</p>
@@ -1262,8 +1328,10 @@ html.js .reveal.in { opacity: 1; transform: none; }
         puts each Claude's Code settings back as they were.</p>
       </div>
       <div class="qa reveal">
-        <h3>What does it need?</h3>
-        <p>Install Claude Desktop first. Graft runs on macOS 13 or later (Intel or Apple silicon) and Windows (x64). On Mac, sharing usage needs macOS 15 or later.</p>
+        <h3>How do I install Claude Graft on Mac or Windows?</h3>
+        <p>Install Claude Desktop first. On Windows (x64), run ClaudeGraftApp-win-Setup.exe and open
+        Claude Graft from Start. On Mac, use the disk image or Homebrew. The Mac app requires macOS 13
+        or later, and shared usage on Mac requires macOS 15 or later.</p>
       </div>
       <div class="qa reveal">
         <h3>Is Claude Graft made by Anthropic?</h3>
@@ -1277,11 +1345,16 @@ html.js .reveal.in { opacity: 1; transform: none; }
 <section class="sec" id="install">
   <div class="wrap">
     <div class="install reveal">
-      <p class="kicker">Install</p>
-      <h2>Two minutes, <em>no account.</em></h2>
-      <p class="lead">Install Claude Desktop first. On Windows, run the x64 installer and open Graft from Start. On Mac, use the disk image or Homebrew.</p>
-      <div class="steps">
-        <a class="btn btn-ghost" data-windows href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.1.1/ClaudeGraftApp-win-Setup.exe"><svg class="i"><use href="#i-download"/></svg>Download the Windows installer (.exe)</a>
+      <h2>Install Claude Graft</h2>
+      <p class="lead">Install Claude Desktop first, then choose the download for your computer.</p>
+      <section class="steps" id="install-windows" aria-labelledby="install-windows-title">
+        <h3 id="install-windows-title">Windows (x64)</h3>
+        <p>Run the installer, then open Claude Graft from Start.</p>
+        <a class="btn btn-ghost" href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.2.0/ClaudeGraftApp-win-Setup.exe"><svg class="i"><use href="#i-download"/></svg>Download the Windows installer (.exe)</a>
+      </section>
+      <section class="steps" id="install-mac" aria-labelledby="install-mac-title">
+        <h3 id="install-mac-title">Mac (Intel or Apple silicon)</h3>
+        <p>Requires macOS 13 or later. Shared usage on Mac requires macOS 15 or later.</p>
         <div class="cmd">
           <span class="prompt" aria-hidden="true">$</span>
           <code id="brew-install">brew install --cask aaditya-v-more/claude-graft/claude-graft</code>
@@ -1290,10 +1363,10 @@ html.js .reveal.in { opacity: 1; transform: none; }
           </button>
         </div>
         <div class="or">or</div>
-        <a class="btn btn-ghost" data-dmg href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.0.1/ClaudeGraft-2.0.1.dmg">
-          <svg class="i"><use href="#i-download"/></svg><span>Mac disk image · <span data-version>2.0.1</span></span>
+        <a class="btn btn-ghost" data-dmg href="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.3.0/ClaudeGraft-2.3.0.dmg">
+          <svg class="i"><use href="#i-download"/></svg>Download the Mac disk image (.dmg)
         </a>
-      </div>
+      </section>
       <p class="fine">On Mac, Graft is ad-hoc signed rather than notarised, so the first open goes through
       <b>System Settings › Privacy &amp; Security</b>; the cask does that for you. Every release is on
       <a href="https://github.com/aaditya-v-more/claude-graft/releases">GitHub</a>.</p>
@@ -1366,26 +1439,16 @@ html.js .reveal.in { opacity: 1; transform: none; }
     });
   });
 
-  // The newest release, so the download stays current without editing this page.
+  // The Mac disk image's name includes its version.
   function useRelease(release) {
-    if (!release || !release.tag_name) return;
-    var version = String(release.tag_name).replace(/^v/, '');
-    var image = (release.assets || []).filter(function (a) { return /\.dmg$/i.test(a.name); })[0];
-    var setup = (release.assets || []).find(function (a) { return a.name === 'ClaudeGraftApp-win-Setup.exe'; });
-    if (setup) document.querySelectorAll('[data-windows]').forEach(function (a) { a.href = setup.browser_download_url; });
-    if (image) document.querySelectorAll('[data-version]').forEach(function (el) { el.textContent = version; });
+    if (!release) return;
+    var image = (release.assets || []).find(function (a) { return /\.dmg$/i.test(a.name); });
     if (image) document.querySelectorAll('[data-dmg]').forEach(function (a) { a.href = image.browser_download_url; });
   }
-  try { useRelease(JSON.parse(sessionStorage.getItem('graft-release'))); } catch (e) {}
   if (window.fetch) {
     fetch('https://api.github.com/repos/aaditya-v-more/claude-graft/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (json) {
-        if (!json) return;
-        var slim = { tag_name: json.tag_name, assets: (json.assets || []).map(function (a) { return { name: a.name, browser_download_url: a.browser_download_url }; }) };
-        useRelease(slim);
-        try { sessionStorage.setItem('graft-release', JSON.stringify(slim)); } catch (e) {}
-      })
+      .then(useRelease)
       .catch(function () {});
   }
 

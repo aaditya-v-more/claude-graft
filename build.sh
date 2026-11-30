@@ -75,6 +75,7 @@ compile "$APP/Contents/Resources/graft-launch" \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
+    "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Launcher/main.swift"
 
 # A process of its own so that it goes on answering while Graft is quit: a
@@ -95,6 +96,7 @@ compile "$APP/Contents/MacOS/ClaudeGraft" \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
+    "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT"/Sources/App/*.swift
 
 echo "embedding Sparkle"

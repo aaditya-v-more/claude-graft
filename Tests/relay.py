@@ -1,7 +1,7 @@
 # Drives a built graft-relay against a stand-in for the service on loopback:
 # which account each request reached, what came back, and how the relay steps
 # aside. Nothing here touches a real profile, port 47823 or the network.
-import gzip, hashlib, http.client, http.server, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import gzip, hashlib, http.client, http.server, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, uuid
 
 RELAY = os.path.abspath(sys.argv[1])
 failures = 0
@@ -90,12 +90,41 @@ class Service(http.server.BaseHTTPRequestHandler):
                   "anthropic-ratelimit-unified-7d-utilization": str(state["7d"]),
                   "anthropic-ratelimit-unified-5h-reset": str(int(now + 3600)),
                   "anthropic-ratelimit-unified-7d-reset": str(int(state["7d-reset"]))}
-        if state["reject"]:
+        model = re.search(rb'"model":"([^"]*)"', body)
+        model = model.group(1) if model else b""
+        if any(name in model for name in state.get("lacks", [])):
+            payload = b'{"type":"error","error":{"type":"permission_error"}}'
+            self.send_response(403)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers(); self.wfile.write(payload); return
+        if any(name in model for name in state.get("credits", [])):
+            # A plan that sells the model apart: no limit named, and
+            # compressed like any other error.
+            payload = (b'{"type":"error","error":{"type":"rate_limit_error",'
+                       b'"details":{"error_code":"credits_required"}}}')
+            self.send_response(429)
+            if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                payload = gzip.compress(payload)
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers(); self.wfile.write(payload); return
+        if state.get("busy"):
+            # Too many requests at once: no limit named, only how long to wait.
+            state["busy"] -= 1
+            payload = b'{"type":"error","error":{"type":"rate_limit_error"}}'
+            self.send_response(429)
+            self.send_header("Retry-After", "1")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers(); self.wfile.write(payload); return
+        spent = any(name in model for name in state.get("spent", []))
+        if state["reject"] or spent:
             payload = b'{"type":"error","error":{"type":"rate_limit_error"}}'
             self.send_response(429)
             for k, v in limits.items(): self.send_header(k, v)
             self.send_header("anthropic-ratelimit-unified-status", "rejected")
-            self.send_header("anthropic-ratelimit-unified-reset", str(int(now + 1800)))
+            self.send_header("anthropic-ratelimit-unified-reset", str(int(now + (2 * 86400 if spent else 1800))))
+            if spent:
+                self.send_header("anthropic-ratelimit-unified-representative-claim", "seven_day_overage_included")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers(); self.wfile.write(payload); return
         seen[-1]["accept"] = self.headers.get("Accept-Encoding")
@@ -137,8 +166,13 @@ work = tempfile.mkdtemp(prefix="relay-")
 support = os.path.join(work, "support")
 os.makedirs(support)
 port = free_port()
+# Whatever started this script stands in for Claude, which makes the script
+# Claude Code and anything it starts a program run from inside a session.
+parent = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.strip()
+projects = os.path.join(work, "projects")
 args = [RELAY, "--support", support, "--port", str(port), "--socket", "r.sock",
-        "--upstream-loopback-port", str(upstream_port)]
+        "--upstream-loopback-port", str(upstream_port), "--claude", parent, "--projects", projects,
+        "--command-line-settings", os.path.join(work, "settings.json")]
 relay = subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 socket_path = os.path.join(work, "r.sock")
 for _ in range(100):
@@ -297,7 +331,8 @@ control({"configure": {"enabled": True, "members": [
 response, payload, went = ask(conn, "tok-A", session="s11")
 check([w["token"] for w in went] == ["tok-A"], "a newer reading from Graft moves the order")
 response, payload, went = ask(conn, "tok-A", session="s8")
-check([w["token"] for w in went] == ["tok-B"], "a conversation stays on the account holding its cache")
+check([w["token"] for w in went] == ["tok-B"],
+      "a conversation stays on the account that answered it, whatever the ranking says since")
 
 # Each Claude has a list of its own, and lending runs one way.
 accounts["tok-D"] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 3600, "reject": False}
@@ -314,6 +349,20 @@ control({"configure": {"enabled": True, "members": [
 response, payload, went = ask(conn, "tok-B", session="s14")
 check([w["token"] for w in went] == ["tok-B"],
       "an account a Claude is already signed into is not borrowed from under another name")
+# One login in two organizations has a limit in each, and Graft names them apart.
+control({"configure": {"enabled": True, "members": [
+    dict(member("B", "tok-B", borrows=["D"], account="login/org-a"), limits=pushed(now + 4 * 86400, 35)),
+    dict(member("D", "tok-D", account="login/org-b"), limits=pushed(now + 3600, 35))]}})
+response, payload, went = ask(conn, "tok-B", session="s14b")
+check([w["token"] for w in went] == ["tok-D"],
+      "the same login in another organization is an account of its own to draw on")
+accounts["tok-D"]["reject"] = True
+response, payload, went = ask(conn, "tok-B", session="s14c")
+check([w["token"] for w in went] == ["tok-D", "tok-B"], "and when that one is full the request comes home")
+response, payload, went = ask(conn, "tok-B", session="s14d")
+check([w["token"] for w in went] == ["tok-B"],
+      "where a full organization has not made the login's other one full with it")
+accounts["tok-D"]["reject"] = False
 
 control({"configure": {"enabled": True, "members": [
     dict(member("A", "tok-A", borrows=["B"]), limits=pushed(now + 86400, 40)),
@@ -329,18 +378,130 @@ control({"configure": {"enabled": True, "members": [
     "assignments": {"s15": "B", "s17": "A"}}})
 response, payload, went = ask(conn, "tok-A", session="s17")
 check([w["token"] for w in went] == ["tok-A"], "a conversation moved back to its own account stays there")
-response, payload, went = ask(conn, "tok-A", session="s18",
-                              body=b'{"model":"x","system":[{"cache_control":{"type":"ephemeral","ttl":"1h"}}]}')
+response, payload, went = ask(conn, "tok-A", session="s16")
+check([w["token"] for w in went] == ["tok-A"],
+      "a conversation the ranking has turned away from stays with the account that answered it")
 sessions = {entry["id"]: entry for entry in control({})["sessions"]}
 check(sessions.get("s15", {}).get("servedBy") == "B" and sessions["s15"]["from"] == "A"
       and sessions.get("s17", {}).get("servedBy") == "A",
       "the relay lists each conversation with the account answering it")
-held = sessions.get("s18", {})
-check(held.get("cachedUntil") is not None and abs(held["cachedUntil"] - held["lastAt"] - 3600) < 1,
-      "a conversation that asked for an hour of cache is held where it is for an hour")
-check(sessions.get("s16", {}).get("cachedUntil") is not None
-      and abs(sessions["s16"]["cachedUntil"] - sessions["s16"]["lastAt"] - 300) < 1,
-      "and one that did not, for five minutes")
+# With the ranking pointing at B, a new conversation told to begin at home
+# starts on A all the same, and nothing already answered or moved changes.
+def ranked_away(observed, **more):
+    return {"configure": dict({"enabled": True, "members": [
+        dict(member("A", "tok-A", borrows=["B"]), limits=pushed(now + 4 * 86400, observed)),
+        dict(member("B", "tok-B"), limits=pushed(now + 86400, observed))],
+        "assignments": {"s15": "B", "s17": "A"}}, **more)}
+control(ranked_away(60))
+response, payload, went = ask(conn, "tok-A", session="s16a")
+check([w["token"] for w in went] == ["tok-B"],
+      "a new conversation starts on the account ranked first, another Claude's included")
+control(ranked_away(65, ownFirst=True))
+response, payload, went = ask(conn, "tok-A", session="s16b")
+check([w["token"] for w in went] == ["tok-A"],
+      "told to begin at home, a new conversation starts on the account of the Claude it was opened in")
+response, payload, went = ask(conn, "tok-A", session="s16a")
+check([w["token"] for w in went] == ["tok-B"], "one another account already answers stays with that account")
+response, payload, went = ask(conn, "tok-A", session="s15")
+check([w["token"] for w in went] == ["tok-B"], "and so does one moved there by hand")
+control(ranked_away(70))
+# A side chat is a session of its own whose transcript names the conversation
+# it was asked beside, and it is answered where that one is.
+asked, side, stray = (str(uuid.uuid4()) for _ in range(3))
+turns = (b'{"model":"claude-test","messages":[{"role":"user","content":"a"},'
+         b'{"role":"assistant","content":"b"},{"role":"user","content":"c"}]}')
+def beside(observed):
+    control(ranked_away(observed, assignments={"s15": "B", "s17": "A", asked: "A"}))
+beside(72)
+response, payload, went = ask(conn, "tok-A", session=asked)
+os.makedirs(os.path.join(projects, "-work"))
+with open(os.path.join(projects, "-work", side + ".jsonl"), "w") as f:
+    f.write(json.dumps({"type": "derived-from", "v": 1, "sessionId": asked, "sessions": []},
+                       separators=(",", ":")) + "\n")
+    f.write(json.dumps({"type": "derived-from", "v": 1, "sessionId": side, "sessions": [
+        {"type": "claude_code_session", "id": asked, "via": "launch", "started": side}]},
+        separators=(",", ":")) + "\n")
+beside(74)
+response, payload, went = ask(conn, "tok-A", session=stray, body=turns)
+check([w["token"] for w in went] == ["tok-B"],
+      "a session with turns behind it and nothing known of it goes where the ranking says")
+beside(76)
+response, payload, went = ask(conn, "tok-A", session=side, body=turns)
+check([w["token"] for w in went] == ["tok-A"],
+      "but a side chat's first request goes to the account answering the conversation it was asked beside")
+beside(78)
+response, payload, went = ask(conn, "tok-A", session=side, body=turns)
+check([w["token"] for w in went] == ["tok-A"], "and it stays where it began")
+control(ranked_away(80))
+# A choice for the next conversation a Claude begins goes to the first one to
+# begin there, and to nothing else. The ranking here points at B.
+def choice(id, to, minutes=10, claude="A"):
+    return {"id": id, "claude": claude, "to": to, "at": time.time() - 978307200,
+            "until": time.time() + minutes * 60 - 978307200}
+def waiting(observed, chosen, **more):
+    return ranked_away(observed, next=[chosen], **more)
+control(waiting(82, choice("n1", "A")))
+response, payload, went = ask(conn, "tok-A", session="s60", body=turns)
+check([w["token"] for w in went] == ["tok-B"] and "taken" not in control({}),
+      "a session with turns behind it leaves the choice to the conversation about to begin")
+response, payload, went = ask(conn, "tok-A", session="s61")
+check([w["token"] for w in went] == ["tok-A"],
+      "a conversation begun while a choice waits starts on the account chosen, against the ranking")
+check(control({}).get("taken") == {"n1": "s61"}, "and the relay says which conversation took the choice")
+response, payload, went = ask(conn, "tok-A", session="s61", body=turns)
+check([w["token"] for w in went] == ["tok-A"], "that conversation goes on there")
+control(waiting(84, choice("n1", "A")))
+response, payload, went = ask(conn, "tok-A", session="s62")
+check([w["token"] for w in went] == ["tok-B"],
+      "the conversation after it goes by the ranking, though Graft still sends the choice it has not seen taken")
+control(ranked_away(86, assignments={"s15": "B", "s17": "A", "s61": "A"}))
+check("taken" not in control({}), "once Graft stops sending a choice, the relay forgets it was taken")
+response, payload, went = ask(conn, "tok-A", session="s61", body=turns)
+check([w["token"] for w in went] == ["tok-A"],
+      "and the conversation that took it stays where it was put, as one moved by hand does")
+control(waiting(88, choice("n2", "A", minutes=-1)))
+response, payload, went = ask(conn, "tok-A", session="s63")
+check([w["token"] for w in went] == ["tok-B"] and "taken" not in control({}), "a choice that has run out is not taken")
+control(ranked_away(90, next=[choice("n3", "A", claude="B")]))
+response, payload, went = ask(conn, "tok-A", session="s64")
+check([w["token"] for w in went] == ["tok-B"] and "taken" not in control({}),
+      "nor is one made for another Claude")
+# A continued thread carries only its newest turns, so no answer either.
+continued = (b'{"model":"claude-test","messages":[{"role":"user","content":"hi"}],'
+             b'"thread":{"type":"continue","previous_message_id":"m0"}}')
+control(waiting(91, choice("n5", "B")))
+response, payload, went = ask(conn, "tok-A", session="s66", body=continued)
+check([w["token"] for w in went] == ["tok-A"] and "taken" not in control({}),
+      "a thread continued from a conversation nothing is known of stays at home and leaves the choice alone")
+# Graft goes on sending a choice it has ended until the relay has said it was
+# not taken, so one taken just before its end is not lost.
+control(waiting(92, choice("n6", "A")))
+response, payload, went = ask(conn, "tok-A", session="s67")
+control(waiting(93, dict(choice("n6", "A"), until=time.time() - 1 - 978307200)))
+check([w["token"] for w in went] == ["tok-A"] and control({}).get("taken") == {"n6": "s67"},
+      "a choice taken just before it ended is still reported once Graft says it is over")
+response, payload, went = ask(conn, "tok-A", session="s67", body=turns)
+check([w["token"] for w in went] == ["tok-A"], "and its conversation goes on where it began")
+control({"configure": {"enabled": True, "members": [
+    dict(member("A", "tok-A", borrows=["B"]), limits=dict(pushed(now + 4 * 86400, 95), fiveHour=0.99)),
+    dict(member("B", "tok-B"), limits=pushed(now + 86400, 95))],
+    "assignments": {"s15": "B", "s17": "A"}, "next": [choice("n4", "A")]}})
+response, payload, went = ask(conn, "tok-A", session="s65")
+check([w["token"] for w in went] == ["tok-B"] and control({}).get("taken") == {"n4": "s65"},
+      "a conversation whose chosen account has no room goes by the ranking, and the choice is still its own")
+control(ranked_away(97))
+# A relay that has started since holds no record of a conversation, and Graft
+# hands over where each was answered as the relay last reported it.
+control({"configure": {"enabled": True, "members": [
+    dict(member("A", "tok-A", borrows=["B"]), limits=pushed(now + 4 * 86400, 50)),
+    dict(member("B", "tok-B"), limits=pushed(now + 86400, 50))],
+    "assignments": {"s15": "B", "s17": "A"}, "holders": {"s18": "A", "s16": "B"}}})
+response, payload, went = ask(conn, "tok-A", session="s18")
+check([w["token"] for w in went] == ["tok-A"],
+      "a conversation the relay never saw goes to the account Graft says answered it last")
+response, payload, went = ask(conn, "tok-A", session="s16")
+check([w["token"] for w in went] == ["tok-A"],
+      "and what the relay saw answered itself comes before what Graft remembers")
 accounts["tok-B"]["reject"] = True
 response, payload, went = ask(conn, "tok-A", session="s15")
 check(response.status == 200 and [w["token"] for w in went] == ["tok-B", "tok-A"],
@@ -440,7 +601,17 @@ check([w["token"] for w in went] == ["tok-D"],
 opus = reasoned.replace(b"claude-sonnet-5-5", b"claude-opus-5-5")
 response, payload, went = ask(conn, "tok-E", session="s33", body=opus)
 check([w["token"] for w in went] == ["tok-D"],
-      "and a model whose reasoning survives the move is routed as before")
+      "a model whose reasoning survives the move, seen for the first time, goes where the ranking says")
+accounts["tok-D"]["7d-reset"] = now + 6 * 86400
+control({"configure": {"enabled": True, "members": [
+    dict(member("D", "tok-D"), limits=pushed(now + 6 * 86400, 91)),
+    dict(member("E", "tok-E", borrows=["D"]), limits=pushed(now + 5 * 86400, 91))],
+    "assignments": {"s32": "D"}}})
+response, payload, went = ask(conn, "tok-E", session="s33", body=opus)
+check([w["token"] for w in went] == ["tok-D"],
+      "and stays with the account that answered it like any other, once the ranking turns")
+response, payload, went = ask(conn, "tok-E", session="s34", body=opus)
+check([w["token"] for w in went] == ["tok-E"], "while a conversation beginning then goes by the new ranking")
 accounts["tok-D"]["reject"] = True
 response, payload, went = ask(conn, "tok-E", session="s30", body=reasoned)
 check(response.status == 200 and [w["token"] for w in went] == ["tok-D", "tok-E"],
@@ -626,6 +797,115 @@ response, payload, went = ask(conn, "tok-A", session="s20")
 check([w["token"] for w in went] == ["tok-E"],
       "an account listed twice lends under its second name when the first has no login to lend")
 
+# Some limits count one family of models alone, and some plans lack a model.
+# T borrows U and V: U's week resets soonest, then V's, then T's own. U has
+# spent its week of one model and V's plan is without it.
+accounts["tok-T"] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False}
+accounts["tok-U"] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 1800, "reject": False, "spent": [b"fable"]}
+accounts["tok-V"] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 86400, "reject": False, "lacks": [b"fable"]}
+def model_pool(observed, u=None, **more):
+    control({"configure": dict({"enabled": True, "members": [
+        dict(member("T", "tok-T", borrows=["U", "V"]), limits=pushed(now + 5 * 86400, observed)),
+        dict(member("U", "tok-U"), limits=dict(pushed(now + 1800, observed), **(u or {}))),
+        dict(member("V", "tok-V"), limits=pushed(now + 86400, observed))]}, **more)})
+def first_turn(model):
+    return b'{"model":"' + model + b'","messages":[{"role":"user","content":"hi"}]}'
+model_pool(130)
+response, payload, went = ask(conn, "tok-T", session="s70", body=first_turn(b"claude-fable-5-2"))
+check(response.status == 200 and [w["token"] for w in went] == ["tok-U", "tok-V", "tok-T"],
+      "an account out of one model is passed over for it, and one whose plan lacks it sends the request home")
+response, payload, went = ask(conn, "tok-T", session="s71", body=first_turn(b"claude-fable-5-2[1m]"))
+check([w["token"] for w in went] == ["tok-T"],
+      "neither is asked for that model again, whatever its version, while what it said stands")
+response, payload, went = ask(conn, "tok-T", session="s72", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == ["tok-U"],
+      "and every other model still starts on the account that is out of one")
+accounts["tok-U"]["busy"] = 1
+response, payload, went = ask(conn, "tok-T", session="s72", body=first_turn(b"claude-opus-5-5"))
+check(response.status == 200 and [w["token"] for w in went] == ["tok-U", "tok-V"],
+      "an account too busy for a moment is passed over for that one request")
+time.sleep(1.2)
+response, payload, went = ask(conn, "tok-T", session="s72", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == ["tok-U"],
+      "and its conversation comes back to it, since being busy says nothing of its room")
+# Graft reads the weeks one model has from the usage endpoint and says so.
+model_pool(135, u={"models": {"sonnet": {"used": 1.0, "reset": now + 2 * 86400 - 978307200}}})
+response, payload, went = ask(conn, "tok-T", session="s73", body=first_turn(b"claude-sonnet-5-5"))
+check([w["token"] for w in went] == ["tok-V"],
+      "an account Graft read as out of one model is not asked for it at all")
+response, payload, went = ask(conn, "tok-T", session="s74", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == ["tok-U"], "and is still asked first for the rest")
+
+# The order somebody asked for comes before the resets.
+model_pool(140, first=["T"])
+response, payload, went = ask(conn, "tok-T", session="s75", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == ["tok-T"],
+      "an account somebody put first is used before one whose week resets sooner")
+model_pool(141, first=["V", "T"])
+response, payload, went = ask(conn, "tok-T", session="s76", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == ["tok-V"], "the order given is kept among the accounts it names")
+response, payload, went = ask(conn, "tok-T", session="s75", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == ["tok-T"],
+      "and a conversation under way stays where it is when the order changes")
+model_pool(142, first=["U", "V", "T"])
+response, payload, went = ask(conn, "tok-T", session="s77", body=first_turn(b"claude-fable-5-2"))
+check([w["token"] for w in went] == ["tok-T"],
+      "an account put first and out of one model is skipped for that model")
+response, payload, went = ask(conn, "tok-T", session="s78", body=first_turn(b"claude-haiku-5-5"))
+check([w["token"] for w in went] == ["tok-U"], "and comes first for every other")
+
+# A plan can sell one model apart, and says so in a 429 that names no limit.
+accounts["tok-W"] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False}
+accounts["tok-X"] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 1800, "reject": False, "credits": [b"fable"]}
+control({"configure": {"enabled": True, "members": [
+    dict(member("W", "tok-W", borrows=["X"]), limits=pushed(now + 5 * 86400, 143)),
+    dict(member("X", "tok-X"), limits=pushed(now + 1800, 143))]}})
+packed = {"Accept-Encoding": "gzip, deflate, br"}
+response, payload, went = ask(conn, "tok-W", session="s80", body=first_turn(b"claude-fable-5-2"), extra=packed)
+check(response.status == 200 and [w["token"] for w in went] == ["tok-X", "tok-W"],
+      "an account whose plan sells the model apart sends the request home")
+response, payload, went = ask(conn, "tok-W", session="s81", body=first_turn(b"claude-opus-5-5"), extra=packed)
+check([w["token"] for w in went] == ["tok-X"],
+      "and is asked at once for every other model, where a busy one would have been left a minute")
+response, payload, went = ask(conn, "tok-W", session="s82", body=first_turn(b"claude-fable-5-2"), extra=packed)
+check([w["token"] for w in went] == ["tok-W"], "and is not asked for that model again while what it said stands")
+
+# A sender with no room is sure of nothing, so what one lender cannot serve
+# goes on to the next lender before it goes home.
+control({"configure": {"enabled": True, "members": [
+    dict(member("P", "tok-P"), limits=pushed(now + 1800, 150)),
+    dict(member("Q", "tok-Q", borrows=["P", "R"]),
+         limits=dict(pushed(now + 86400, 150), fiveHour=0.99, fiveHourReset=now + 3600 - 978307200)),
+    dict(member("R", "tok-R"), limits=pushed(now + 5 * 86400, 150))]}})
+response, payload, went = ask(conn, "tok-Q", session="s80", body=first_turn(b"claude-opus-5-5"))
+check(response.status == 200 and [w["token"] for w in went] == ["tok-P", "tok-R"],
+      "a request one lender cannot serve goes on to the next when its sender has no room")
+
+# Twenty accounts in one pool, each drawing on all the others.
+crowd = ["tok-N%02d" % n for n in range(20)]
+for n, token in enumerate(crowd):
+    accounts[token] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + (20 - n) * 3600, "reject": False}
+def crowd_pool(observed, **more):
+    control({"configure": dict({"enabled": True, "members": [
+        dict(member("N%02d" % n, crowd[n], borrows=["N%02d" % m for m in range(20) if m != n]),
+             limits=pushed(now + (20 - n) * 3600, observed)) for n in range(20)]}, **more)})
+crowd_pool(160)
+response, payload, went = ask(conn, crowd[0], session="s90", body=first_turn(b"claude-opus-5-5"))
+check(response.status == 200 and [w["token"] for w in went] == [crowd[19]],
+      "of twenty accounts, a new conversation starts on the one whose week resets soonest")
+for token in crowd[2:]: accounts[token]["reject"] = True
+response, payload, went = ask(conn, crowd[0], session="s91", body=first_turn(b"claude-opus-5-5"))
+check(response.status == 200 and [w["token"] for w in went] == crowd[:0:-1],
+      "with eighteen of them full it asks each once, soonest reset first, down to the one with room")
+response, payload, went = ask(conn, crowd[0], session="s92", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == [crowd[1]], "and the next conversation goes straight to that one")
+response, payload, went = ask(conn, crowd[7], session="s93", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == [crowd[1]], "from whichever of the twenty it is sent")
+crowd_pool(161, first=["N00", "N01"])
+response, payload, went = ask(conn, crowd[7], session="s94", body=first_turn(b"claude-opus-5-5"))
+check([w["token"] for w in went] == [crowd[0]], "and an order set over twenty is kept")
+check(len(control({})["members"]) == 20, "the relay reports on all twenty")
+
 control({"configure": {"enabled": False, "members": [member("A", "tok-A", borrows=["B", "C"]), member("B", "tok-B")]}})
 response, payload, went = ask(conn, "tok-A", session="s10")
 check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everything as Claude sent it")
@@ -644,6 +924,34 @@ while True:
     data += chunk
 check(b'"path": "/plain"' in data, "and what goes through it arrives untouched")
 raw.close()
+
+# A program started from inside a session has the proxy and not the authority.
+def from_inside(program):
+    child = subprocess.Popen(program + ["127.0.0.1", str(port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+    child.stdin.write(b"CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n"); child.stdin.flush()
+    reply = os.read(child.stdout.fileno(), 4096)
+    child.stdin.write(b"GET /plain HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); child.stdin.flush()
+    data = b""
+    def drain():
+        nonlocal data
+        while True:
+            chunk = os.read(child.stdout.fileno(), 65536)
+            if not chunk: break
+            data += chunk
+    reader = threading.Thread(target=drain, daemon=True); reader.start(); reader.join(3)
+    child.kill(); child.wait()
+    return reply, data
+
+reply, data = from_inside(["/usr/bin/nc"])
+check(reply.startswith(b"HTTP/1.1 200") and b'"path": "/plain"' in data,
+      "a program Claude Code started reaches the service through a tunnel left unopened")
+relayed = "import socket,sys,os\ns=socket.create_connection((sys.argv[1],int(sys.argv[2])))\n" \
+          "import threading\nthreading.Thread(target=lambda:[s.sendall(c) for c in iter(lambda:os.read(0,65536),b'')],daemon=True).start()\n" \
+          "while True:\n c=s.recv(65536)\n if not c: break\n os.write(1,c)\n"
+reply, data = from_inside([sys.executable, "-c", relayed])
+check(reply.startswith(b"HTTP/1.1 200") and b'"path": "/plain"' not in data,
+      "and Claude Code started by Claude Code still has its tunnel opened")
 
 # Without the leaf a starting relay would make a new authority and leaf; one
 # that finds another relay running must leave before it gets that far.
@@ -702,7 +1010,8 @@ with open(os.path.join(gone_pool, "environment.json"), "w") as f:
                             open_claude: {"wanted": True, "pooled": "pooled-2"}}}, f)
 still_open = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--user-data-dir=" + open_claude])
 gone_args = [copy, "--support", gone_support, "--port", str(free_port()), "--socket", "g.sock",
-             "--upstream-loopback-port", str(upstream_port), "--removal-check", "0.4"]
+             "--upstream-loopback-port", str(upstream_port), "--removal-check", "0.4",
+             "--command-line-settings", os.path.join(gone, "settings.json")]
 left = subprocess.Popen(gone_args, cwd=gone, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
 time.sleep(1.5)

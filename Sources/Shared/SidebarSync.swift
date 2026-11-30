@@ -162,6 +162,7 @@ enum SidebarSync {
 
     static func synchronize(beforeOpening profile: URL) {
         guard !storageBlocked else { return }
+        clearOldHelpers()
         var pairs = candidates()
         var connected: Set<String> = [profile.resolvingSymlinksInPath().path]
         for _ in 0..<pairs.count {
@@ -215,10 +216,13 @@ enum SidebarSync {
             for pair in pairs {
                 for folder in [pair.borrowerStore, pair.sourceStore] {
                     for id in pair.shared {
-                        let file = folder.appending(path: id + ".json")
-                        guard !Graft.isSymlink(file),
-                              (try JSONSerialization.jsonObject(with: Data(contentsOf: file))) is [String: Any]
-                        else { throw Failure("unreadable-session") }
+                        // Every shared record is read whole, so each goes before the next.
+                        try autoreleasepool {
+                            let file = folder.appending(path: id + ".json")
+                            guard !Graft.isSymlink(file),
+                                  (try JSONSerialization.jsonObject(with: Data(contentsOf: file))) is [String: Any]
+                            else { throw Failure("unreadable-session") }
+                        }
                     }
                 }
             }
@@ -251,15 +255,18 @@ enum SidebarSync {
 
     private static func updateRecordFlags(_ folder: URL, shared: Set<String>, pins: Set<String>) throws {
         for id in shared.sorted() {
-            let file = folder.appending(path: id + ".json")
-            guard !Graft.isSymlink(file),
-                  var record = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
-            else { throw Failure("unreadable-session") }
-            let pinned = pins.contains(id)
-            if record["isStarred"] as? Bool == pinned { continue }
-            record["isStarred"] = pinned
-            try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
-                .write(to: file, options: .atomic)
+            // Every shared record is read whole, so each goes before the next.
+            try autoreleasepool {
+                let file = folder.appending(path: id + ".json")
+                guard !Graft.isSymlink(file),
+                      var record = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+                else { throw Failure("unreadable-session") }
+                let pinned = pins.contains(id)
+                if record["isStarred"] as? Bool == pinned { return }
+                record["isStarred"] = pinned
+                try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+                    .write(to: file, options: .atomic)
+            }
         }
     }
 
@@ -349,6 +356,20 @@ enum SidebarSync {
         return Dictionary(uniqueKeysWithValues: result.map { ($0.path, $0.snapshot) })
     }
 
+    static func helperHash(_ info: Data) -> String {
+        SHA256.hash(data: info + Data(SidebarStorage.script.utf8) + Data(helperFormat.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A pass with nothing to copy, or one waiting on a Claude that never
+    /// quits, builds no helper and so never reached the prune.
+    static func clearOldHelpers(in cache: URL? = nil, builtFrom info: URL? = nil) {
+        let cache = cache ?? root.appending(path: "sidebar-runtime.noindex")
+        guard !storageBlocked, Graft.exists(cache), let data = try? Data(contentsOf: info
+            ?? Graft.claudeApp.appending(path: "Contents/Info.plist")) else { return }
+        pruneHelperCache(cache, keeping: String(helperHash(data).prefix(20)))
+    }
+
     /// Copies use APFS clones: the installed runtime stays untouched and the
     /// helper follows Claude's database format without shipping another browser.
     /// Framework symlinks do not work here; Electron resolves its application
@@ -356,8 +377,7 @@ enum SidebarSync {
     static func prepareHelper() throws -> URL {
         let source = Graft.claudeApp.appending(path: "Contents")
         let infoData = try Data(contentsOf: source.appending(path: "Info.plist"))
-        let hash = SHA256.hash(data: infoData + Data(SidebarStorage.script.utf8) + Data(helperFormat.utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        let hash = helperHash(infoData)
         let cache = root.appending(path: "sidebar-runtime.noindex")
         let key = String(hash.prefix(20))
         let destination = cache.appending(path: "\(key)/Sidebar.app")

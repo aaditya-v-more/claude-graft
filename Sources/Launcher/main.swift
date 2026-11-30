@@ -13,6 +13,9 @@ if CommandLine.arguments.dropFirst().first == "--stop-sharing" {
     for path in left {
         print("still open, or changed since Graft read it: \(path)")
     }
+    if CommandLineEnvironment.takeOut() == .refused {
+        print("could not be read, so left as it is: \(CommandLineEnvironment.settingsFile.path)")
+    }
     exit(0)
 }
 

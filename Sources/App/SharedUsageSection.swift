@@ -14,16 +14,33 @@ struct SharedUsageSection: View {
     @State private var problem: String?
 
     static let explanation = L10n.text("""
-        The Code tab in this Claude can be answered by the accounts added here. Each \
-        request goes to whichever has room and the soonest weekly reset, and a \
-        conversation stays on one account while its cache is still warm there. \
+        The Code tab in this Claude can be answered by the accounts added here. A \
+        new conversation goes to the first that has room, in the order set under \
+        Accounts, and stays on that account until it has no room left or you move it. \
         Chats, artifacts, connectors and Claude in Chrome stay with this Claude's \
         own account, and the Chat tab is never shared.
 
         A request answered by another account carries the conversation to that \
-        account. Anthropic's terms for Claude plans may not allow one person to \
-        combine subscriptions this way, so read them before adding one.
+        account.
         """)
+
+    static let caution = L10n.text("""
+        Anthropic's terms for Claude plans may not allow one person to combine \
+        subscriptions this way. Read them before adding an account.
+        """)
+
+    static let commandLineExplanation = L10n.text("""
+        Claude Code run in a terminal, in an editor, or by an app such as T3 Code \
+        can be answered by the accounts added here. A new conversation goes to the \
+        first that has room, in the order set under Accounts, and stays on that \
+        account until it has no room left or you move it.
+
+        Graft adds two lines to the env block of ~/.claude/settings.json and takes \
+        them out again when this list is empty or Graft quits. Sessions started \
+        before a change keep what they started with.
+        """)
+
+    private var isCommandLine: Bool { claude == UsagePoolController.commandLineKey }
 
     var body: some View {
         Section {
@@ -35,7 +52,8 @@ struct SharedUsageSection: View {
             } else {
                 ForEach(lenders, id: \.self) { lender in
                     LenderRow(claude: claude, lender: lender,
-                              entry: pool.profile(of: lender).flatMap(usage.entry(for:)))
+                              entry: pool.profile(of: lender).flatMap(usage.entry(for:))
+                                  ?? pool.entry(forAccount: lender))
                 }
                 notes
                 if showsNothing {
@@ -48,7 +66,9 @@ struct SharedUsageSection: View {
         } header: {
             // Adding is in the heading, where it belongs to the whole list
             // and costs no row of its own.
-            SectionHeader(title: "Shared usage", info: Self.explanation, id: "shared-usage-info") {
+            SectionHeader(title: "Shared usage",
+                          info: isCommandLine ? Self.commandLineExplanation : Self.explanation,
+                          id: "shared-usage-info", caution: Self.caution) {
                 if UsagePoolController.isSupported { headerTrailing }
             }
         }
@@ -171,6 +191,7 @@ struct SharedUsageSection: View {
     }
 
     private var environmentLine: (text: String, attention: Bool)? {
+        if isCommandLine { return commandLineLine }
         switch pool.environment[claude] {
         case .waiting:
             return (L10n.text("Starts the next time this Claude opens."), false)
@@ -184,6 +205,20 @@ struct SharedUsageSection: View {
             return nil
         }
     }
+
+    private var commandLineLine: (text: String, attention: Bool)? {
+        guard !lenders.isEmpty else { return nil }
+        switch pool.commandLineState {
+        case .waiting:
+            return (L10n.text("Starts once the relay is running."), false)
+        case .conflict(let name):
+            return (L10n.format("Not shared: Claude Code's settings already set %@", name), true)
+        case .unreadable:
+            return (L10n.text("Not shared: ~/.claude/settings.json could not be read"), true)
+        case .on, .off:
+            return nil
+        }
+    }
 }
 
 private struct LenderRow: View {
@@ -191,6 +226,7 @@ private struct LenderRow: View {
     let lender: String
     let entry: UsageMonitor.Entry?
     @ObservedObject private var pool = Shared.usagePool
+    @ObservedObject private var signIn = Shared.accountSignIn
 
     var body: some View {
         let name = pool.name(of: lender)
@@ -219,12 +255,23 @@ private struct LenderRow: View {
             .identified("lender.\(token)")
             Spacer(minLength: 8)
             if let figures {
-                Text(figuresLine(figures))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(entry?.isDimmed == true ? Color.secondary.opacity(0.6) : Color.secondary)
-                    .lineLimit(1)
-                    .help(figuresHelp(figures))
-                    .identified("lender.\(token).usage")
+                // On the minute, as the bars count down: a time left that
+                // waits for the next pass reads as a window that never closes.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Text(figuresLine(figures, now: context.date))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(entry?.isDimmed == true ? Color.secondary.opacity(0.6) : Color.secondary)
+                        .lineLimit(1)
+                        .help(figuresHelp(figures))
+                        .identified("lender.\(token).usage")
+                }
+            }
+            if pool.needsSignIn(lender) {
+                Button("Sign In Again") { signIn.renew(lender, at: claude, interactive: true) }
+                    .controlSize(.small)
+                    .disabled(signIn.phase != .idle)
+                    .accessibilityLabel(L10n.format("Sign in to %@ again", name))
+                    .identified("lender.\(token).sign-in-again")
             }
             Button {
                 pool.removeLender(lender, from: claude)
@@ -239,10 +286,16 @@ private struct LenderRow: View {
         .padding(.vertical, 2)
     }
 
-    private func figuresLine(_ figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?)) -> String {
-        let week = L10n.format("Week %ld%%", figures.week)
+    /// Each figure with the time until it starts again, which is what says
+    /// whether an account that is full is worth waiting for.
+    private func figuresLine(_ figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?),
+                             now: Date) -> String {
+        func timed(_ figure: String, _ reset: Date?) -> String {
+            reset.flatMap { Graft.countdown(to: $0, from: now) }.map { "\(figure) (\($0))" } ?? figure
+        }
+        let week = timed(L10n.format("Week %ld%%", figures.week), figures.weekReset)
         guard let fiveHour = figures.fiveHour else { return week }
-        return L10n.format("5h %ld%%", fiveHour) + " · " + week
+        return timed(L10n.format("5h %ld%%", fiveHour), figures.fiveHourReset) + " · " + week
     }
 
     private func figuresHelp(_ figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?)) -> String {
@@ -252,7 +305,6 @@ private struct LenderRow: View {
     }
 
     private var isAccount: Bool { lender.hasPrefix(UsagePoolController.accountPrefix) }
-    private var reported: PoolMemberStatus? { pool.status?.members.first { $0.id == lender } }
 
     /// A Claude goes by its profile folder, as every other control naming a
     /// profile does, and an account by the id it was saved under, which is the
@@ -262,20 +314,12 @@ private struct LenderRow: View {
         return isAccount ? String(lender.dropFirst(UsagePoolController.accountPrefix.count)) : lender
     }
 
-    /// A Claude's own figure where there is one, since Graft asks for it; an
-    /// account signed in here has only what the service said on its answers.
-    ///
-    /// The service's headers name a five-hour reset on every answer for an
-    /// account that has the window, so one without a reset is taken to have
-    /// none rather than shown at a 0% that never moves.
+    /// A Claude's own figure or an account's, and for a Claude with none yet,
+    /// what the relay heard on its answers.
     private var figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?)? {
-        if let usage = entry?.usage {
-            return (usage.fiveHour, usage.fiveHourReset, usage.week, usage.weekReset)
-        }
-        guard let limits = reported?.limits else { return nil }
-        let fiveHour = limits.fiveHourReset == nil && limits.fiveHour == 0
-            ? nil : Int((limits.fiveHour * 100).rounded())
-        return (fiveHour, limits.fiveHourReset, Int((limits.week * 100).rounded()), limits.weekReset)
+        let usage = entry?.usage ?? pool.status?.members.first { $0.id == lender }?.limits
+            .map { UsagePoolController.usage(from: $0) }
+        return usage.map { ($0.fiveHour, $0.fiveHourReset, $0.week, $0.weekReset) }
     }
 
     private var sameAsBorrower: Bool {
@@ -283,63 +327,33 @@ private struct LenderRow: View {
         return pool.accountUuid(of: lender) == own
     }
 
-    private var attention: Bool {
-        sameAsBorrower || reported?.tokenRefused == true
-            || (pool.lending[lender] != nil && pool.lending[lender] != .ready)
-    }
+    private var attention: Bool { sameAsBorrower || pool.needsAttention(lender) }
 
     private var state: String {
         var parts: [String] = []
         if sameAsBorrower {
-            parts.append(L10n.text("Same account as this Claude"))
+            parts.append(claude == UsagePoolController.commandLineKey
+                         ? L10n.text("Same account as the command line") : L10n.text("Same account as this Claude"))
         } else if let other = pool.sameAccount(as: lender, besides: claude) {
             parts.append(L10n.format("Same account as %@", pool.name(of: other)))
         }
-        parts.append(condition)
+        parts.append(pool.condition(of: lender))
         return parts.joined(separator: " · ")
-    }
-
-    private var condition: String {
-        if reported?.tokenRefused == true {
-            return isAccount ? L10n.text("Login refused · sign in again")
-                             : L10n.text("Login refused · open that Claude to renew it")
-        }
-        switch pool.lending[lender] {
-        case nil:
-            return L10n.text("Checking its login…")
-        case .signedOut:
-            return L10n.text("Not signed in")
-        case .expired:
-            return isAccount ? L10n.text("Login expired · sign in again")
-                             : L10n.text("Login expired · open that Claude to renew it")
-        case .unreadable:
-            return L10n.text("Login locked · open the keychain from the menu bar")
-        case .ready:
-            break
-        }
-        if let limits = reported?.limits, !PoolPolicy.hasRoom(limits, now: Date()) {
-            if let until = limits.refusedUntil ?? limits.fiveHourReset {
-                return L10n.format("Full until %@", until.formatted(date: .omitted, time: .shortened))
-            }
-            return L10n.text("Full")
-        }
-        if let served = reported?.served, served > 0 {
-            return L10n.format("Ready · answered %ld requests", served)
-        }
-        return L10n.text("Ready")
     }
 }
 
 /// Conversations in the dropdown, each with the account answering it and a
-/// menu to move it. Only conversations from a Claude that has accounts to draw
-/// on are listed, the one in front first.
+/// menu to move it, and the account the next one in the Claude in front starts
+/// on. Only conversations from a Claude that has accounts to draw on are
+/// listed, the one in front first.
 struct SharedChats: View {
     @ObservedObject private var pool = Shared.usagePool
     @ObservedObject private var frontmost = Shared.frontmost
 
     var body: some View {
-        ConversationList(chats: pool.chats(front: frontmost.profile),
-                         front: pool.claudeKey(for: frontmost.profile))
+        let front = pool.claudeKey(for: frontmost.profile)
+        ConversationList(chats: pool.chats(front: frontmost.profile), front: front,
+                         next: pool.nextConversation(in: front))
     }
 }
 
@@ -375,11 +389,15 @@ struct LendingPausedNotice: View {
 struct ConversationList: View {
     let chats: [UsagePoolController.Chat]
     var front: String? = nil
+    /// Nil where the Claude in front draws on nobody.
+    var next: UsagePoolController.NextConversation? = nil
     @State private var othersShown: Bool
 
-    init(chats: [UsagePoolController.Chat], front: String? = nil, othersShown: Bool = false) {
+    init(chats: [UsagePoolController.Chat], front: String? = nil,
+         next: UsagePoolController.NextConversation? = nil, othersShown: Bool = false) {
         self.chats = chats
         self.front = front
+        self.next = next
         _othersShown = State(initialValue: othersShown)
     }
 
@@ -388,26 +406,28 @@ struct ConversationList: View {
     }
 
     var body: some View {
-        if !chats.isEmpty {
+        if !chats.isEmpty || next != nil {
             let others = chats.filter { $0.id != inFront?.id }
             let showClaude = Set(chats.map(\.claude)).count > 1
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Claude Code")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                    .identified("conversations")
-                if let inFront {
-                    ChatRow(chat: inFront, showClaude: false, inFront: true)
-                    if !others.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                // The count shares the heading's line: under the conversation
+                // in front it was a third line for a section of one row.
+                HStack(spacing: 6) {
+                    Text("Claude Code")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .identified("conversations")
+                    Spacer(minLength: 6)
+                    if inFront != nil, !others.isEmpty {
                         Button {
                             othersShown.toggle()
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: othersShown ? "chevron.down" : "chevron.right")
-                                    .font(.caption2.weight(.semibold))
                                 Text(L10n.format("Other conversations · %ld", others.count))
-                                    .font(.caption)
+                                    .font(.subheadline)
+                                Image(systemName: othersShown ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
                             }
                             .foregroundStyle(.secondary)
                             .contentShape(Rectangle())
@@ -418,16 +438,89 @@ struct ConversationList: View {
                         .identified("conversations.others")
                     }
                 }
+                if let inFront {
+                    ChatRow(chat: inFront, showClaude: false, inFront: true)
+                }
                 if inFront == nil || othersShown {
                     ForEach(others) { chat in
                         ChatRow(chat: chat, showClaude: showClaude, inFront: false)
                     }
                 }
+                if let next {
+                    NextChatRow(next: next)
+                }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 2)
         }
+    }
+}
+
+/// Where the next conversation begun in the Claude in front starts, for that
+/// one conversation: the first to begin takes the choice, and it runs out
+/// unused after `UsagePoolController.nextWindow` or at sleep.
+private struct NextChatRow: View {
+    let next: UsagePoolController.NextConversation
+    @ObservedObject private var pool = Shared.usagePool
+
+    var body: some View {
+        let title = L10n.text("Next conversation")
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                if let until {
+                    Text(until)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .spoken(title, value: until ?? "")
+            .identified("next-conversation")
+            Spacer(minLength: 4)
+            if next.chosen != nil {
+                Button { pool.startNext(in: next.claude, on: nil) } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Go by the order again")
+                .accessibilityLabel(L10n.text("Cancel the choice for the next conversation"))
+                .identified("next-conversation.cancel")
+            }
+            Menu {
+                Picker(selection: Binding(get: { next.chosen ?? "" },
+                                          set: { pool.startNext(in: next.claude, on: $0.isEmpty ? nil : $0) })) {
+                    Text("Automatic").tag("")
+                    ForEach(next.choices, id: \.self) { choice in
+                        Text(pool.roomTitle(of: choice)).tag(choice)
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    if let key = next.chosen, let icon = FrontIcon.image(for: pool.preset(of: key)) {
+                        Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                    }
+                    Text(chosen).font(.callout)
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Which account the next conversation in this Claude starts on")
+            .accessibilityLabel(L10n.text("Account the next conversation starts on"))
+            .accessibilityValue(chosen)
+            .identified("next-conversation.account")
+        }
+    }
+
+    private var chosen: String { next.chosen.map(pool.name(of:)) ?? L10n.text("Automatic") }
+
+    private var until: String? {
+        next.until.map { L10n.format("Until %@", $0.formatted(date: .omitted, time: .shortened)) }
     }
 }
 
@@ -441,15 +534,25 @@ private struct ChatRow: View {
         let title = chat.title ?? L10n.text("Untitled conversation")
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.callout)
-                    .fontWeight(inFront ? .medium : .regular)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if showsDetail {
+                // Which Claude it is in rides on the title's line; only an
+                // account that could not take it earns a line of its own.
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(title)
+                        .fontWeight(inFront ? .medium : .regular)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if showClaude, !chat.passedOver {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                if chat.passedOver {
                     Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(chat.passedOver ? Color.orange : Color.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
                         .lineLimit(1)
                 }
             }
@@ -465,7 +568,7 @@ private struct ChatRow: View {
                                           set: { pool.assign(chat.id, to: $0.isEmpty ? nil : $0) })) {
                     Text(pool.automaticTitle(chat)).tag("")
                     ForEach(chat.choices, id: \.self) { choice in
-                        Text(pool.name(of: choice)).tag(choice)
+                        Text(pool.roomTitle(of: choice)).tag(choice)
                     }
                 } label: {
                     EmptyView()
@@ -477,9 +580,9 @@ private struct ChatRow: View {
                 // as one fact.
                 HStack(spacing: 4) {
                     if let key = answeringKey, let icon = FrontIcon.image(for: pool.preset(of: key)) {
-                        Image(nsImage: icon).resizable().frame(width: 14, height: 14)
+                        Image(nsImage: icon).resizable().frame(width: 16, height: 16)
                     }
-                    Text(answering).font(.caption)
+                    Text(answering).font(.callout)
                 }
             }
             .menuStyle(.borderlessButton)

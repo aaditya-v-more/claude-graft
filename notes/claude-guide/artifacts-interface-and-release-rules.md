@@ -5,6 +5,7 @@
 ### Artifacts — [notes/artifacts.md](../../notes/artifacts.md)
 
 - **An artifact sign-in stays in its web store.** One `WKWebsiteDataStore` per account, loaded only with claude.ai; requests go out from a claude.ai page by `callAsyncJavaScript`, never from `URLSession`, and nothing reads `httpCookieStore`. Signing out removes the store. Claude profiles' cookies are never decrypted.
+- **An account in several chat organizations is asked about one, chosen from its menu;** the choice outlives a sign-in while the account belongs there, and a change drops what the organization left had listed.
 - **A second sign-in to a listed account keeps the new store;** the record moves to it and the old store goes (`ArtifactAccounts.signedIn`).
 - **A store is removed only once nothing holds it:** `retire` closes the session and waits for `released()`, a sign-in window lets go before acting, a failed removal is logged and retried, and stores not in a readable `artifact-accounts.json` go at launch.
 - **WebKit is made ready before a store is listed or removed** (`prepareStores`): on macOS 27 either call crashes a process in which no store has done any work.
@@ -47,7 +48,7 @@
 ### Updates and releases — [notes/updates-and-releases.md](../../notes/updates-and-releases.md), [notes/update-relaunch.md](../../notes/update-relaunch.md)
 
 - **The version is written down once,** in `VERSION`; `Resources/Info.plist` keeps `0.0.0`. `release.sh` refuses an existing tag and rewrites the Homebrew cask.
-- **One version, one release, both systems.** `VERSION` numbers the Windows build too; a `v*` tag runs `windows-release.yml`, which adds the Windows installer and feed to that version's release (making it, as a prerelease, if the Mac has not) and needs `windows/release-notes/<version>.md`. No portable copy: only an installed Graft updates itself.
+- **One version, one release, both systems.** `VERSION` numbers the Windows build too; a `v*` tag runs `windows-release.yml`, which adds the Windows installer and feed to that version's release (making it, as a draft, if the Mac has not) and needs `windows/release-notes/<version>.md`. No portable copy: only an installed Graft updates itself.
 - **A release carries both architectures. The build directory is `build.noindex`** so Spotlight skips it.
 - **A local build is signed with the Mac's Apple Development certificate, a release never is** — `Tools/signing-identity.sh` for `build.sh` alone; `release.sh` always passes its own identity.
 - **An update restart is not permission to undo a quit** — `UpdateRecovery` needs a fresh `stealth-relaunch` marker.
@@ -58,7 +59,8 @@
 - **`sparkle:minimumAutoupdateVersion` 1.1.0 is a floor** on every entry from 1.1.0 on, and **every release needs a note that says what upgrading from 1.0.x does**: a 1.0.x Mac is asked about the newest one.
 - **The feed keeps every release** (`--maximum-versions 0`), **and its URL never changes.**
 - **The feed is built and checked in `dist/sparkle`** — signature, length and floor asked of the new `<item>` itself — and reaches `docs/` only after the cask.
-- **Nothing a person downloads or runs ships unchecked.** A release is staged first as a prerelease, which neither updater offers and the site does not call latest, with the cask on the tap's `release-<version>` branch. It is published only after `Tools/check-distribution.py --tag` (the Distribution Checks workflow) and `Tests/manual/release-install.md` on clean Mac and Windows machines pass, using the very files and commands people get. The same checks run daily on what is live.
+- **Nothing a person downloads or runs ships unchecked.** A release is staged as a draft until both systems' files are on it, since a published release takes no more and gives none up, a prerelease included; then it is made a prerelease, which neither updater offers and the site does not call latest, with the cask on the tap's `release-<version>` branch. It is published only after `Tools/check-distribution.py --tag` (the Distribution Checks workflow) and `Tests/manual/release-install.md` on clean Mac and Windows machines pass, using the very files and commands people get. The same checks run daily on what is live.
+- **A download names a release that carries it.** A version the Mac ships alone leaves the latest release without a Windows setup, so every Windows link is pinned to the newest release that has one until a release carrying Windows is latest again. The suite checks that the links agree and never leave a Mac-only version to `latest`; `check-distribution.py` checks that pinned ones are current.
 - **Every release runs the everyday-use cases** (`Tests/manual/everyday-*.md`) on Mac and Windows, besides the scripted ones: someone doing a person's tasks and reporting anything that would stop or irritate them.
 - **A bug a person hit gets a test that would have caught it** before its fix ships, in the suite where that code is tested.
 
@@ -78,6 +80,13 @@
 - **A new page or address goes to Search Console the day it ships:** the sitemap submitted in the `aadityamore.com` Domain property, the page sent through URL Inspection, and the submission recorded in the note and in the portfolio's `docs/seo.md`.
 - **`release-notes/` stays out of the index;** they are fragments of the update dialog, not pages.
 - **The page is found by what it does:** the title and the one `<h1>` name Claude Graft and say "multiple Claude accounts", and every question in the `FAQPage` data is on the page word for word.
+
+### Token analytics — [notes/token-analytics.md](../../notes/token-analytics.md)
+
+- **An answer counts once, at its largest output,** keyed by its message and request ids across every transcript (`TokenTranscript.keep`, `TokenLedger.answers`).
+- **The account comes from Graft, never from a transcript's owner stamp:** shared usage's holder, then the record's account folder, then the command line's login for anything but a Claude (`TokenAttribution.account`). What none places stays unmatched.
+- **Transcripts are read when the page is shown or refreshed, off the main thread,** and only past where the last reading stopped.
+- **The API price comes from a table in the app;** nothing is fetched, and a model with no price is counted but not priced.
 
 ### Diagnostics and verification — [notes/diagnostics-and-verification.md](../../notes/diagnostics-and-verification.md)
 

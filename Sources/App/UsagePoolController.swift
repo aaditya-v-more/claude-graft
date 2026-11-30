@@ -10,6 +10,15 @@ struct UsageSharing: Codable, Equatable {
     var lenders: [String: [String]] = [:]
     /// Conversations moved to an account by hand, by session.
     var assignments: [String: Assignment] = [:]
+    /// Where each conversation was last answered, for a relay that starts
+    /// again. Optional, so a file from before it was kept still reads.
+    var holders: [String: Assignment]? = nil
+    /// The accounts to use up first, first one first; nil goes by the resets.
+    var first: [String]? = nil
+    /// The account each Claude's next conversation starts on, until one
+    /// begins, the choice runs out or the Mac sleeps. One that is over stays
+    /// until the relay has been told so and has shown it was not taken.
+    var next: [PoolNext]? = nil
 
     struct Assignment: Codable, Equatable {
         var to: String
@@ -26,6 +35,8 @@ struct PoolAccount: Codable, Equatable, Identifiable {
     var accountUuid: String?
     var email: String?
     var organizationName: String?
+    /// Nil on an account signed in before organizations were told apart.
+    var organizationUuid: String? = nil
     var scopes: [String]
     var expires: Date
     var added: Date
@@ -33,6 +44,48 @@ struct PoolAccount: Codable, Equatable, Identifiable {
     /// Its colour in Graft, given when it was added. One that is also a
     /// Claude here shows that Claude's colour instead: see `preset(of:)`.
     var iconPreset: Shortcut.IconPreset? = nil
+    /// What a person called it; nil goes by its address.
+    var name: String? = nil
+
+    var allowance: Allowance? {
+        accountUuid.map { Allowance(account: $0, organization: organizationUuid) }
+    }
+
+    /// Two organizations of one login would read as the same line, so each
+    /// then says which it is.
+    func title(among others: [PoolAccount]) -> String? {
+        guard name == nil, let email, let organizationName,
+              others.contains(where: { $0.id != id && $0.name == nil && $0.email == email })
+        else { return name ?? email }
+        return email + " · " + organizationName
+    }
+}
+
+/// A login and the organization it was made in. One login can sit in two
+/// organizations, and each has an allowance of its own.
+struct Allowance: Equatable {
+    var account: String
+    var organization: String?
+
+    /// An organization nobody has seen is taken for the other's.
+    func isSame(as other: Allowance) -> Bool {
+        account == other.account
+            && (organization == nil || other.organization == nil || organization == other.organization)
+    }
+
+    /// What each goes by wherever accounts are counted: the login alone,
+    /// until two organizations are seen under it.
+    static func names(_ known: [String: Allowance]) -> [String: String] {
+        var seen: [String: Set<String>] = [:]
+        for one in known.values {
+            if let organization = one.organization { seen[one.account, default: []].insert(organization) }
+        }
+        return known.mapValues { one in
+            guard let organization = one.organization, (seen[one.account]?.count ?? 0) > 1
+            else { return one.account }
+            return one.account + "/" + organization
+        }
+    }
 }
 
 /// Keeps the relay running while any Claude draws on another account, tells it
@@ -90,6 +143,7 @@ final class UsagePoolController: ObservableObject {
         var archived = false
         var gone = false
         var focusedAt: Date?
+        var noTranscript = false
     }
 
     /// The conversation Claude last brought on screen in one profile, read
@@ -186,11 +240,40 @@ final class UsagePoolController: ObservableObject {
 
     static let mainKey = "main"
     static let accountPrefix = "account:"
+    /// Claude Code run outside Claude, which borrows like a Claude and has no
+    /// profile: every copy of it on this Mac shares one login.
+    static let commandLineKey = "cli"
+
+    enum CommandLineState: Equatable {
+        case off
+        case on
+        /// Wanted, and the relay is not answering: the lines wait for it.
+        case waiting
+        /// The settings already send Claude Code through a proxy, or trust a
+        /// certificate, of the person's own, which Graft leaves alone.
+        case conflict(String)
+        case unreadable
+    }
 
     static func key(for shortcut: Shortcut) -> String { shortcut.id.uuidString }
 
     @Published private(set) var sharing: UsageSharing
-    @Published private(set) var accounts: [PoolAccount]
+    @Published private(set) var accounts: [PoolAccount] {
+        didSet {
+            usage?.signedIn = accounts
+            nameAllowances()
+        }
+    }
+    /// What the service said of an account on the answer to its Start
+    /// Session, by account: the one figure for a login nobody borrows from
+    /// and the usage endpoint will not answer.
+    @Published private(set) var heard: [String: PoolLimits] = [:]
+    /// What an account's claude.ai sign-in said of it, by account: the
+    /// figures of a login the usage endpoint will not answer. See WebUsage.
+    @Published private(set) var seenOnWeb: [String: WebUsage.Held] = [:]
+    /// The address each account signs in with, by account id, as a Claude's
+    /// own login or a claude.ai sign-in told this Mac since launch.
+    @Published private(set) var addresses: [String: String] = [:]
     @Published private(set) var status: PoolStatus?
     @Published private(set) var problem: String?
     /// Something is lent and this Graft cannot read the key the logins are
@@ -203,10 +286,20 @@ final class UsagePoolController: ObservableObject {
     @Published private(set) var filed: [String: Filed] = [:]
     /// By Claude key.
     @Published private(set) var focused: [String: Focus] = [:]
-    /// Which account each Claude is signed into, by key. It comes out of each
-    /// profile's `config.json`, so a pass reads it on `queue` and a view only
-    /// ever reads this.
+    /// Which account each Claude is signed into, by key, as `Allowance.names`
+    /// has it. A pass reads the logins on `queue` and a view only ever reads
+    /// this.
     @Published private(set) var claudeAccounts: [String: String] = [:]
+    private var claudeLogins: [String: Allowance] = [:]
+    /// The same for the accounts signed in here.
+    private var accountNames: [String: String] = [:]
+    /// The command line's own login, as `~/.claude.json` names it.
+    @Published private(set) var commandLine: CommandLineLogin.Account?
+    @Published private(set) var commandLineState: CommandLineState = .off
+    /// Touched on `queue` alone: the last read of the command line's token,
+    /// and whether its settings held the lines when they last read.
+    private var lastCommandLineToken: (token: CommandLineLogin.Token, at: Date)?
+    private var commandLineHeld = false
 
     private weak var store: ShortcutStore?
     private weak var usage: UsageMonitor?
@@ -219,13 +312,18 @@ final class UsagePoolController: ObservableObject {
     private var syncing = false
     private var syncAgain = false
     private var observers: [NSObjectProtocol] = []
-    private let queue = DispatchQueue(label: "graft.usage-pool")
+    // Drained after every block: the record walk runs here every two seconds
+    // and on each change in a store, and with the default frequency the
+    // Foundation objects it reads go on piling up until the thread retires,
+    // which a queue this busy never lets it do.
+    private let queue = DispatchQueue(label: "graft.usage-pool", autoreleaseFrequency: .workItem)
     /// Touched on `queue` alone.
     private var children: [pid_t: DispatchSourceProcess] = [:]
     /// Touched on `queue` alone: each Claude's last login read whole, by key.
     private var lastLogins: [String: (login: Login, at: Date)] = [:]
     private var lastSpawn = Date.distantPast
-    private var recordCache: [String: (stamp: Date, session: String?, filed: Filed)] = [:]
+    /// `beside` names the record of the conversation a side chat was asked in.
+    private var recordCache: [String: (stamp: Date, session: String?, filed: Filed, beside: String?)] = [:]
     /// Sessions a record was seen for, in their own Claude's store and in
     /// another's. One of them with no record any more was deleted from its
     /// sidebar; one never seen is too new to have one.
@@ -259,12 +357,15 @@ final class UsagePoolController: ObservableObject {
     func attach(store: ShortcutStore, usage: UsageMonitor) {
         self.store = store
         self.usage = usage
+        usage.signedIn = accounts
+        usage.learned = { [weak self] in self?.learn(addresses: [$0: $1]) }
     }
 
     func start(store: ShortcutStore, usage: UsageMonitor) {
         attach(store: store, usage: usage)
         schedule()
         watchClaudes()
+        watchSleep()
         sync()
         let peek = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             self?.followStores()
@@ -301,6 +402,7 @@ final class UsagePoolController: ObservableObject {
                     if self.status != status { self.status = status }
                     if self.filed != records.filed { self.filed = records.filed }
                     if self.focused != records.focused { self.focused = records.focused }
+                    if self.settleNext() { self.sync() }
                 }
                 self.peekAgainIfAsked()
             }
@@ -358,25 +460,211 @@ final class UsagePoolController: ObservableObject {
         sync()
     }
 
+    // MARK: - The next conversation
+
+    /// Long enough to get to the Claude and start typing, short enough that a
+    /// choice forgotten about does not catch a conversation begun much later.
+    static let nextWindow: TimeInterval = 10 * 60
+
+    /// What the dropdown offers for the next conversation in a Claude.
+    struct NextConversation: Equatable {
+        var claude: String
+        /// Its own account first, one name to an account.
+        var choices: [String]
+        var chosen: String?
+        var until: Date?
+    }
+
+    /// The choice waiting for the next conversation `claude` begins.
+    func next(in claude: String, now: Date = Date()) -> PoolNext? {
+        sharing.next?.first { $0.claude == claude && $0.until > now }
+    }
+
+    /// Nil for a Claude that draws on nobody, which has nothing to choose.
+    func nextConversation(in claude: String?, now: Date = Date()) -> NextConversation? {
+        guard let claude else { return nil }
+        let choices = members(of: claude)
+        guard choices.count > 1 else { return nil }
+        let waiting = next(in: claude, now: now)
+        // By the name the list uses, which a renewed login can change.
+        let wanted = waiting.flatMap { accountUuid(of: $0.to) }
+        let chosen = waiting.flatMap { choice in
+            choices.first { $0 == choice.to || (wanted != nil && accountUuid(of: $0) == wanted) }
+        }
+        return NextConversation(claude: claude, choices: choices, chosen: chosen, until: waiting?.until)
+    }
+
+    /// Nil takes the choice back. Either way a choice already waiting there
+    /// is over at once.
+    func startNext(in claude: String, on member: String?, now: Date = Date()) {
+        var next = sharing
+        var waiting = Self.ended(next.next, in: claude, at: now) ?? []
+        if let member {
+            waiting.append(PoolNext(id: UUID().uuidString, claude: claude, to: member, at: now,
+                                    until: now.addingTimeInterval(Self.nextWindow)))
+        }
+        next.next = waiting.isEmpty ? nil : waiting
+        persist(next)
+        Diagnostics.note("usage next conversation", ["claude": claude, "chosen": member != nil])
+        sync()
+        // Nothing else redraws the bar at the moment the choice runs out.
+        if member != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.nextWindow + 1) { [weak self] in
+                self?.objectWillChange.send()
+                self?.sync()
+            }
+        }
+    }
+
+    /// Each choice still waiting, or only `claude`'s, made over at `now`. It
+    /// is still sent, so a conversation that began just before keeps it.
+    static func ended(_ waiting: [PoolNext]?, in claude: String? = nil, at now: Date) -> [PoolNext]? {
+        waiting?.map { (choice: PoolNext) -> PoolNext in
+            guard choice.until > now, claude == nil || choice.claude == claude else { return choice }
+            var over = choice
+            over.until = now
+            return over
+        }
+    }
+
+    /// A choice the relay gave to a conversation becomes that conversation's
+    /// own, as if picked from its row. Dated when it was made, so the row says
+    /// so if the account had no room for its first message.
+    static func settled(_ sharing: UsageSharing, taken: [String: String]) -> UsageSharing {
+        var next = sharing
+        for choice in sharing.next ?? [] {
+            guard let session = taken[choice.id] else { continue }
+            next.assignments[session] = UsageSharing.Assignment(to: choice.to, at: choice.at)
+        }
+        let left = (sharing.next ?? []).filter { taken[$0.id] == nil }
+        next.next = left.isEmpty ? nil : left
+        return next
+    }
+
+    /// Once the relay has answered a configuration made at `sent`, a choice
+    /// over by then that it has not given away never can be.
+    static func unspent(_ waiting: [PoolNext]?, over sent: Date) -> [PoolNext]? {
+        let left = (waiting ?? []).filter { $0.until > sent }
+        return left.isEmpty ? nil : left
+    }
+
+    /// The choices that still name an account their Claude draws on, its own
+    /// included. One over for a day goes even with no relay to say so.
+    static func standing(_ waiting: [PoolNext]?, lenders: [String: [String]],
+                         now: Date = Date()) -> [PoolNext]? {
+        let left = (waiting ?? []).filter { choice in
+            let list = lenders[choice.claude] ?? []
+            return !list.isEmpty && ([choice.claude] + list).contains(choice.to)
+                && now.timeIntervalSince(choice.until) < 86_400
+        }
+        return left.isEmpty ? nil : left
+    }
+
+    /// `sent` is when the configuration the relay just answered was made; a
+    /// look at the status alone delivers none.
+    private func settleNext(over sent: Date? = nil) -> Bool {
+        guard sharing.next != nil else { return false }
+        var next = Self.settled(sharing, taken: status?.taken ?? [:])
+        if let sent { next.next = Self.unspent(next.next, over: sent) }
+        guard next != sharing else { return false }
+        persist(next)
+        return true
+    }
+
+    /// Sleep ends a choice for the next conversation: it was made for the
+    /// next few minutes at the Mac, not for whenever somebody comes back. The
+    /// pass at sleep may not reach the relay, so waking makes another.
+    private func watchSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
+                                            queue: .main) { [weak self] _ in
+            guard let self, let ended = UsagePoolController.ended(self.sharing.next, at: Date()),
+                  ended != self.sharing.next else { return }
+            var next = self.sharing
+            next.next = ended
+            self.persist(next)
+            self.sync()
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                            queue: .main) { [weak self] _ in
+            guard self?.sharing.next != nil else { return }
+            self?.sync()
+        })
+    }
+
     /// One account signed in twice is one entry, holding the newer login.
     func add(_ account: PoolAccount, to claude: String) {
         var stored = account
-        if let uuid = account.accountUuid,
-           let index = accounts.firstIndex(where: { $0.accountUuid == uuid }) {
+        let login = account.allowance
+        if let login, let index = accounts.firstIndex(where: { $0.allowance?.isSame(as: login) == true }) {
             stored.id = accounts[index].id
             stored.iconPreset = accounts[index].iconPreset
+            stored.name = accounts[index].name
             accounts[index] = stored
         } else {
+            // The login's other organization is already here under its id.
+            if accounts.contains(where: { $0.id == stored.id }), let organization = account.organizationUuid {
+                stored.id += "/" + organization
+            }
             // One that is a Claude here takes that Claude's colour, and
             // keeps it should that Claude go.
-            stored.iconPreset = account.accountUuid
-                .flatMap { uuid in claudes.first { claudeAccounts[$0] == uuid } }
+            stored.iconPreset = login
+                .flatMap { login in claudes.first { claudeLogins[$0]?.isSame(as: login) == true } }
                 .map(preset(of:)) ?? Shortcut.IconPreset.next(besides: coloursInUse)
             accounts.append(stored)
         }
         saveAccounts()
         addLender(stored.id, to: claude)
         sync()
+        askUsage(of: stored.id)
+    }
+
+    /// A new login in the old one's place: its name, its colour and the
+    /// Claudes drawing on it stay as they were.
+    func renew(_ id: String, with account: PoolAccount) {
+        guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
+        var stored = account
+        stored.id = id
+        stored.iconPreset = accounts[index].iconPreset
+        stored.name = accounts[index].name
+        stored.added = accounts[index].added
+        accounts[index] = stored
+        saveAccounts()
+        sync()
+        askUsage(of: id)
+    }
+
+    /// An empty name, or its own address, goes back to the address.
+    func rename(_ id: String, to name: String) {
+        guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wanted = trimmed.isEmpty || trimmed == accounts[index].email ? nil : trimmed
+        guard accounts[index].name != wanted else { return }
+        accounts[index].name = wanted
+        saveAccounts()
+    }
+
+    func recolour(_ id: String, to preset: Shortcut.IconPreset) {
+        guard let index = accounts.firstIndex(where: { $0.id == id }),
+              accounts[index].iconPreset != preset else { return }
+        accounts[index].iconPreset = preset
+        saveAccounts()
+    }
+
+    /// Out of every Claude's list at once, which is what lets its login go.
+    func remove(account id: String) {
+        var next = sharing
+        for claude in Array(next.lenders.keys) {
+            next.lenders[claude]?.removeAll { $0 == id }
+            if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
+        }
+        save(next)
+        forgetUnusedAccounts()
+    }
+
+    /// The Claudes drawing on an account, and the command line.
+    func borrowers(of lender: String) -> [String] {
+        (claudes + [Self.commandLineKey]).filter { lenders(of: $0).contains(lender) }
     }
 
     private func forgetUnusedAccounts() {
@@ -384,7 +672,301 @@ final class UsagePoolController: ObservableObject {
         let kept = accounts.filter { used.contains($0.id) }
         guard kept.count != accounts.count else { return }
         accounts = kept
+        heard = heard.filter { used.contains($0.key) }
+        seenOnWeb = seenOnWeb.filter { used.contains($0.key) }
         saveAccounts()
+    }
+
+    /// Only an account's own login is renewed from here; a Claude's is
+    /// renewed by opening that Claude.
+    func needsSignIn(_ key: String) -> Bool {
+        key.hasPrefix(Self.accountPrefix)
+            && (status?.members.first { $0.id == key }?.tokenRefused == true || lending[key] == .expired)
+    }
+
+    /// Whether a lender can answer now, and if not what stands in the way.
+    func condition(of key: String, now: Date = Date()) -> String {
+        let isAccount = key.hasPrefix(Self.accountPrefix)
+        let reported = status?.members.first { $0.id == key }
+        if reported?.tokenRefused == true {
+            return isAccount ? L10n.text("Login refused · sign in again")
+                             : L10n.text("Login refused · open that Claude to renew it")
+        }
+        switch lending[key] {
+        case nil:
+            return L10n.text("Checking its login…")
+        case .signedOut:
+            return L10n.text("Not signed in")
+        case .expired:
+            return isAccount ? L10n.text("Login expired · sign in again")
+                             : L10n.text("Login expired · open that Claude to renew it")
+        case .unreadable:
+            return L10n.text("Login locked · open the keychain from the menu bar")
+        case .ready:
+            break
+        }
+        if let limits = reported?.limits, !PoolPolicy.hasRoom(limits, now: now) {
+            if let until = PoolPolicy.fullUntil(limits, now: now) {
+                return L10n.format("Full until %@", UsageMonitor.clock(until, now: now))
+            }
+            return L10n.text("Full")
+        }
+        if let served = reported?.served, served > 0 {
+            return L10n.format("Ready · answered %ld requests", served)
+        }
+        return L10n.text("Ready")
+    }
+
+    func needsAttention(_ key: String) -> Bool {
+        status?.members.first { $0.id == key }?.tokenRefused == true
+            || (lending[key] != nil && lending[key] != .ready)
+    }
+
+    // MARK: - A signed-in account's figures
+
+    private func askUsage(of id: String, pressed: Bool = false) {
+        guard let store else { return }
+        usage?.invalidate(account: id)
+        // A press has already asked the keychain once; this asks nobody.
+        usage?.refresh(store, interactive: pressed, prompting: pressed ? .no : nil,
+                       freshness: pressed ? .now : .recent, account: id)
+    }
+
+    /// The service's headers name a five-hour reset on every answer for an
+    /// account that has the window, so one without a reset has no window.
+    static func usage(from limits: PoolLimits, keeping prior: Graft.Usage? = nil) -> Graft.Usage {
+        let fiveHour = limits.fiveHourReset == nil && limits.fiveHour == 0
+            ? nil : Int((limits.fiveHour * 100).rounded())
+        return Graft.Usage(fiveHour: fiveHour, week: Int((limits.week * 100).rounded()),
+                           organization: nil, sampled: limits.observed,
+                           fiveHourReset: limits.fiveHourReset, weekReset: limits.weekReset,
+                           fable: prior?.fable, fableReset: prior?.fableReset)
+    }
+
+    /// One figure for an account signed in here, the newest of what the usage
+    /// endpoint said, what a Claude on the same account shows and what the
+    /// service said on that account's own answers.
+    func entry(forAccount id: String) -> UsageMonitor.Entry? {
+        guard accounts.contains(where: { $0.id == id }) else { return nil }
+        var entry = usage?.entry(forAccount: id)
+            ?? UsageMonitor.Entry(name: "", profile: UsageMonitor.Entry.noProfile, usage: nil,
+                                  isRunning: false, account: id)
+        entry.name = name(of: id)
+        if let its = claude(sameAccountAs: id).flatMap(profile(of:)).flatMap({ usage?.entry(for: $0) }),
+           its.usage != nil, (its.refreshed ?? .distantPast) > (entry.refreshed ?? .distantPast) {
+            entry.usage = its.usage
+            entry.isLive = its.isLive
+            entry.plan = its.plan ?? entry.plan
+            entry.refreshed = its.refreshed
+        }
+        if let web = seenOnWeb[id], web.fetched > (entry.refreshed ?? .distantPast) {
+            let live = web.reading
+            entry.usage = Graft.Usage(fiveHour: live.fiveHour, week: live.week, organization: nil,
+                                      sampled: web.fetched, fiveHourReset: live.fiveHourReset,
+                                      weekReset: live.weekReset, fable: live.fable, fableReset: live.fableReset)
+            entry.isLive = true
+            entry.plan = live.plan ?? entry.plan
+            entry.refreshed = web.fetched
+        }
+        let answers = [status?.members.first { $0.id == id }?.limits, heard[id]].compactMap { $0 }
+        for limits in answers where limits.observed > (entry.refreshed ?? .distantPast) {
+            entry.usage = Self.usage(from: limits, keeping: entry.usage)
+            entry.isLive = false
+            entry.refreshed = limits.observed
+        }
+        return entry
+    }
+
+    func learn(web held: WebUsage.Held, for id: String) {
+        guard accounts.contains(where: { $0.id == id }) else { return }
+        seenOnWeb[id] = held
+    }
+
+    func learn(addresses found: [String: String]) {
+        let next = addresses.merging(found) { $1 }
+        if next != addresses { addresses = next }
+    }
+
+    /// The address an account signs in with, where this Mac has been told.
+    func address(of key: String) -> String? {
+        if let account = accounts.first(where: { $0.id == key }) {
+            return account.email ?? account.accountUuid.flatMap { addresses[$0] }
+        }
+        guard let uuid = claudeLogins[key]?.account else { return nil }
+        return addresses[uuid] ?? accounts.first { $0.accountUuid == uuid }?.email
+    }
+
+    /// The accounts a Claude draws on besides its own, in the order it asks.
+    func drawnOn(by claude: String) -> [String] {
+        Array(members(of: claude).dropFirst())
+    }
+
+    /// The accounts no Claude in a list draws on, which a list by Claude
+    /// would otherwise leave out.
+    func accountsAlone(besides claudes: [String]) -> [PoolAccount] {
+        let shown = Set(claudes.flatMap(drawnOn(by:)).map { accountUuid(of: $0) ?? $0 })
+        return accountsAlone.filter { !shown.contains(accountUuid(of: $0.id) ?? $0.id) }
+    }
+
+    /// One Auto-start switch to an account, wherever it is listed: an
+    /// account that is also a Claude here goes by that Claude.
+    func autoStartKey(of key: String) -> String {
+        key.hasPrefix(Self.accountPrefix) ? claude(sameAccountAs: key) ?? key : key
+    }
+
+    /// Accounts with no Claude of their own here, which the list of Claudes
+    /// does not already show.
+    var accountsAlone: [PoolAccount] {
+        accounts.filter { claude(sameAccountAs: $0.id) == nil }
+    }
+
+    /// The figures of whatever a key names: a Claude's own, or those of an
+    /// account signed in here.
+    func entry(of key: String) -> UsageMonitor.Entry? {
+        key.hasPrefix(Self.accountPrefix) ? entry(forAccount: key)
+            : profile(of: key).flatMap { usage?.entry(for: $0) }
+    }
+
+    /// Which of a Claude's accounts answers a conversation, by the name that
+    /// Claude lists it under: the relay may know it by another of its names.
+    static func answering(_ chat: Chat?, among members: [String], account: (String) -> String?) -> String? {
+        guard let key = chat.flatMap(answeringKey) else { return nil }
+        let wanted = account(key)
+        return members.first { $0 == key || (wanted != nil && account($0) == wanted) }
+    }
+
+    /// The accounts being spent now: each one answering a conversation heard
+    /// from in the last half hour, in a Claude that is open.
+    static func spent(_ chats: [Chat], open: Set<String>, account: (String) -> String?,
+                      now: Date = Date()) -> Set<String> {
+        Set(chats.filter { open.contains($0.claude) && now.timeIntervalSince($0.lastAt) < 30 * 60 }
+            .compactMap(answeringKey).map { account($0) ?? $0 })
+    }
+
+    /// Accounts with no Claude here, as the bar weighs them beside the Claudes.
+    func accountsWeighed(now: Date = Date()) -> [UsageMonitor.Entry] {
+        let open = Set((usage?.entries ?? []).filter(\.isRunning).map(\.key))
+        let spent = Self.spent((status?.sessions ?? []).filter(isShown).map(chat(for:)), open: open,
+                               account: accountUuid(of:), now: now)
+        return accountsAlone.compactMap { account in
+            guard var entry = entry(forAccount: account.id) else { return nil }
+            entry.isRunning = spent.contains(accountUuid(of: account.id) ?? account.id)
+            return entry
+        }
+    }
+
+    /// What Graft itself has learnt of an account, for a relay that has sent
+    /// it nothing yet.
+    private func knownLimits(of id: String) -> PoolLimits? {
+        let asked = usage?.entry(forAccount: id).flatMap { entry -> PoolLimits? in
+            guard entry.isLive, let figures = entry.usage, let taken = entry.refreshed else { return nil }
+            var limits = PoolLimits(fiveHourPercent: figures.fiveHour, fiveHourReset: figures.fiveHourReset,
+                                    weekPercent: figures.week, weekReset: figures.weekReset, observed: taken)
+            limits.models = Self.modelWindows(figures)
+            return limits
+        }
+        // What was heard on an answer says nothing of one model's week, so
+        // the last reading of that goes with it.
+        var newest = [asked, heard[id]].compactMap { $0 }.max { $0.observed < $1.observed }
+        if newest?.models == nil { newest?.models = asked?.models }
+        return newest
+    }
+
+    /// The weeks that count one family of models alone, as the usage
+    /// endpoint reports them, for the relay to pass an account over by.
+    static func modelWindows(_ figures: Graft.Usage) -> [String: PoolLimits.Window]? {
+        figures.fable.map { ["fable": PoolLimits.Window(used: Double($0) / 100, reset: figures.fableReset)] }
+    }
+
+    /// The order accounts are used up in, as somebody set it; empty goes by
+    /// the weekly resets.
+    func setOrder(_ keys: [String]) {
+        var next = sharing
+        next.first = keys.isEmpty ? nil : keys
+        save(next)
+    }
+
+    var orderIsSet: Bool { sharing.first != nil }
+
+    /// Claudes that exist, then the accounts that are none of them.
+    var everyone: [String] {
+        [Self.mainKey] + (store?.shortcuts ?? []).filter { $0.installedName != nil }.map(Self.key(for:))
+            + accountsAlone.map(\.id)
+    }
+
+    func figures(of key: String) -> Graft.Usage? {
+        if key == Self.commandLineKey {
+            // Its own figures are a Claude's or an account's on the same login,
+            // or what the relay heard on its answers.
+            if let claude = claude(sameAccountAs: key) { return figures(of: claude) }
+            if let uuid = accountUuid(of: key), let account = accounts.first(where: { accountUuid(of: $0.id) == uuid }) {
+                return figures(of: account.id)
+            }
+            return status?.members.first { $0.id == key }?.limits.map { Self.usage(from: $0) }
+        }
+        return key.hasPrefix(Self.accountPrefix) ? entry(forAccount: key)?.usage
+            : profile(of: key).flatMap { usage?.entry(for: $0) }?.usage
+    }
+
+    /// An account as a menu offers it, with what its five hours have spent:
+    /// the reason to pick one is nearly always room.
+    func roomTitle(of key: String) -> String {
+        guard let spent = figures(of: key)?.fiveHour else { return name(of: key) }
+        return name(of: key) + " · \(spent)%"
+    }
+
+    /// The order in effect, which is the relay's: see `PoolPolicy.order`.
+    func order(now: Date = Date()) -> [String] {
+        Self.order(everyone, first: sharing.first ?? [], account: accountUuid(of:),
+                   reset: { self.figures(of: $0)?.weekReset }, now: now)
+    }
+
+    static func order(_ keys: [String], first: [String], account: (String) -> String?,
+                      reset: (String) -> Date?, now: Date) -> [String] {
+        let named = first.map { account($0) ?? $0 }
+        let ranked = keys.enumerated().map { index, key in
+            (key: key, index: index, place: named.firstIndex(of: account(key) ?? key),
+             reset: PoolPolicy.nextWeekReset(reset(key), now: now))
+        }
+        return ranked.sorted { a, b in
+            if a.place != b.place { return (a.place ?? Int.max) < (b.place ?? Int.max) }
+            if a.reset != b.reset { return (a.reset ?? .distantFuture) < (b.reset ?? .distantFuture) }
+            return a.index < b.index
+        }.map(\.key)
+    }
+
+    /// Puts one account at a place, which makes the whole order somebody's.
+    func move(_ key: String, to place: Int) {
+        setOrder(Self.moved(key, to: place, in: order()))
+    }
+
+    static func moved(_ key: String, to place: Int, in keys: [String]) -> [String] {
+        var keys = keys
+        guard let from = keys.firstIndex(of: key), keys.indices.contains(place) else { return keys }
+        keys.insert(keys.remove(at: from), at: place)
+        return keys
+    }
+
+    /// Only ever from a Start Session button, as `SessionStarter` asks. The
+    /// answer is nil when the window is open, or what went wrong.
+    func startSession(account id: String, done: @escaping (String?) -> Void) {
+        guard let account = accounts.first(where: { $0.id == id }) else {
+            return done(L10n.text("That account's login could not be read on this Mac."))
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = SessionStarter.start(account: account, interactive: true)
+            DispatchQueue.main.async {
+                self.heardFromSession(account: id, limits: outcome.limits, pressed: true)
+                done(outcome.failure?.errorDescription)
+            }
+        }
+    }
+
+    /// What a session's answer said of an account, pressed for or not.
+    func heardFromSession(account id: String, limits: PoolLimits?, pressed: Bool = false) {
+        if let limits { heard[id] = limits }
+        askUsage(of: id, pressed: pressed)
+        sync()
     }
 
     private func save(_ next: UsageSharing) {
@@ -415,7 +997,7 @@ final class UsagePoolController: ObservableObject {
     /// A shortcut deleted, or a draft discarded, leaves its id behind here with
     /// nothing to stand for, as a borrower and as a lender alike.
     private func prune(against store: ShortcutStore, now: Date = Date()) {
-        let known = Set([Self.mainKey] + store.shortcuts.map(Self.key(for:)) + accounts.map(\.id))
+        let known = Set([Self.mainKey, Self.commandLineKey] + store.shortcuts.map(Self.key(for:)) + accounts.map(\.id))
         var next = sharing
         for (claude, list) in next.lenders {
             let kept = known.contains(claude) ? list.filter(known.contains) : []
@@ -423,13 +1005,42 @@ final class UsagePoolController: ObservableObject {
         }
         // A choice made by hand outlives the cache it was protecting, but not
         // the day: by then the conversation is over or somebody has moved on.
-        let active = Set((status?.sessions ?? []).filter { now.timeIntervalSince($0.lastAt) < 86_400 }.map(\.id))
-        next.assignments = next.assignments.filter {
-            active.contains($0.key) || now.timeIntervalSince($0.value.at) < 86_400
+        // Not before the relay has been heard from: with nothing to go by,
+        // every choice older than a day looked like one nobody was using.
+        if let status {
+            let active = Set(status.sessions.filter { now.timeIntervalSince($0.lastAt) < 86_400 }.map(\.id))
+            next.assignments = next.assignments.filter {
+                active.contains($0.key) || now.timeIntervalSince($0.value.at) < 86_400
+            }
         }
+        if let first = next.first {
+            let kept = first.filter(known.contains)
+            next.first = kept.isEmpty ? nil : kept
+        }
+        next.next = Self.standing(next.next, lenders: next.lenders, now: now)
+        let held = Self.holders(next.holders ?? [:], hearing: status?.sessions ?? [], known: known)
+        next.holders = held.isEmpty ? nil : held
         guard next != sharing else { return }
         persist(next)
         forgetUnusedAccounts()
+    }
+
+    static let holdersKept = 256
+
+    /// What the relay says of each conversation it carried, kept for the next
+    /// relay. A date moves only once it is an hour out, so a conversation in
+    /// use is not a file written on every pass.
+    static func holders(_ kept: [String: UsageSharing.Assignment], hearing sessions: [PoolSession],
+                        known: Set<String>) -> [String: UsageSharing.Assignment] {
+        var next = kept.filter { known.contains($0.value.to) }
+        for session in sessions {
+            guard let account = session.servedBy, known.contains(account) else { continue }
+            if let had = next[session.id], had.to == account, session.lastAt.timeIntervalSince(had.at) < 3600 { continue }
+            next[session.id] = UsageSharing.Assignment(to: account, at: session.lastAt)
+        }
+        guard next.count > holdersKept else { return next }
+        let newest = next.sorted { $0.value.at != $1.value.at ? $0.value.at > $1.value.at : $0.key < $1.key }
+        return Dictionary(uniqueKeysWithValues: newest.prefix(holdersKept).map { ($0.key, $0.value) })
     }
 
     // MARK: - Names
@@ -441,8 +1052,9 @@ final class UsagePoolController: ObservableObject {
 
     func name(of key: String) -> String {
         if key == Self.mainKey { return "Claude" }
+        if key == Self.commandLineKey { return L10n.text("Claude Code CLI") }
         if let account = accounts.first(where: { $0.id == key }) {
-            return account.email ?? L10n.text("Signed-in account")
+            return account.title(among: accounts) ?? L10n.text("Signed-in account")
         }
         return UUID(uuidString: key).flatMap { store?.shortcut($0) }?.name ?? L10n.text("Removed shortcut")
     }
@@ -459,7 +1071,7 @@ final class UsagePoolController: ObservableObject {
         return accounts.first { $0.id == key }?.iconPreset ?? .graphite
     }
 
-    private func claude(sameAccountAs key: String) -> String? {
+    func claude(sameAccountAs key: String) -> String? {
         guard let uuid = accountUuid(of: key) else { return nil }
         return claudes.first { claudeAccounts[$0] == uuid }
     }
@@ -489,9 +1101,26 @@ final class UsagePoolController: ObservableObject {
         return claudes.first { self.profile(of: $0).map(PoolEnvironment.key(for:)) == wanted }
     }
 
+    /// The allowance a Claude or an account draws on, by the name it is
+    /// counted under: two keys with one answer are one allowance.
     func accountUuid(of key: String) -> String? {
-        if let account = accounts.first(where: { $0.id == key }) { return account.accountUuid }
+        if let account = accounts.first(where: { $0.id == key }) {
+            return accountNames[key] ?? account.accountUuid
+        }
         return claudeAccounts[key]
+    }
+
+    func allowance(of key: String) -> Allowance? {
+        accounts.first { $0.id == key }?.allowance ?? claudeLogins[key]
+    }
+
+    private func nameAllowances() {
+        var known = claudeLogins
+        for account in accounts { known[account.id] = account.allowance }
+        let names = Allowance.names(known)
+        let ours = names.filter { claudeLogins[$0.key] != nil }
+        if claudeAccounts != ours { claudeAccounts = ours }
+        accountNames = names.filter { claudeLogins[$0.key] == nil }
     }
 
     /// Off the main thread: every one of these is a file read.
@@ -501,8 +1130,11 @@ final class UsagePoolController: ObservableObject {
         return found
     }
 
-    func learnAccounts(_ found: [String: String]) {
-        if claudeAccounts != found { claudeAccounts = found }
+    func learnAccounts(_ found: [String: Allowance]) {
+        if claudeLogins != found {
+            claudeLogins = found
+            nameAllowances()
+        }
         // After the Claudes' accounts are known, so an account that is one of
         // them takes its colour rather than using up a free one.
         colourAccounts()
@@ -544,24 +1176,45 @@ final class UsagePoolController: ObservableObject {
             .map(chat(for:))
     }
 
+    /// Every conversation the conversations bar lists: each the relay carried
+    /// in the last day, from a Claude or the command line that draws on
+    /// another account, newest first.
+    func conversations() -> [Chat] {
+        guard let status else { return [] }
+        return status.sessions.filter(isShown).sorted { $0.lastAt > $1.lastAt }.prefix(50).map(chat(for:))
+    }
+
+    static func isCommandLine(_ chat: Chat) -> Bool { chat.claude == commandLineKey }
+
     /// A conversation archived or deleted in its sidebar has been put away,
     /// and the menu bar stops naming it; so has one in a Claude that no
     /// longer draws on anybody.
     private func isShown(_ session: PoolSession) -> Bool {
-        !lenders(of: session.from).isEmpty && filed[session.id].map { !$0.archived && !$0.gone } != false
+        !lenders(of: session.from).isEmpty
+            && filed[session.id].map { !$0.archived && !$0.gone && !$0.noTranscript } != false
     }
 
     private func chat(for session: PoolSession) -> Chat {
-        let assigned = sharing.assignments[session.id]?.to
+        let choice = sharing.assignments[session.id]
+        let assigned = choice?.to
         return Chat(id: session.id, title: filed[session.id]?.title, claude: session.from,
                     servedBy: session.servedBy, assigned: assigned,
                     choices: oneEach([session.from] + lenders(of: session.from)),
                     lastAt: session.lastAt,
-                    passedOver: assigned != nil && session.servedBy != assigned
-                        && !session.passedOver.isEmpty,
+                    passedOver: Self.passedOver(session, choice: choice, account: accountUuid(of:)),
                     startedAt: session.startedAt,
                     focusedAt: filed[session.id]?.focusedAt,
                     promptedAt: session.promptedAt)
+    }
+
+    /// Whether the account chosen for a conversation is not the one answering
+    /// it. An account with no room is left out before it is asked, so nothing
+    /// is passed over then, and only an answer newer than the choice says so.
+    static func passedOver(_ session: PoolSession, choice: UsageSharing.Assignment?,
+                           account: (String) -> String? = { _ in nil }) -> Bool {
+        guard let choice, let answered = session.servedBy,
+              (account(answered) ?? answered) != (account(choice.to) ?? choice.to) else { return false }
+        return !session.passedOver.isEmpty || session.lastAt > choice.at
     }
 
     /// Everyone a Claude draws on, itself first, one name to an account.
@@ -674,7 +1327,9 @@ final class UsagePoolController: ObservableObject {
         let accounts = self.accounts
 
         var involved: [String] = []
-        for (claude, list) in sharing.lenders where !list.isEmpty {
+        // Sorted, because two shortcuts on one profile keep the first seen,
+        // and a dictionary's order changes from one launch to the next.
+        for (claude, list) in sharing.lenders.sorted(by: { $0.key < $1.key }) where !list.isEmpty {
             for key in [claude] + list where !involved.contains(key) { involved.append(key) }
         }
         var seen = Set<String>()
@@ -682,8 +1337,13 @@ final class UsagePoolController: ObservableObject {
         // one account's room twice.
         let inputs = involved.compactMap { key -> Input? in
             if let account = accounts.first(where: { $0.id == key }) {
-                return Input(key: key, name: account.email ?? key, profile: nil, account: account,
-                             borrowsFrom: [], limits: nil)
+                return Input(key: key, name: account.title(among: accounts) ?? key, profile: nil, account: account,
+                             borrowsFrom: [], limits: knownLimits(of: key))
+            }
+            if key == Self.commandLineKey {
+                guard Self.isSupported else { return nil }
+                return Input(key: key, name: name(of: key), profile: nil, account: nil,
+                             borrowsFrom: sharing.lenders[key] ?? [], limits: nil)
             }
             guard let profile = profile(of: key),
                   seen.insert(PoolEnvironment.key(for: profile)).inserted else { return nil }
@@ -691,6 +1351,7 @@ final class UsagePoolController: ObservableObject {
             if let entry = usage.entry(for: profile), let figures = entry.usage, let taken = entry.refreshed {
                 limits = PoolLimits(fiveHourPercent: figures.fiveHour, fiveHourReset: figures.fiveHourReset,
                                     weekPercent: figures.week, weekReset: figures.weekReset, observed: taken)
+                limits?.models = Self.modelWindows(figures)
             }
             return Input(key: key, name: name(of: key), profile: profile, account: nil,
                          borrowsFrom: sharing.lenders[key] ?? [], limits: limits)
@@ -698,43 +1359,81 @@ final class UsagePoolController: ObservableObject {
         // Every Claude Graft knows of, so one that stopped borrowing has its
         // lines taken out as well as one that started has them put in.
         let claudeProfiles = claudes.compactMap { key in profile(of: key).map { (key, $0) } }
+        // The organization each Claude last ran under, which no login says.
+        var inUse: [String: String] = [:]
+        for (key, profile) in claudeProfiles {
+            inUse[key] = usage.entry(for: profile)?.usage?.organization?.lowercased()
+        }
         let assignments = sharing.assignments.mapValues(\.to)
+        let holders = sharing.holders?.mapValues(\.to)
+        let first = sharing.first
+        let waiting = sharing.next
+        let wantsCommandLine = inputs.contains { $0.key == Self.commandLineKey }
 
         queue.async {
             var lending: [String: Lending] = [:]
             let signedInto = Self.readAccounts(claudeProfiles)
+            let commandLine = CommandLineLogin.account()
             // Shut is not missing: no item at all is a Mac with no logins to
             // lend, while a shut one has them and this build may not read them
             // yet, which every update does to an ad-hoc signed app.
             var key: Data?
             var keyShut = false
             do { key = try ClaudeCredentials.safeStorageKey(prompting: .no) } catch { keyShut = true }
+            var logins: [String: Login] = [:]
+            for input in inputs {
+                guard let profile = input.profile else { continue }
+                var login = Self.login(of: profile, inUse: inUse[input.key])
+                if !keyShut {
+                    if login.state != .unreadable { self.lastLogins[input.key] = (login, Date()) }
+                    login = Self.steady(login, kept: self.lastLogins[input.key])
+                }
+                logins[input.key] = login
+            }
+            if wantsCommandLine { logins[Self.commandLineKey] = self.commandLineLogin() }
+            var claudeLogins: [String: Allowance] = [:]
+            for (claude, account) in signedInto {
+                claudeLogins[claude] = Allowance(account: account,
+                                                 organization: logins[claude]?.organization ?? inUse[claude])
+            }
+            if let commandLine { claudeLogins[Self.commandLineKey] = commandLine.allowance }
+            var known = claudeLogins
+            for account in accounts { known[account.id] = account.allowance }
+            let allowances = Allowance.names(known)
             let members = inputs.map { input -> PoolMember in
                 if let account = input.account {
                     let token = key.flatMap { ClaudeCredentials.unseal(account.sealed, key: $0) }
                         .map { String(decoding: $0, as: UTF8.self) }
                     let current = token != nil && account.expires > Date().addingTimeInterval(120)
                     lending[input.key] = token == nil ? .unreadable : current ? .ready : .expired
-                    return PoolMember(id: input.key, name: input.name, account: account.accountUuid,
+                    return PoolMember(id: input.key, name: input.name, account: allowances[input.key],
                                       identify: token.map { [UsagePool.digest($0)] } ?? [],
-                                      token: current ? token : nil, limits: nil, borrowsFrom: nil)
+                                      token: current ? token : nil, limits: input.limits, borrowsFrom: nil)
                 }
-                var login = Self.login(of: input.profile!)
-                if !keyShut {
-                    if login.state != .unreadable { self.lastLogins[input.key] = (login, Date()) }
-                    login = Self.steady(login, kept: self.lastLogins[input.key])
-                }
+                let login = logins[input.key] ?? (.unreadable, [], nil, nil)
                 lending[input.key] = login.state
                 return PoolMember(id: input.key, name: input.name,
-                                  account: signedInto[input.key],
+                                  account: allowances[input.key],
                                   identify: login.identify, token: login.token, limits: input.limits,
                                   borrowsFrom: input.borrowsFrom)
             }
-            let configuration = PoolConfiguration(enabled: true, members: members, assignments: assignments)
+            let configuration = PoolConfiguration(enabled: true, members: members, assignments: assignments,
+                                                  holders: holders, first: first, next: waiting)
             let journal = PoolEnvironment.readJournal()
-            let wanted = !members.isEmpty || !journal.profiles.isEmpty
+            // Read before the relay is told anything: lines still in, or a
+            // Claude Code that read them before they came out, need it up.
+            let commandLineReading = CommandLineEnvironment.read()
+            let commandLineHeld = commandLineReading?.holding ?? self.commandLineHeld
+            let wanted = !members.isEmpty || !journal.profiles.isEmpty || commandLineHeld
+                || CommandLineEnvironment.stillPointing()
             let paused = keyShut && !members.isEmpty
+            let sent = Date()
             var (status, problem) = self.deliver(configuration, wanted: wanted, complete: !keyShut)
+            // Shut, the relay is only asked how it is, and told nothing.
+            var configured = status != nil && !keyShut
+            let commandLineState = Self.settleCommandLine(wanted: wantsCommandLine, relayReady: status != nil,
+                                                          reading: commandLineReading)
+            self.commandLineHeld = CommandLineEnvironment.read()?.holding ?? commandLineHeld
 
             var environment: [String: ClaudeCodeEnvironment.State] = [:]
             if let key, wanted {
@@ -754,6 +1453,7 @@ final class UsagePoolController: ObservableObject {
                 // A relay that was not needed until the lines went in.
                 if status == nil, states.values.contains(where: \.holdsLines) {
                     (status, problem) = self.deliver(configuration, wanted: true, complete: true)
+                    configured = status != nil
                 }
             } else if wanted, key == nil {
                 problem = problem ?? (paused
@@ -762,10 +1462,13 @@ final class UsagePoolController: ObservableObject {
             }
 
             let records = self.lookUpRecords(status?.sessions ?? [], profiles: claudeProfiles)
+            let delivered = configured ? sent : nil
             DispatchQueue.main.async {
-                self.learnAccounts(signedInto)
+                self.learnAccounts(claudeLogins)
                 // Only what changed: every assignment redraws whatever is
                 // watching, and most passes change nothing.
+                if self.commandLine != commandLine { self.commandLine = commandLine }
+                if self.commandLineState != commandLineState { self.commandLineState = commandLineState }
                 if self.lending != lending { self.lending = lending }
                 if self.lendingPaused != paused { self.lendingPaused = paused }
                 if self.status != status { self.status = status }
@@ -773,6 +1476,7 @@ final class UsagePoolController: ObservableObject {
                 if self.environment != environment { self.environment = environment }
                 if self.filed != records.filed { self.filed = records.filed }
                 if self.focused != records.focused { self.focused = records.focused }
+                if self.settleNext(over: delivered) { self.syncAgain = true }
                 self.syncing = false
                 if self.syncAgain {
                     self.syncAgain = false
@@ -783,7 +1487,7 @@ final class UsagePoolController: ObservableObject {
         }
     }
 
-    typealias Login = (state: Lending, identify: [String], token: String?)
+    typealias Login = (state: Lending, identify: [String], token: String?, organization: String?)
 
     /// A login that could not be read this pass, with the key in hand, is a
     /// `config.json` caught as Claude renames a new one over it. Sent as it
@@ -798,22 +1502,88 @@ final class UsagePoolController: ObservableObject {
 
     /// Never prompts. The usage monitor is what asks for keychain access, once,
     /// and the key it gets is the one every read in this process shares.
-    private static func login(of profile: URL) -> Login {
+    private static func login(of profile: URL, inUse: String?) -> Login {
         do {
             guard let all = try ClaudeCredentials.tokens(for: profile, prompting: .no) else {
-                return (.signedOut, [], nil)
+                return (.signedOut, [], nil, nil)
             }
-            let current = all.filter(\.isCurrent)
-            let lent = current.filter { $0.scopes.contains(UsagePool.lendingScope) }
-                .max { $0.expires < $1.expires }
-                ?? current.filter { $0.covers([ClaudeCredentials.inferenceScope]) }
-                .max { $0.expires < $1.expires }
-            return (lent == nil ? .expired : .ready, all.map { UsagePool.digest($0.value) }, lent?.value)
+            let lent = lent(from: all, inUse: inUse)
+            return (lent == nil ? .expired : .ready, all.map { UsagePool.digest($0.value) }, lent?.value,
+                    lent?.organization)
         } catch ClaudeCredentials.Failure.notSignedIn {
-            return (.signedOut, [], nil)
+            return (.signedOut, [], nil, nil)
         } catch {
-            return (.unreadable, [], nil)
+            return (.unreadable, [], nil, nil)
         }
+    }
+
+    /// Read again at most every 25 seconds, since each read starts a process;
+    /// a read that fails keeps the last token found for ten minutes. Nothing
+    /// is lent: the command line only borrows. On `queue`.
+    private func commandLineLogin(now: Date = Date()) -> Login {
+        let kept = lastCommandLineToken
+        var token: CommandLineLogin.Token
+        if let kept, now.timeIntervalSince(kept.at) < 25, !Self.expiring(kept.token, now: now) {
+            token = kept.token
+        } else {
+            token = CommandLineLogin.token()
+            if token == .unreadable, let kept, case .found = kept.token, now.timeIntervalSince(kept.at) < 600 {
+                token = kept.token
+            } else {
+                lastCommandLineToken = (token, now)
+            }
+        }
+        switch token {
+        case .found(let digest, let expires):
+            return ((expires ?? .distantFuture) > now ? .ready : .expired, [digest], nil, nil)
+        case .signedOut:
+            return (.signedOut, [], nil, nil)
+        case .unreadable:
+            return (.unreadable, [], nil, nil)
+        }
+    }
+
+    /// Around the time Claude Code replaces it; a token long expired is one
+    /// nothing is running to renew, and is read at the usual pace.
+    private static func expiring(_ token: CommandLineLogin.Token, now: Date) -> Bool {
+        guard case .found(_, let expires?) = token else { return false }
+        return (-60..<120).contains(expires.timeIntervalSince(now))
+    }
+
+    /// The lines go in only while the relay answers, and come out the moment
+    /// they are not wanted or it does not: a command line pointed at a relay
+    /// that is not there cannot reach the service at all.
+    static func settleCommandLine(wanted: Bool, relayReady: Bool,
+                                  reading: CommandLineEnvironment.Reading?) -> CommandLineState {
+        guard wanted else {
+            if reading?.holding != false { CommandLineEnvironment.takeOut() }
+            return .off
+        }
+        guard let reading else { return .unreadable }
+        if let name = reading.conflict {
+            if reading.holding { CommandLineEnvironment.takeOut() }
+            return .conflict(name)
+        }
+        guard relayReady else {
+            if reading.holding { CommandLineEnvironment.takeOut() }
+            return .waiting
+        }
+        switch CommandLineEnvironment.putIn() {
+        case .written, .unchanged:
+            return .on
+        case .refused:
+            return CommandLineEnvironment.read().flatMap { $0.conflict.map(CommandLineState.conflict) } ?? .unreadable
+        }
+    }
+
+    /// A profile that has been in two organizations holds a login for each,
+    /// and the one lent is the one its Claude Code is using.
+    static func lent(from all: [ClaudeCredentials.Token], inUse: String?) -> ClaudeCredentials.Token? {
+        let candidates = ClaudeCredentials.inUse(all.filter(\.isCurrent), organization: inUse)
+        return candidates.filter { $0.scopes.contains(UsagePool.lendingScope) }
+            .max { $0.expires < $1.expires }
+            ?? candidates.filter { $0.covers([ClaudeCredentials.inferenceScope]) }
+            .max { $0.expires < $1.expires }
     }
 
     // MARK: - Records
@@ -835,6 +1605,9 @@ final class UsagePoolController: ObservableObject {
         var elsewhere: [String: [Filed]] = [:]
         var markers: Set<String> = []
         var walked: Set<String> = []
+        // By Claude key: each record's session, and every side chat's focus.
+        var named: [String: [String: String]] = [:]
+        var asides: [String: [(session: String, beside: String, at: Date)]] = [:]
         // A store that would not open is not an empty one, and what it holds
         // is not gone; nothing is judged missing on such a pass.
         var unreadable = false
@@ -865,42 +1638,67 @@ final class UsagePoolController: ObservableObject {
                     // over every record of every Claude every two seconds:
                     // seven hundred on the development machine.
                     let orgPath = orgDir.path
-                    for name in list(orgDir) {
-                        if name.hasPrefix("deleted_") { markers.insert(String(name.dropFirst(8))); continue }
-                        guard name.hasPrefix("local_"), name.hasSuffix(".json") else { continue }
+                    for name in list(orgDir) { autoreleasepool {
+                        if name.hasPrefix("deleted_") { markers.insert(String(name.dropFirst(8))); return }
+                        guard name.hasPrefix("local_"), name.hasSuffix(".json") else { return }
                         let path = orgPath + "/" + name
                         walked.insert(path)
                         let stamp = Graft.modificationDate(atPath: path) ?? .distantPast
                         var entry = recordCache[path]
                         if entry?.stamp != stamp {
-                            let record = (try? Data(contentsOf: URL(fileURLWithPath: path)))
-                                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                            let focused = (record?["lastFocusedAt"] as? NSNumber)
-                                .map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
-                            entry = (stamp, record?["cliSessionId"] as? String,
-                                     Filed(title: (record?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                                           archived: record?["isArchived"] as? Bool ?? false,
-                                           focusedAt: focused))
-                            recordCache[path] = entry
+                            // The first look reads every record of every Claude whole.
+                            let fresh = autoreleasepool { () -> (stamp: Date, session: String?, filed: Filed,
+                                                                 beside: String?) in
+                                let record = (try? Data(contentsOf: URL(fileURLWithPath: path)))
+                                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                                let focused = (record?["lastFocusedAt"] as? NSNumber)
+                                    .map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+                                let spawned = record?["spawnedFrom"] as? [String: Any]
+                                return (stamp, record?["cliSessionId"] as? String,
+                                        Filed(title: (record?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                              archived: record?["isArchived"] as? Bool ?? false,
+                                              focusedAt: focused),
+                                        spawned?["btw"] as? Bool == true ? spawned?["sessionId"] as? String : nil)
+                            }
+                            entry = fresh
+                            recordCache[path] = fresh
                         }
-                        guard let entry, let session = entry.session else { continue }
-                        if entry.filed.focusedAt ?? .distantPast
-                            >= held[key]?[session]?.focusedAt ?? .distantPast {
-                            held[key, default: [:]][session] = entry.filed
+                        guard let entry, let session = entry.session else { return }
+                        var filed = entry.filed
+                        named[key, default: [:]][String(name.dropLast(5))] = session
+                        if let beside = entry.beside, let at = filed.focusedAt {
+                            asides[key, default: []].append((session, beside, at))
+                            filed.focusedAt = nil
                         }
-                        guard let owner = from[session] else { continue }
+                        if filed.focusedAt ?? .distantPast >= held[key]?[session]?.focusedAt ?? .distantPast {
+                            held[key, default: [:]][session] = filed
+                        }
+                        guard let owner = from[session] else { return }
                         if owner == key {
-                            own[session, default: []].append(entry.filed)
+                            own[session, default: []].append(filed)
                             everOwn.insert(session)
                         } else {
-                            elsewhere[session, default: []].append(entry.filed)
+                            elsewhere[session, default: []].append(filed)
                             everElsewhere.insert(session)
                         }
-                    }
+                    } }
                 }
             }
         }
         recordCache = recordCache.filter { walked.contains($0.key) }
+
+        // A side chat is a pane of the conversation it was asked beside, and
+        // Claude focuses the two together in either order, so its focus is
+        // that conversation's. With that one deleted it stands for itself.
+        for (key, sides) in asides {
+            for side in sides {
+                if let main = named[key]?[side.beside], let before = held[key]?[main] {
+                    if side.at > before.focusedAt ?? .distantPast { held[key]?[main]?.focusedAt = side.at }
+                } else {
+                    held[key]?[side.session]?.focusedAt = side.at
+                }
+            }
+        }
 
         // A focus belongs to the store it turned up in first. The mirror
         // carries a record across with its focus, and read as this store's
@@ -923,8 +1721,14 @@ final class UsagePoolController: ObservableObject {
         var focused: [String: Focus] = [:]
         for (key, records) in held {
             for (session, record) in records {
-                guard let at = record.focusedAt, at > focused[key]?.at ?? .distantPast,
-                      origins[Stamp(session: session, at: at)]?.contains(key) == true else { continue }
+                // Two records with the same focus, as a mirrored pair carries,
+                // must pick the same one every pass. Left to the order the
+                // dictionary happens to iterate in, the bar swapped between
+                // them every two seconds and drew itself again each time.
+                guard let at = record.focusedAt, origins[Stamp(session: session, at: at)]?.contains(key) == true
+                else { continue }
+                if let current = focused[key],
+                   at < current.at || (at == current.at && session >= current.session) { continue }
                 focused[key] = Focus(session: session, at: at, title: record.title, putAway: record.archived)
             }
         }
@@ -976,7 +1780,16 @@ final class UsagePoolController: ObservableObject {
                 || records.isEmpty && everElsewhere.contains(session))
             if vanished { missing.insert(session) }
             filed.gone = markers.contains(session) || vanished && missingBefore.contains(session)
-            if filed.title == nil { filed.title = transcriptTitle(session, now: now) }
+            // An app's call with persistence off, such as T3 Code naming a
+            // thread, keeps no transcript and is no conversation to come back to.
+            // One resumed from Claude's sidebar has a record too, and is looked
+            // for all the same.
+            let commandLine = from[session] == Self.commandLineKey
+            if filed.title == nil || commandLine {
+                let read = transcriptTitle(session, now: now)
+                filed.title = filed.title ?? read
+            }
+            filed.noTranscript = commandLine && transcriptURLs[session] == nil
             found[session] = filed
         }
         if !unreadable { missingBefore = missing }
@@ -994,6 +1807,7 @@ final class UsagePoolController: ObservableObject {
         if let known = transcriptURLs[session], fm.fileExists(atPath: known.path) {
             url = known
         } else {
+            transcriptURLs[session] = nil
             if let missed = transcriptMisses[session], now.timeIntervalSince(missed) < 60 { return nil }
             guard let found = Self.transcript(of: session) else {
                 transcriptMisses[session] = now

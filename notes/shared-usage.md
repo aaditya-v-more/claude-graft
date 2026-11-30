@@ -48,6 +48,23 @@ goes to the one counted, and the dropdown offers only that one. The borrowing
 Claude's own account is refused at sign-in, and marked as adding nothing if it
 arrives as a Claude.
 
+An account signed in from the pane still belongs to the Claudes that draw on
+it, and its login still goes when the last of them lets go. What it gained is a
+place of its own to be seen: the Accounts page lists each with its name and
+colour, its figures, who draws on it and when its login runs out, and offers
+Start Session, Sign In Again and Remove, which takes it out of every Claude at
+once. The page is always in the sidebar now, since it also holds the order the
+accounts are used in and each one's Auto-start switch, Claudes included. The dropdown and the bar's tooltip
+show the ones no Claude here is signed in to, under the Claudes; one that is
+also a Claude is that Claude's row already.
+
+**The plan terms are said once, behind a symbol.** Anthropic's terms for Claude
+plans may not allow one person to combine subscriptions this way. That sentence
+closed the heading's explanation until 25 November 2026, was taken out, and came
+back three days later at the owner's asking as a triangle beside the ⓘ, opening
+the sentence alone: what it is, with nothing added about consequences. It is
+left out of What's New and the release notes.
+
 ## Reaching Claude Code
 
 **Claude Code is reached through a proxy because nothing else gets in.** Desktop
@@ -128,3 +145,4 @@ file, and the suite fails if another does.
 - <a id="which-account-answers"></a>[Account selection](shared-usage-guide/account-selection.md)
 - <a id="the-dropdown"></a>[Dropdown and foreground tracking](shared-usage-guide/dropdown-and-foreground-tracking.md)
 - <a id="testing-it"></a><a id="artifact-tool-arguments-are-not-inference-containers"></a>[Archived chats, menus and testing](shared-usage-guide/archived-chats-menus-and-testing.md)
+- <a id="the-command-line"></a>[Claude Code CLI](shared-usage-guide/command-line.md)

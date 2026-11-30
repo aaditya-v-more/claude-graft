@@ -69,6 +69,8 @@ Installer.iconSourceOverride = stockPNG
 // would answer differently depending on whether somebody had Claude open while
 // the suite ran.
 Graft.runningClaudesOverride = { [] }
+// Claude Code's own settings take the relay's lines, so they are kept out of reach too.
+CommandLineEnvironment.settingsFileOverride = root.appending(path: "claude-settings.json")
 
 defer {
     Installer.iconSourceOverride = nil
@@ -1372,7 +1374,8 @@ do {
 
     let rows = (try? String(contentsOf: views.appending(path: "MenuBarContent.swift"), encoding: .utf8)) ?? ""
     let summary = (try? String(contentsOf: views.appending(path: "ShortcutDetail.swift"), encoding: .utf8)) ?? ""
-    check(rows.contains("UsageFreshness(entry: entry, refresh: refresh)")
+    check(rows.contains("AccountFoot(entry: entry, account: entry.key, name: entry.name, refresh: refresh)")
+            && rows.contains("AccountFoot(entry: entry, account: account.id, name: name, refresh: refresh)")
             && summary.contains("UsageFreshness(entry: entry, refresh: refresh)"),
           "every account in the dropdown and the window says when its figure was taken and offers a refresh")
     let bar = rows.components(separatedBy: "struct UsageBar").dropFirst().first?
@@ -1437,6 +1440,12 @@ do {
     check(AppSettings(defaults: suite).holdUpdates, "and a hold survives a restart")
     reopened.holdUpdates = false
     check(!AppSettings(defaults: suite).holdUpdates, "as does letting go of it")
+
+    check(reopened.usageByAccount, "the dropdown lists usage by account unless somebody chooses otherwise")
+    reopened.usageByAccount = false
+    check(!AppSettings(defaults: suite).usageByAccount, "and listing it by Claude survives a restart")
+    reopened.usageByAccount = true
+    check(AppSettings(defaults: suite).usageByAccount, "as does going back")
 
     // The name widens the item, and a full bar drops an item rather than
     // squeezing it, so an update must not turn it on for anybody.
@@ -1510,6 +1519,17 @@ do {
     let unlimited = Graft.usage(of: profile)
     check(unlimited.map { $0.fiveHour == nil && $0.weekReset.map { $0 > Date() } == true } == true,
           "an account with no five-hour limit still has its weekly reset worked out")
+
+    // One Claude moved between two organizations of its login writes samples
+    // of both into one history.
+    writeSamples(profile, [["t": now - 4 * hour, "org": "ORG1", "u": ["fh": 20, "sd": 40]],
+                           ["t": now - 2 * hour, "org": "ORG2", "u": ["fh": 0, "sd": 3]],
+                           ["t": now, "org": "ORG1", "u": ["fh": 30, "sd": 41]]])
+    let moved = Graft.usage(of: profile)
+    check(moved?.fiveHour == 30 && moved?.fiveHourReset == nil,
+          "an idle sample from the other organization is not this one's window opening")
+    check(moved?.weekReset == nil,
+          "nor is the other organization's emptier week this one's week starting again")
 }
 
 section("Countdown wording")
@@ -1550,6 +1570,55 @@ do {
     check(reading?.fiveHourReset != nil, "a plain ISO reset time parses")
     check(reading?.weekReset != nil, "and so does one with fractional seconds")
     check(reading?.fableReset != nil, "the Fable reset comes from its scoped window")
+    let onClaudeAI = UsageAPI.reading(from: [
+        "five_hour": ["utilization": 12, "resets_at": "2026-08-20T22:51:00Z"],
+        "seven_day": ["utilization": 40, "resets_at": "2026-08-25T22:51:00.000Z"],
+        "seven_day_opus": NSNull(),
+        "extra_usage": NSNull(),
+        "limits": [[
+            "kind": "weekly_scoped", "group": "model", "percent": 68, "severity": "ok",
+            "resets_at": "2026-08-26T22:51:00.000Z",
+            "scope": ["model": ["display_name": "Claude Fable 5"], "surface": NSNull()],
+        ]],
+    ])
+    check(onClaudeAI?.fiveHour == 12 && onClaudeAI?.week == 40 && onClaudeAI?.fable == 68 && onClaudeAI?.plan == nil,
+          "claude.ai's own usage answer reads the same way, each model's week included")
+    let whose = UsageAPI.identity(from: ["account": ["uuid": "a-1", "email": "one@example.com"],
+                                         "organization": ["uuid": "o-1"]])
+    check(whose?.account == "a-1" && whose?.address == "one@example.com",
+          "a login's own answer says whose it is and the address it signs in with")
+    check(UsageAPI.identity(from: ["account": ["uuid": "a-1", "email_address": "one@example.com"]])?.address
+            == "one@example.com", "under either name the service gives the address")
+    check(UsageAPI.identity(from: ["account": ["uuid": "a-1"]]) == nil,
+          "and an answer with no address names nobody")
+
+    let inferenceOnly = PoolAccount(id: "account:a-1", accountUuid: "a-1", email: "one@example.com",
+                                    organizationName: nil, scopes: ["user:inference"],
+                                    expires: Date().addingTimeInterval(3e7), added: Date(), sealed: "")
+    let sameSignIn = ArtifactAccount(id: UUID(), email: "one@example.com", accountUuid: "a-1", org: "o-1",
+                                     organizations: [ArtifactOrganization(id: "o-1", name: "One"),
+                                                     ArtifactOrganization(id: "O-2", name: "Two")])
+    let otherSignIn = ArtifactAccount(id: UUID(), email: "two@example.com", accountUuid: "a-2", org: "o-9")
+    let route = WebUsage.route(for: inferenceOnly, among: [otherSignIn, sameSignIn])
+    check(route?.signIn == sameSignIn.id && route?.organization == "o-1",
+          "an account's figures are asked through the claude.ai sign-in of that same account, about the organization it is on")
+    var inOrganization = inferenceOnly
+    inOrganization.organizationUuid = "o-2"
+    check(WebUsage.route(for: inOrganization, among: [sameSignIn])?.organization == "O-2",
+          "a login made in one organization is asked about that one, as the sign-in names it")
+    inOrganization.organizationUuid = "o-7"
+    check(WebUsage.route(for: inOrganization, among: [sameSignIn]) == nil,
+          "and not at all where the sign-in cannot see that organization")
+    check(WebUsage.route(for: inferenceOnly, among: [otherSignIn]) == nil,
+          "an account with no claude.ai sign-in of its own here is asked nothing")
+    check(WebUsage.path(organization: "o-1") == "/api/organizations/o-1/usage?skip_spend=1",
+          "the figures are asked for without the spending the usage page also draws")
+    let asked = Date()
+    check(WebUsage.mayAsk(last: nil, pressed: false, now: asked)
+            && !WebUsage.mayAsk(last: asked.addingTimeInterval(-60), pressed: false, now: asked)
+            && WebUsage.mayAsk(last: asked.addingTimeInterval(-60), pressed: true, now: asked)
+            && !WebUsage.mayAsk(last: asked.addingTimeInterval(-10), pressed: true, now: asked),
+          "claude.ai is asked once on opening the dropdown and again after five minutes, or half a minute for a press")
     let alternateFable = UsageAPI.reading(from: [
         "five_hour": ["utilization": 1],
         "limits": [[
@@ -1781,13 +1850,62 @@ do {
           "the feed and the release assets agree on whose account they are")
     check(release.contains("github.com/\(owner)/claude-graft/releases/download/"),
           "so a download the feed advertises resolves to something")
-    // A release is installed from what people fetch before anyone is offered it.
-    check(release.contains("--prerelease") && release.contains("appcast-staged.xml")
-            && release.contains("HEAD:release-$VERSION"),
-          "a release is staged as a prerelease, with its feed beside it and its cask on a branch")
-    check(read(".github/workflows/windows-release.yml").contains("--prerelease")
+    // A release is installed from what people fetch before anyone is offered
+    // it. Nothing can be added to a published release here, a prerelease
+    // included: 2.2.1 was staged as one and refused the Windows files.
+    func creation(in text: String) -> String {
+        guard let start = text.range(of: "gh release create") else { return "" }
+        var command = ""
+        for line in text[start.lowerBound...].split(separator: "\n", omittingEmptySubsequences: false) {
+            command += line
+            if !line.hasSuffix("\\") { break }
+        }
+        return command
+    }
+    let staging = creation(in: release)
+    check(staging.contains("--draft") && !staging.contains("--prerelease")
+            && staging.contains("appcast-staged.xml") && release.contains("HEAD:release-$VERSION"),
+          "a release is staged as a draft, with its feed beside it and its cask on a branch")
+    check(release.contains("--draft=false --prerelease") && !release.contains("delete-asset"),
+          "and made a prerelease to be tried once both systems' files are on it, since nothing comes off it after")
+    let windowsStaging = creation(in: read(".github/workflows/windows-release.yml"))
+    check(windowsStaging.contains("--draft") && !windowsStaging.contains("--prerelease")
             && read("windows/ClaudeGraft/GraftUpdates.cs").contains("new GithubSource(Updater.RepoUrl, null, false)"),
-          "and the Windows release starts as one too, which an installed Windows Graft is not offered")
+          "the Windows workflow starts a release as a draft too, and an installed Windows Graft is offered no prerelease")
+
+    // 2.2.1 went out for the Mac alone and was made latest, which turned every
+    // `releases/latest/download/` link to the Windows setup into a 404.
+    func links(_ pattern: String) -> [String] {
+        let regex = try! NSRegularExpression(pattern: pattern)
+        return ["README.md", "windows/README.md", "docs/index.html"].flatMap { page -> [String] in
+            let text = read(page) as NSString
+            return regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+                .map { text.substring(with: $0.range) }
+        }
+    }
+    func pinned(_ link: String) -> String? {
+        link.components(separatedBy: "/download/v").dropFirst().first?.components(separatedBy: "/").first
+    }
+    // The Windows workflow will not build a version without its notes.
+    func shipsOnWindows(_ version: String) -> Bool { !read("windows/release-notes/\(version).md").isEmpty }
+    let releasing = read("VERSION").trimmingCharacters(in: .whitespacesAndNewlines)
+    let macOnly = read("windows/mac-only.txt").split(separator: "\n").map(String.init)
+    check(shipsOnWindows(releasing) != macOnly.contains(releasing),
+          "the version being released has Windows notes or is listed as the Mac's alone, and never both")
+    check(read(".github/workflows/windows-checks.yml").contains("grep -qxF \"$v\" windows/mac-only.txt")
+            && read(".github/workflows/windows-release.yml").contains("if: needs.ships.outputs.windows == 'true'")
+            && release.contains("windows/mac-only.txt"),
+          "a version listed there asks for no Windows notes, builds no Windows packages and says so at release")
+    let setups = links(#"releases/(latest/download|download/v[0-9.]+)/ClaudeGraftApp-win-Setup\.exe"#)
+    check(!setups.isEmpty && Set(setups).count == 1,
+          "every Windows download on the site and in both READMEs is the same setup")
+    check(setups.first.map { pinned($0).map(shipsOnWindows) ?? shipsOnWindows(releasing) } == true,
+          "from a release that carries one: a version the Mac ships alone is pinned past, not left to latest")
+    let images = links(#"releases/download/v[0-9.]+/ClaudeGraft-[0-9.]+\.dmg"#)
+    let feed = read("docs/appcast.xml")
+    check(!images.isEmpty && Set(images).count == 1 && images.first.flatMap(pinned).map {
+              feed.contains("<sparkle:shortVersionString>\($0)</sparkle:shortVersionString>") } == true,
+          "and every Mac download is the same disk image, of a version the update feed offers")
     check(read(".github/workflows/distribution-checks.yml").contains("Tools/check-distribution.py"),
           "what people download is checked where they download it from")
 
@@ -2108,10 +2226,46 @@ do {
         }
     }
 
-    check(callers.sorted() == ["MainProfileDetail.swift", "MenuBarContent.swift", "ShortcutDetail.swift"],
-          "only the three Start Session buttons ask Anthropic for a session")
-    check(automatic.isEmpty, "and nothing that runs on its own is wired to one")
-    check(quiet.isEmpty, "each of the three says a person asked, which is what allows the keychain prompt")
+    check(callers.sorted() == ["MainProfileDetail.swift", "MenuBarContent.swift", "ShortcutDetail.swift",
+                               "UsagePoolController.swift"],
+          "only the Start Session buttons ask Anthropic for a session by a press, a signed-in account's through the pool")
+    check(automatic.isEmpty, "and nothing that runs on its own is wired to one of those")
+
+    // One starter runs with nobody pressing, for the accounts somebody
+    // switched it on for. It is held to one caller, one clock and no dialog.
+    var unasked: [String] = []
+    var considering: [String] = []
+    for file in swiftFiles {
+        guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
+        for line in source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if line.contains("SessionStarter.startUnasked(") { unasked.append(file.lastPathComponent) }
+            if line.contains("consider(") { considering.append(file.lastPathComponent) }
+        }
+    }
+    check(unasked == ["AutoSessions.swift"],
+          "a session nobody pressed for is sent from one place, and from one line of it")
+    check(Set(considering) == ["AutoSessions.swift"],
+          "which nothing outside it can set going")
+    check(swiftFiles.allSatisfy { (try? String(contentsOf: $0, encoding: .utf8))?.contains("ownFirst") != true },
+          "nothing in the app asks for a new conversation to begin anywhere but by the order")
+    let automaticSource = (try? String(contentsOf: appSource.appending(path: "AutoSessions.swift"),
+                                       encoding: .utf8)) ?? ""
+    check(!automaticSource.contains("interactive: true") && !automaticSource.contains("onceIfShut")
+            && automaticSource.contains("prompting: .no"),
+          "and it never lets the keychain ask, for the message or for the figures after it")
+    let starterSource = (try? String(contentsOf: appSource.appending(path: "SessionStarter.swift"),
+                                     encoding: .utf8)) ?? ""
+    let unaskedBody = starterSource.components(separatedBy: "static func startUnasked(").dropFirst().first?
+        .components(separatedBy: "\n    }\n").first ?? ""
+    check(unaskedBody.components(separatedBy: "interactive: false").count == 3
+            && !unaskedBody.contains("interactive: true"),
+          "the way in it uses says nobody asked, for a Claude and for a signed-in account alike")
+    check(quiet.isEmpty, "each of them says a person asked, which is what allows the keychain prompt")
+    let throughThePool = swiftFiles.filter {
+        (try? String(contentsOf: $0, encoding: .utf8))?.contains("pool.startSession(account:") == true
+    }.map(\.lastPathComponent)
+    check(throughThePool == ["AccountsView.swift", "MenuBarContent.swift"],
+          "and the pool starts one only for the two buttons a signed-in account has")
 
     // Starting the session is where the press asks the keychain. The refresh
     // after it went out unfocused and allowed to ask, which after a Deny was a
@@ -2130,6 +2284,165 @@ do {
         if source.contains("prompting: .yes") { namesYes.append(file.lastPathComponent) }
     }
     check(namesYes.isEmpty, "and nothing reaches for the unconditional keychain prompt by hand")
+}
+
+section("Sessions that start by themselves")
+
+do {
+    let now = Date()
+    func figures(fiveHour: Int? = 20, reset: Date? = nil, week: Int = 30, weekReset: Date? = nil) -> Graft.Usage {
+        Graft.Usage(fiveHour: fiveHour, week: week, organization: nil, sampled: now,
+                    fiveHourReset: reset, weekReset: weekReset)
+    }
+    check(AutoSessions.due(nil, last: nil, unknownSince: now - 120, now: now),
+          "an account nothing is known of is sent to, which is how its figures are learnt")
+    check(!AutoSessions.due(nil, last: nil, unknownSince: now - 5, now: now) && !AutoSessions.due(nil, last: nil, now: now),
+          "but not in the moment before its figures have had time to arrive")
+    check(!AutoSessions.due(figures(reset: now + 3600), last: nil, now: now),
+          "an account with a window open is left alone")
+    check(AutoSessions.due(figures(reset: now - 60), last: nil, now: now),
+          "one whose window has run out is sent to")
+    check(AutoSessions.due(figures(fiveHour: 0), last: nil, now: now),
+          "and so is one with no window open at all")
+    var midWindow = figures(fiveHour: 56)
+    check(!AutoSessions.due(midWindow, last: nil, now: now),
+          "a figure above zero with no reset known is a window already open, and is left alone")
+    midWindow.sampled = now - 5 * 3600 - 60
+    check(AutoSessions.due(midWindow, last: nil, now: now),
+          "unless that figure is older than a window, which has closed since")
+    check(!AutoSessions.due(figures(fiveHour: nil), last: nil, now: now),
+          "an account with no five-hour limit has no window to open")
+    check(!AutoSessions.due(figures(reset: now - 60, week: 100, weekReset: now + 86_400), last: nil, now: now),
+          "an account whose week is used up is not sent a message it would refuse")
+    check(AutoSessions.due(figures(reset: now - 60, week: 100, weekReset: now - 60), last: nil, now: now),
+          "until that week has started again")
+    let tried = AutoSessions.Attempt(at: now - 60, notBefore: now + 600, problem: "refused")
+    check(!AutoSessions.due(figures(reset: now - 60), last: tried, now: now),
+          "an account just tried is not tried again before its time")
+    check(!AutoSessions.due(nil, last: tried, unknownSince: now - 120, now: now),
+          "even one nothing is known of")
+    check(AutoSessions.due(figures(reset: now - 60), last: tried, now: now + 601),
+          "and is once that time has come")
+
+    let closes = now + AutoSessions.window - 10
+    let opened = PoolLimits(fiveHourPercent: 1, fiveHourReset: closes, weekPercent: 30, weekReset: nil,
+                            observed: now)
+    check(AutoSessions.next(after: nil, limits: opened, now: now) == closes,
+          "a window that opened is not opened again until it closes")
+    check(AutoSessions.next(after: nil, limits: nil, now: now) == now + AutoSessions.window,
+          "which is five hours on where the answer did not say")
+    check(AutoSessions.next(after: .http(401, ""), limits: nil, now: now) == now + AutoSessions.retryRefused,
+          "a login the service refused is not asked with again for an hour")
+    check(AutoSessions.next(after: .refused("sign in again"), limits: nil, now: now) == now + AutoSessions.retryRefused,
+          "nor is a signed-in account's, which only signing in again renews")
+    check(AutoSessions.next(after: .unreachable("offline"), limits: nil, now: now) == now + AutoSessions.retry
+            && AutoSessions.next(after: .noLogin, limits: nil, now: now) == now + AutoSessions.retry,
+          "anything else that went wrong is tried again in a quarter of an hour")
+    var refused = opened
+    refused.refusedUntil = now + 2 * 3600
+    check(AutoSessions.next(after: .http(429, ""), limits: refused, now: now) == now + 2 * 3600
+            && AutoSessions.next(after: .http(429, ""), limits: nil, now: now) == now + AutoSessions.retry,
+          "an account that is full is left until the service says it has room")
+    check(AutoSessions.next(after: .inFlight, limits: nil, now: now) == now + AutoSessions.interval,
+          "and a press that got there first is looked at again a minute later")
+
+    let weekEnds = now + 3 * 24 * 3600
+    let weekFull = PoolLimits(fiveHourPercent: 10, fiveHourReset: now + 3600, weekPercent: 100, weekReset: weekEnds,
+                              observed: now)
+    check(PoolPolicy.fullUntil(weekFull, now: now) == weekEnds,
+          "an account full for the week is full until the week ends, not until its five hours do")
+    var bothFull = weekFull
+    bothFull.fiveHour = 1
+    bothFull.refusedUntil = now + 600
+    check(PoolPolicy.fullUntil(bothFull, now: now) == weekEnds,
+          "with several windows shut it is the last of them to open")
+    var unsaid = weekFull
+    unsaid.weekReset = nil
+    check(PoolPolicy.fullUntil(unsaid, now: now) == nil,
+          "and a full week that did not say when it ends is not given a time")
+
+    try? fm.removeItem(at: AutoSessions.file)
+    let switches = AutoSessions()
+    check(!switches.isOn(UsagePoolController.mainKey) && switches.state(of: UsagePoolController.mainKey) == nil,
+          "no account starts its own sessions until somebody says so")
+    switches.set(UsagePoolController.mainKey, on: true)
+    check(AutoSessions().isOn(UsagePoolController.mainKey),
+          "an account switched on is still on after Graft starts again")
+    check(switches.state(of: UsagePoolController.mainKey) == L10n.text("Starts within a minute"),
+          "and says a session is on its way while no window is known to be open")
+    switches.set(UsagePoolController.mainKey, on: false)
+    check(!AutoSessions().isOn(UsagePoolController.mainKey), "switched off, it stays off")
+
+    var clock = Calendar(identifier: .gregorian)
+    clock.timeZone = TimeZone(identifier: "UTC")!
+    let midnight = clock.startOfDay(for: now)
+    let six = midnight + 6 * 3600, eleven = midnight + 23 * 3600
+    check(AutoSessions.latest([360, 1380], by: six + 30, calendar: clock) == six
+            && AutoSessions.latest([360, 1380], by: six - 30, calendar: clock) == eleven - 86_400,
+          "the last of an account's times to come round may be yesterday's")
+    check(AutoSessions.following([360, 1380], after: six, calendar: clock) == eleven
+            && AutoSessions.following([360], after: six, calendar: clock) == six + 86_400,
+          "and the next of them may be tomorrow's")
+    check(AutoSessions.called([360], since: six - 3600, now: six + 30, calendar: clock),
+          "a time that has just come round asks for a window")
+    check(!AutoSessions.called([360], since: six - 3600, now: six - 30, calendar: clock),
+          "and asks for none before it has")
+    check(AutoSessions.called([360], since: six - 3600, now: six + AutoSessions.grace, calendar: clock)
+            && !AutoSessions.called([360], since: six - 3600, now: six + AutoSessions.grace + 60, calendar: clock),
+          "a time slept through is acted on for half an hour and then let go")
+    check(!AutoSessions.called([360], since: six + 10, now: six + 30, calendar: clock),
+          "a time that passed before it was given, or that already opened a window, asks for nothing")
+    check(!AutoSessions.called([], since: .distantPast, now: six, calendar: clock),
+          "an account with no times is never asked for by one")
+
+    switches.add(360, to: UsagePoolController.mainKey)
+    switches.add(360, to: UsagePoolController.mainKey)
+    switches.add(75, to: UsagePoolController.mainKey)
+    check(switches.times(of: UsagePoolController.mainKey) == [75, 360],
+          "an account's times are kept in order, each once")
+    check(switches.isOn(UsagePoolController.mainKey), "and giving one turns its sessions on")
+    check(AutoSessions().times(of: UsagePoolController.mainKey) == [75, 360],
+          "its times are still there after Graft starts again")
+    check(switches.state(of: UsagePoolController.mainKey)?.hasPrefix(
+            L10n.format("Next session at %@", "").trimmingCharacters(in: .whitespaces)) == true,
+          "and beside its switch it says when the next of them is")
+    switches.set(UsagePoolController.mainKey, on: false)
+    check(AutoSessions().times(of: UsagePoolController.mainKey) == [75, 360],
+          "switched off, an account keeps its times for when it is switched on again")
+    switches.remove(75, from: UsagePoolController.mainKey)
+    switches.remove(360, from: UsagePoolController.mainKey)
+    check(AutoSessions().times(of: UsagePoolController.mainKey).isEmpty, "a time removed stays removed")
+    try? #"{"accounts":["main"],"attempts":{}}"#.write(to: AutoSessions.file, atomically: true, encoding: .utf8)
+    check(AutoSessions().isOn("main") && AutoSessions().times(of: "main").isEmpty,
+          "switches saved before there were times are still on, with none")
+    try? fm.removeItem(at: AutoSessions.file)
+
+    let resets: [String: Date] = ["a": now + 3 * 86_400, "b": now + 86_400]
+    func ordered(_ first: [String], account: @escaping (String) -> String? = { _ in nil }) -> [String] {
+        UsagePoolController.order(["a", "b", "c"], first: first, account: account,
+                                  reset: { resets[$0] }, now: now)
+    }
+    check(ordered([]) == ["b", "a", "c"],
+          "left to the resets, the account whose week starts again soonest is used first, one unknown last")
+    check(ordered(["c"]) == ["c", "b", "a"],
+          "an account somebody put first goes first, and the rest still go by their resets")
+    check(ordered(["a", "c"]) == ["a", "c", "b"], "several put first keep the order they were given")
+    check(ordered(["a-again"], account: { $0.hasPrefix("a") ? "A" : nil }) == ["a", "b", "c"],
+          "an account put first under its other name is still that account")
+
+    let twenty = (1...20).map { "claude-\($0)" }
+    let weeks = Dictionary(uniqueKeysWithValues: twenty.enumerated().map { ($1, now + Double(20 - $0) * 3600) })
+    let byReset = UsagePoolController.order(twenty, first: [], account: { _ in nil }, reset: { weeks[$0] }, now: now)
+    check(byReset == Array(twenty.reversed()), "twenty accounts are ranked the same way as three")
+    let lastFirst = UsagePoolController.moved("claude-1", to: 0, in: byReset)
+    check(lastFirst.first == "claude-1" && lastFirst.count == 20 && Set(lastFirst) == Set(twenty)
+            && Array(lastFirst.dropFirst()) == Array(byReset.dropLast()),
+          "the last of twenty put first moves the rest down one, and loses none")
+    check(UsagePoolController.order(twenty, first: lastFirst, account: { _ in nil }, reset: { weeks[$0] }, now: now)
+            == lastFirst, "and the order set is the order shown")
+    check(UsagePoolController.moved("claude-1", to: 20, in: byReset) == byReset
+            && UsagePoolController.moved("nobody", to: 0, in: byReset) == byReset,
+          "a place that does not exist, or an account that is not there, moves nothing")
 }
 
 // MARK: - Opening a Claude onto chats something else is already reading
@@ -2225,6 +2538,24 @@ do {
           "and an older one is not")
     check(!UsageMonitor.prefersLocal(liveFetched: fetched, localSampled: nil),
           "and no record at all leaves the live answer standing")
+
+    // That record guesses its resets from when it sampled; the service's stand.
+    let said = UsageAPI.Reading(fiveHour: 10, week: 40, fiveHourReset: fetched.addingTimeInterval(3_600),
+                                weekReset: fetched.addingTimeInterval(86_400), fable: 7,
+                                fableReset: fetched.addingTimeInterval(86_400))
+    let own = Graft.Usage(fiveHour: 12, week: 41, organization: "org", sampled: fetched.addingTimeInterval(30),
+                          fiveHourReset: nil, weekReset: fetched.addingTimeInterval(6 * 86_400))
+    let kept = UsageMonitor.keepingResets(of: said, in: own)
+    check(kept.week == 41 && kept.fiveHour == 12 && kept.sampled == own.sampled,
+          "a newer record of the profile's own keeps its figures")
+    check(kept.weekReset == said.weekReset && kept.fiveHourReset == said.fiveHourReset,
+          "and takes its resets from what the service last said, not from when it happened to sample")
+    check(kept.fable == 7 && kept.fableReset == said.fableReset,
+          "with the one model's week it never records")
+    var later = own
+    later.sampled = fetched.addingTimeInterval(2 * 86_400)
+    check(UsageMonitor.keepingResets(of: said, in: later).weekReset == own.weekReset,
+          "a reset the service named that has since passed gives way to the record's own")
 
     // Switching to a Claude is switching to that account.
     let main = Graft.mainProfile
@@ -2437,8 +2768,20 @@ do {
     let menuBar = read("App/MenuBarController.swift")
     check(menuBar.contains("setAccessibilityIdentifier(\"status-item\")"),
           "the menu bar item can be asked for by a name that does not change with its figure")
-    check(menuBar.contains("spokenTitle = [spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, chat]"),
-          "and says in words whose figure it shows, which account answers, what its symbol stands for and which conversation has just begun")
+    check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, next, chat]"),
+          "and says in words whose figure it shows, which account answers, what its symbol stands for, which conversation has just begun and where the next one starts")
+    check(menuBar.contains("answering.flatMap(pool.entry(of:)) ?? $0")
+            && menuBar.contains("statusEntry(front: nil, besides: pool.accountsWeighed())"),
+          "the figure beside a Claude is the answering account's, and accounts signed in here are weighed when no Claude is named")
+    let dropdownSource = read("App/MenuBarContent.swift")
+    check(dropdownSource.contains("AutoSessionToggle(key: pool.autoStartKey(of: account)")
+            && read("App/AccountsView.swift").contains("AutoSessionToggle(key: pool.autoStartKey(of: key)"),
+          "an account has one Auto-start switch, under every Claude that draws on it and in Shared usage alike")
+    let webReader = read("App/WebUsageReader.swift")
+    check(!webReader.isEmpty && !webReader.contains("Timer") && dropdownSource.contains("pool.askSignIns()")
+            && dropdownSource.contains("pool.askSignIns(pressed: true)")
+            && read("App/AccountsView.swift").contains(".onAppear { pool.askSignIns() }"),
+          "claude.ai is asked for usage when the dropdown or the accounts page opens or is refreshed, never on a timer")
     check(menuBar.contains("window.setAccessibilityParent(NSApp)"),
           "the open dropdown is among the app's windows, where a client looking for its controls searches")
     check(!menuBar.contains("setAccessibilityWindows("),
@@ -2774,6 +3117,16 @@ do {
     try! ManualUpdates.synchronize([later])
     check(read(selected(later))["disableAutoUpdates"] as? Bool == true,
           "a shortcut created after manual mode was enabled is protected too")
+    let gone = Graft.applicationSupport.appending(path: "Claude-Gone")
+    try! ManualUpdates.synchronize([gone])
+    let goneLibrary = try! ManualUpdates.library(for: gone)
+    try! ManualUpdates.release(allBut: profiles + [later])
+    check(!Graft.exists(goneLibrary.deletingLastPathComponent())
+          && !(try! ManualUpdates.readState().changes.values.contains { $0.folder == "Claude-Gone-3p" }),
+          "a deleted shortcut's policy folder and undo record go with it")
+    check(read(selected(later))["disableAutoUpdates"] as? Bool == true
+          && read(configFile)["disableAutoUpdates"] as? Bool == true,
+          "and every Claude that is still here keeps its policy")
     var edited = read(configFile)
     edited["deploymentDisplayName"] = "Renamed while protected"
     write(edited, to: configFile)
@@ -3167,6 +3520,23 @@ do {
           "a named Claude is the one whose figure stands beside its name")
     check(monitor.statusEntry(front: support.appending(path: "Somebody Else")).map { !$0.named } == true,
           "a profile Graft does not know is not named")
+
+    // An account signed in through Graft has no Claude to be open, so it is
+    // open while it answers a conversation, and is weighed like any other.
+    var lent = entry("Work", fiveHour: 91, running: true)
+    lent.account = "account:work"
+    monitor.setEntriesForTesting([entry("Claude", fiveHour: 30, running: true)])
+    check(monitor.headlineEntry(besides: [lent])?.name == "Work",
+          "an account signed in here that is answering a conversation counts toward the figure in the bar")
+    check(monitor.statusEntry(front: nil, besides: [lent]).map { !$0.named && $0.entry.name == "Work" } == true,
+          "and is the one shown when its window is the tightest being spent")
+    lent.isRunning = false
+    check(monitor.headlineEntry(besides: [lent])?.name == "Claude",
+          "one answering nothing does not shout over the Claude in use, however full it is")
+    monitor.setEntriesForTesting([entry("Claude", fiveHour: 30, running: false)])
+    check(monitor.headlineEntry(besides: [lent])?.name == "Work",
+          "and with nothing open it can be the one closest to its limit")
+    monitor.setEntriesForTesting([idle, busy])
 
     let old = Date().addingTimeInterval(-8 * 3600)
     let stale = entry("Claude 3", fiveHour: 99, running: true, live: false, sampled: old)
@@ -6284,6 +6654,17 @@ do {
         check((try? cache.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true,
               "the helper cache is left out of backups")
 
+        let plist = cache.appending(path: "Notes/Info.plist")
+        try! Data("a Claude".utf8).write(to: plist)
+        let wanted = String(SidebarSync.helperHash(Data("a Claude".utf8)).prefix(20))
+        try! fm.createDirectory(at: cache.appending(path: "\(wanted)/Sidebar.app"), withIntermediateDirectories: true)
+        try! fm.createDirectory(at: cache.appending(path: older), withIntermediateDirectories: true)
+        SidebarSync.clearOldHelpers(in: cache, builtFrom: plist)
+        let cleared = Set((try? fm.contentsOfDirectory(atPath: cache.path)) ?? [])
+        check(cleared.contains(wanted) && !cleared.contains(older) && !cleared.contains(current),
+              "helpers for earlier Claudes go when a Claude is opened, with no helper having to be built first")
+        try! fm.createDirectory(at: cache.appending(path: "\(current)/Sidebar.app"), withIntermediateDirectories: true)
+
         let destination = cache.appending(path: "\(current)/Sidebar.app")
         try! Data("half written".utf8).write(to: destination.appending(path: "leftover"))
         let fresh = cache.appending(path: ".build-new.noindex/Sidebar.app")
@@ -6454,16 +6835,104 @@ do {
                                      usable: true)
     check(order([fullOwn, later]) == ["later", "own"],
           "a sender with no room of its own is still the last resort, so the service decides")
-    check(order([later, own, soon], prefer: ["later"]).first == "later",
-          "a conversation stays on the account holding its prompt cache")
-    check(order([own, spent, later], prefer: ["soon"]).first == "own",
+    func held(by holder: String?, moved assigned: String? = nil, bound: Bool = false) -> [String] {
+        PoolPolicy.preferred(assigned: assigned, holder: holder, bound: bound, own: "own")
+    }
+    check(order([later, own, soon], prefer: held(by: "later")).first == "later",
+          "a conversation stays on the account that answered it last, whatever its model and however long it sat")
+    check(order([own, spent, later], prefer: held(by: "soon")).first == "own",
           "but not on one that has since run out of room")
-    check(order([later, own, soon], prefer: ["own", "later"]) == ["own", "later", "soon"],
-          "a conversation moved by hand goes where it was put, ahead of where its cache is")
-    check(PoolPolicy.cacheLifetime(of: Data(#"{"cache_control":{"type":"ephemeral","ttl":"1h"}}"#.utf8)) == 3600,
-          "a request that asked for an hour of cache keeps its conversation where it is for an hour")
-    check(PoolPolicy.cacheLifetime(of: Data(#"{"cache_control":{"type":"ephemeral"}}"#.utf8)) == 300,
-          "and one that did not, for the five minutes a cache lasts by default")
+    check(order([later, own, soon], prefer: held(by: "later", moved: "own")) == ["own", "later", "soon"],
+          "a conversation moved by hand goes where it was put, ahead of where it was answered")
+    check(held(by: nil, bound: true) == ["own"] && held(by: "later", bound: true) == ["later"],
+          "a request only its writer can read stays with its sender when nobody is known to have answered it")
+    check(held(by: nil).isEmpty && order([later, own, soon], prefer: held(by: nil)).first == "soon",
+          "and a new conversation goes where the ranking says")
+
+    // A side chat's transcript: its conversation's lines, then its own.
+    do {
+        let sideChat = "5f0c2a8e-3b1d-4c6f-9a7e-2d4b6c8e0f1a", asked = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        let before = "7e6d5c4b-3a29-4180-9f8e-7d6c5b4a3928"
+        func came(_ session: String, _ entries: [[String: String]]) -> String {
+            let line: [String: Any] = ["v": 1, "sessionId": session,
+                                       "sessions": entries.map { $0.merging(["type": "claude_code_session"]) { old, _ in old } }]
+            let rest = String(decoding: try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys), as: UTF8.self)
+            return #"{"type":"derived-from","# + rest.dropFirst()
+        }
+        let itsOwn = came(sideChat, [["id": asked, "via": "compact"], ["id": asked, "via": "fork"],
+                                     ["id": asked, "via": "launch", "started": sideChat],
+                                     ["id": before, "via": "launch", "started": sideChat]])
+        let copied = came(asked, [["id": before, "via": "fork"], ["id": asked, "via": "compact"]])
+        let quoted = #"{"type":"user","message":{"role":"user","content":"\n{\"type\":\"derived-from\",\"sessionId\":\""#
+            + sideChat + #"\"}"},"sessionId":""# + sideChat + #""}"#
+        func launched(_ session: String, _ lines: [String]) -> [String] {
+            PoolLineage.launchers(of: session, transcript: Data(lines.joined(separator: "\n").utf8))
+        }
+        check(launched(sideChat, [copied, itsOwn, quoted]) == [asked, before],
+              "a side chat's transcript names the conversation it was asked beside, and what that one came from after it")
+        check(launched(sideChat, [copied, quoted]).isEmpty && launched(asked, [copied, itsOwn]).isEmpty,
+              "a line copied in with the conversation, or quoted in a message, says nothing of who started a session")
+        let lineage = Graft.claudeProjects.appending(path: "-Users-test-lineage")
+        try! fm.createDirectory(at: lineage, withIntermediateDirectories: true)
+        try! Data(([copied, itsOwn].joined(separator: "\n") + "\n").utf8)
+            .write(to: lineage.appending(path: "\(sideChat).jsonl"))
+        check(PoolLineage.launchers(of: sideChat) == [asked, before] && PoolLineage.launchers(of: asked).isEmpty
+                && PoolLineage.launchers(of: "../\(sideChat)").isEmpty,
+              "it is read from the transcript filed under the session's own id, and nothing is read for an id that is not one")
+        let fork = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f"
+        let turn = #"{"type":"user","message":{"role":"user","content":""# + String(repeating: "x", count: 64 * 1024) + #""}}"#
+        let long = [came(fork, [["id": asked, "via": "fork"], ["id": asked, "via": "launch", "started": fork]])]
+            + Array(repeating: turn, count: Int(PoolLineage.reach) / (64 * 1024) + 8)
+        try! Data((long.joined(separator: "\n") + "\n").utf8).write(to: lineage.appending(path: "\(fork).jsonl"))
+        check(PoolLineage.launchers(of: fork) == [asked],
+              "a fork's line is written first, and is still found with more of the conversation after it than is read back")
+    }
+    func home(_ accounts: [PoolPolicy.Account], prefer: [String] = [], first: [String] = []) -> [String] {
+        PoolPolicy.order(own: "own", accounts: accounts, prefer: prefer, first: first, ownFirst: true, now: now)
+    }
+    check(home([later, own, soon]) == ["own", "soon", "later"],
+          "told to begin at home, a new conversation starts on its sender's account whatever the resets say")
+    check(home([later, own, soon], first: ["later"]) == ["own", "later", "soon"],
+          "and whatever order somebody set, which is where it goes once its own account is spent")
+    check(home([fullOwn, later, soon]) == ["soon", "later", "own"],
+          "a sender with no room of its own begins by the order as before")
+    check(home([later, own, soon], prefer: held(by: "later")).first == "later",
+          "a conversation another account has answered stays there, though its sender has room again")
+    check(home([later, own, soon], prefer: held(by: nil, moved: "soon")) == ["soon", "own", "later"],
+          "and one moved by hand still goes where it was put")
+    func ranked(_ accounts: [PoolPolicy.Account], first: [String] = [], family: String? = nil) -> [String] {
+        PoolPolicy.order(own: "own", accounts: accounts, first: first, family: family, now: now)
+    }
+    check(ranked([later, own, soon], first: ["later"]) == ["later", "soon", "own"],
+          "an account somebody put first is used before the ones whose weeks reset sooner")
+    check(ranked([later, own, soon], first: ["own", "later"]) == ["own", "later", "soon"],
+          "the order given is kept among the accounts it names, and the rest follow by their resets")
+    check(ranked([later, own, spent], first: ["soon"]) == ["own", "later"],
+          "an account put first with no room left is passed over like any other")
+    var fableSpent = soon
+    fableSpent.limits?.models = ["fable": PoolLimits.Window(used: 1, reset: now + 2 * day)]
+    check(ranked([later, own, fableSpent], first: ["soon"], family: "fable") == ["own", "later"]
+            && ranked([later, own, fableSpent], first: ["soon"], family: "opus").first == "soon",
+          "an account put first and out of one model is skipped for that model and still first for the others")
+    var fableBack = soon
+    fableBack.limits?.models = ["fable": PoolLimits.Window(used: 1, reset: now - hour)]
+    check(ranked([own, fableBack], family: "fable").first == "soon",
+          "a week of one model that has reset counts as empty")
+    var lacking = soon
+    lacking.shut = true
+    check(ranked([own, lacking, later]) == ["own", "later"],
+          "an account that refused the model being asked for is left out for it")
+    check(PoolRequest.family(of: "claude-opus-5-5") == "opus" && PoolRequest.family(of: "claude-fable-5-2[1m]") == "fable"
+            && PoolRequest.family(of: "claude-3-5-sonnet-20241022") == "sonnet" && PoolRequest.family(of: nil) == nil,
+          "a model's family is its name without the version, wherever the name sits")
+    let oneModel = [(prefix + "status", "rejected"), (prefix + "reset", stamp(hour)),
+                    (prefix + "representative-claim", "seven_day_overage_included")]
+    check(PoolPolicy.outcome(status: 429, headers: oneModel, borrowed: true, now: now) == .modelExhausted(until: now + hour),
+          "a refusal naming a limit that counts one model closes the account for that model alone")
+    check(PoolLimits.parse(oneModel, now: now).map { $0.refusedUntil == nil } == true
+            && PoolLimits.parse([(prefix + "status", "rejected"), (prefix + "reset", stamp(hour)),
+                                 (prefix + "representative-claim", "seven_day")], now: now)?.refusedUntil == now + hour,
+          "and leaves it open to every other, where a refusal for the whole week closes it")
     check(PoolPolicy.nextWeekReset(now - day, now: now) == now + 6 * day,
           "a weekly reset that has passed is followed by one a week later")
 
@@ -6473,6 +6942,12 @@ do {
     check(PoolPolicy.outcome(status: 429, headers: [(prefix + "status", "rejected"), (prefix + "reset", stamp(hour))],
                              borrowed: false, now: now) == .exhausted(until: now + hour),
           "or until the reset it named")
+    check(PoolRequest.wantsCredits(Data(#"{"type":"error","error":{"type":"rate_limit_error","details":{"error_code":"credits_required"}}}"#.utf8))
+            && PoolRequest.wantsCredits(Data(#"{"error":{"message":"Usage credits are required for this model."}}"#.utf8)),
+          "a refusal for a model the plan sells apart is known by its code or its words")
+    check(!PoolRequest.wantsCredits(Data(#"{"type":"error","error":{"type":"rate_limit_error","message":"Too many requests."}}"#.utf8))
+            && !PoolRequest.wantsCredits(Data()),
+          "and a busy service's refusal, or one that cannot be read, is not taken for it")
     check(PoolPolicy.outcome(status: 401, headers: [], borrowed: true, now: now) == .loginRefused,
           "a borrowed login that is refused is not lent again")
     check(PoolPolicy.outcome(status: 401, headers: [], borrowed: false, now: now) == .deliver,
@@ -6598,7 +7073,7 @@ do {
 
     let member = PoolMember(id: "main", name: "Claude", identify: [UsagePool.digest("token")], token: "token",
                             limits: percent)
-    let command = PoolCommand(configure: PoolConfiguration(enabled: true, members: [member]))
+    let command = PoolCommand(configure: PoolConfiguration(enabled: true, members: [member], ownFirst: true))
     let delivered = (try? JSONEncoder().encode(command))
         .flatMap { try? JSONDecoder().decode(PoolCommand.self, from: $0) }
     check(delivered?.configure == command.configure, "the pool reaches the relay exactly as Graft described it")
@@ -6656,24 +7131,336 @@ do {
 
     // A config caught mid-write reads as a login that cannot be read, and the
     // relay would forget who that Claude is for the pass.
-    let whole: UsagePoolController.Login = (.ready, ["digest"], "token")
-    let caughtMidWrite: UsagePoolController.Login = (.unreadable, [], nil)
+    let whole: UsagePoolController.Login = (.ready, ["digest"], "token", "org")
+    let caughtMidWrite: UsagePoolController.Login = (.unreadable, [], nil, nil)
     let carried = UsagePoolController.steady(caughtMidWrite, kept: (whole, now.addingTimeInterval(-30)), now: now)
     check(carried.state == .ready && carried.identify == ["digest"] && carried.token == "token",
           "a login caught mid-write is lent as it was last read whole")
     check(UsagePoolController.steady(caughtMidWrite, kept: (whole, now.addingTimeInterval(-3600)), now: now).state
             == .unreadable,
           "but not for long: a file still unreadable after ten minutes is not a rename")
-    check(UsagePoolController.steady((.signedOut, [], nil), kept: (whole, now.addingTimeInterval(-30)), now: now).state
+    check(UsagePoolController.steady((.signedOut, [], nil, nil), kept: (whole, now.addingTimeInterval(-30)), now: now).state
             == .signedOut,
           "and a login read whole always says what it says")
     check(UsagePool.digest("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
           "a login is known to the relay by its SHA-256 alone")
+
+    // One login can sit in two organizations, each with its own allowance.
+    let personal = Allowance(account: "login", organization: "org-a")
+    let team = Allowance(account: "login", organization: "org-b")
+    let unseen = Allowance(account: "login")
+    check(Allowance.names(["main": personal, "account:login": unseen,
+                           "other": Allowance(account: "else", organization: "org-a")])
+            == ["main": "login", "account:login": "login", "other": "else"],
+          "a login seen in one organization is one allowance, whoever knows the organization")
+    let split = Allowance.names(["main": personal, "two": team, "account:login": unseen])
+    check(split["main"] == "login/org-a" && split["two"] == "login/org-b",
+          "the same login in two organizations is two allowances")
+    check(split["account:login"] == "login", "and one whose organization nobody has seen is neither of them")
+    check(personal.isSame(as: unseen) && unseen.isSame(as: team) && !personal.isSame(as: team)
+            && !personal.isSame(as: Allowance(account: "else", organization: "org-a")),
+          "an organization nobody has seen is taken for the other's, and a different one never is")
+    check(ClaudeCredentials.organization(in: "acct:AAAA|client:ORG-1:https://api.anthropic.com:user:inference user:profile")
+            == "org-1"
+            && ClaudeCredentials.organization(in: "client:org-2:https://api.anthropic.com:user:inference") == "org-2"
+            && ClaudeCredentials.organization(in: "client:https://api.anthropic.com:user:inference") == nil
+            && ClaudeCredentials.organization(in: "something else") == nil,
+          "a cached login names its organization, with or without the account in front of it")
+    func cached(_ value: String, _ organization: String?, lasting: TimeInterval) -> ClaudeCredentials.Token {
+        ClaudeCredentials.Token(value: value, expires: now.addingTimeInterval(lasting), plan: nil,
+                                scopes: [UsagePool.lendingScope], organization: organization)
+    }
+    let both = [cached("a", "org-a", lasting: 3600), cached("b", "org-b", lasting: 7200)]
+    check(UsagePoolController.lent(from: both, inUse: "org-a")?.value == "a",
+          "a profile holding a login for each of two organizations lends the one it is using")
+    check(UsagePoolController.lent(from: both, inUse: nil)?.value == "b"
+            && UsagePoolController.lent(from: both, inUse: "org-c")?.value == "b",
+          "and the newest when nothing says which, or the one in use has no login")
+    check(ClaudeCredentials.inUse(both, organization: "ORG-A").map(\.value) == ["a"]
+            && ClaudeCredentials.inUse(both + [cached("c", nil, lasting: 60)], organization: "org-b").map(\.value) == ["b", "c"],
+          "its figures are asked for with the login of the organization it is in, or one that names none")
+    check(ClaudeCredentials.inUse(both, organization: nil).count == 2
+            && ClaudeCredentials.inUse(both, organization: "org-c").count == 2,
+          "and with any it holds where nothing says which, or that organization has none")
+    let reading = { (file: String) in
+        (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Sources/App/" + file), encoding: .utf8)) ?? ""
+    }
+    check(reading("UsageMonitor.swift").contains("organization: onDisk?.organization)?.value")
+            && reading("SessionStarter.swift").contains("organization: Graft.usage(of: profile)?.organization)"),
+          "the usage bars and Start Session both say which organization their Claude is in")
+    func signedIn(_ id: String, _ organization: String?, named: String? = nil) -> PoolAccount {
+        PoolAccount(id: id, accountUuid: "login", email: "one@example.com", organizationName: organization,
+                    organizationUuid: organization, scopes: [], expires: now, added: now, sealed: "", name: named)
+    }
+    let twice = [signedIn("account:login", "Personal"), signedIn("account:login/team", "Team")]
+    check(twice[0].title(among: twice) == "one@example.com · Personal"
+            && twice[1].title(among: twice) == "one@example.com · Team",
+          "two organizations of one address each say which they are")
+    check(twice[0].title(among: [twice[0]]) == "one@example.com"
+            && signedIn("x", "Team", named: "Work").title(among: twice) == "Work",
+          "and an address here once, or an account somebody named, reads as it did")
+
+    // A program Claude Code starts has the proxy and not the authority.
+    let claudeApp = "/Applications/Claude.app/Contents/"
+    let code = "/Users/x/Library/Application Support/Claude/claude-code/2.1.330/claude.app/Contents/MacOS/claude"
+    let started = [claudeApp + "Helpers/disclaimer", claudeApp + "MacOS/Claude"]
+    func opened(_ lineage: [String]) -> Bool { PoolPeer.isOpened(lineage) { $0.hasPrefix(claudeApp) } }
+    check(opened([code] + started) && opened(started),
+          "Claude Code as Claude starts it has its connection to the service opened")
+    check(!opened(["/usr/bin/curl", "/bin/zsh", code] + started) && !opened(["/usr/bin/python3", code] + started),
+          "a program Claude Code started is passed through unopened, since it would refuse the certificate")
+    check(opened([code, "/bin/zsh", code] + started), "unless it is Claude Code again")
+    check(opened(["/usr/bin/curl", "/bin/zsh", "/sbin/launchd"]) && opened([]),
+          "and one not traced to Claude at all is opened as it always was")
+    let terminal = ["/bin/zsh", "/usr/bin/login", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"]
+    let cask = "/opt/homebrew/Caskroom/claude-code@latest/2.1.332/claude"
+    let native = "/Users/x/.local/share/claude/versions/2.1.332"
+    let bundled = "/Applications/Editor.app/Contents/Resources/node_modules/"
+        + "@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"
+    check(opened([cask] + terminal) && opened([native] + terminal)
+            && opened([bundled, "/Applications/Editor.app/Contents/MacOS/Editor"]),
+          "Claude Code started from a terminal or by another app is opened, however it was installed")
+    check(!opened(["/usr/bin/curl", "/bin/zsh", cask] + terminal) && !opened(["/usr/bin/python3", native] + terminal),
+          "and a program it starts is passed through, as under Claude")
+    check(opened([native, "/bin/zsh", cask] + terminal), "unless that is Claude Code again")
+    check(!PoolPeer.isClaudeCode("/Applications/Claude.app/Contents/MacOS/Claude")
+            && !PoolPeer.isClaudeCode("/opt/homebrew/bin/node") && !PoolPeer.isClaudeCode("/Users/x/claude/notes"),
+          "Claude itself, node, and a folder that only sounds like Claude Code are not taken for it")
+    let relayCertificate = UsagePool.certificateFile.path
+    check(PoolPeer.trustsRelay(nil, certificate: relayCertificate) && PoolPeer.trustsRelay([:], certificate: relayCertificate)
+            && PoolPeer.trustsRelay(["NODE_EXTRA_CA_CERTS": relayCertificate], certificate: relayCertificate),
+          "Claude Code started with no certificate of its own, or with the relay's, takes the relay's from its settings")
+    check(!PoolPeer.trustsRelay(["NODE_EXTRA_CA_CERTS": "/Users/x/corporate.pem"], certificate: relayCertificate),
+          "and one started with another takes none from them, so it is passed through")
+    func kernelTable(_ arguments: [String], _ environment: [String]) -> [UInt8] {
+        var bytes = withUnsafeBytes(of: Int32(arguments.count).littleEndian) { Array($0) }
+        bytes += Array("/opt/homebrew/bin/claude".utf8) + [0, 0, 0, 0]
+        for text in arguments + environment { bytes += Array(text.utf8) + [0] }
+        return bytes + [0] + Array("executable_path=/opt/homebrew/bin/claude".utf8) + [0]
+    }
+    let table = kernelTable(["claude", "--resume"], ["HOME=/Users/x", "NODE_EXTRA_CA_CERTS=/certs/a=b.pem", "STRAY"])
+    check(PoolPeer.environment(inArguments: table) == ["HOME": "/Users/x", "NODE_EXTRA_CA_CERTS": "/certs/a=b.pem"],
+          "the environment a program started with is read past its path and arguments, up to the first gap")
+    check(PoolPeer.environment(inArguments: Array(table.prefix(30))) == nil && PoolPeer.environment(inArguments: []) == nil,
+          "and a table cut short says nothing rather than something wrong")
+    check(PoolPeer.startingEnvironment(of: getpid())?["PATH"] == ProcessInfo.processInfo.environment["PATH"],
+          "this process's own is read from the kernel")
+    check(!PoolPeer.claudeCodeStarted(before: Date(timeIntervalSince1970: 0)),
+          "and no Claude Code running began before there were any")
+    let listening = socket(AF_INET, SOCK_STREAM, 0), calling = socket(AF_INET, SOCK_STREAM, 0)
+    var loopback = sockaddr_in()
+    loopback.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    loopback.sin_family = sa_family_t(AF_INET)
+    loopback.sin_addr.s_addr = inet_addr("127.0.0.1")
+    func port(of descriptor: Int32) -> UInt16 {
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
+        }
+        return UInt16(bigEndian: address.sin_port)
+    }
+    func with(_ address: sockaddr_in, _ call: (UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32 {
+        var address = address
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { call($0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+    }
+    _ = with(loopback) { bind(listening, $0, $1) }
+    listen(listening, 1)
+    var far = loopback
+    far.sin_port = port(of: listening).bigEndian
+    let connected = with(far) { connect(calling, $0, $1) } == 0
+    check(connected && PoolPeer.holders(local: port(of: calling), remote: port(of: listening)) == [getpid()],
+          "the program at the other end of a loopback connection is found by its two ports")
+    check(PoolPeer.lineage(of: getpid()).first.map { ($0 as NSString).lastPathComponent }
+            == (CommandLine.arguments[0] as NSString).lastPathComponent
+            && PoolPeer.lineage(of: getpid()).count > 1,
+          "and its executable is read with every parent's above it")
+    close(calling)
+    close(listening)
     check(PoolEnvironment.lines == ["HTTPS_PROXY": "http://127.0.0.1:47823",
                                     "NODE_EXTRA_CA_CERTS": UsagePool.certificateFile.path],
           "Claude Code is pointed at a port on this Mac alone, and told to trust the relay's own certificate")
     check(UsagePool.certificateFile.path.hasSuffix("ClaudeGraft/pool/relay-ca.pem"),
           "which is kept with Graft's state")
+
+    // Claude Code run outside Claude reads the same two lines from its own settings.
+    let settings = root.appending(path: "home/.claude/settings.json")
+    CommandLineEnvironment.settingsFileOverride = settings
+    func settingsText() -> String { (try? String(contentsOf: settings, encoding: .utf8)) ?? "" }
+    func lay(_ text: String) { try! Data(text.utf8).write(to: settings) }
+    let proxy = PoolEnvironment.proxyValue, authority = PoolEnvironment.certificateValue
+    check(CommandLineEnvironment.read() == .empty && CommandLineEnvironment.takeOut() == .unchanged
+            && !fm.fileExists(atPath: settings.path),
+          "a Mac where Claude Code was never set up has no settings, and taking the lines out makes none")
+    check(CommandLineEnvironment.putIn() == .written && settingsText() == """
+        {
+          "env": {
+            "HTTPS_PROXY": "\(proxy)",
+            "NODE_EXTRA_CA_CERTS": "\(authority)"
+          }
+        }
+
+        """,
+          "putting them in makes the folder and the file, holding the two lines alone")
+    check(CommandLineEnvironment.read() == CommandLineEnvironment.Reading(holding: true, complete: true, conflict: nil)
+            && CommandLineEnvironment.putIn() == .unchanged,
+          "and lines already in place are not written again")
+    lay("""
+        {
+          "spinnerTipsEnabled": false,
+          "env": {
+            "DISABLE_TELEMETRY": "1",
+            "HTTPS_PROXY": "\(proxy)"
+          },
+          "permissions": {"allow": ["Bash(ls:*)"], "deny": []},
+          "note": "caf\\u00e9",
+          "cleanupPeriodDays": 30
+        }
+        """)
+    check(CommandLineEnvironment.read() == CommandLineEnvironment.Reading(holding: true, complete: false, conflict: nil),
+          "one line of the two is read as Graft's, and not yet enough")
+    let others = """
+          "permissions": {
+            "allow": [
+              "Bash(ls:*)"
+            ],
+            "deny": []
+          },
+          "note": "caf\\u00e9",
+          "cleanupPeriodDays": 30
+        }
+        """
+    check(CommandLineEnvironment.putIn() == .written && settingsText() == """
+        {
+          "spinnerTipsEnabled": false,
+          "env": {
+            "DISABLE_TELEMETRY": "1",
+            "HTTPS_PROXY": "\(proxy)",
+            "NODE_EXTRA_CA_CERTS": "\(authority)"
+          },
+
+        """ + others,
+          "both go in beside the person's own, and every other setting keeps its place and its text")
+    check(CommandLineEnvironment.takeOut() == .written && settingsText() == """
+        {
+          "spinnerTipsEnabled": false,
+          "env": {
+            "DISABLE_TELEMETRY": "1"
+          },
+
+        """ + others,
+          "and taking them out leaves the person's own")
+    lay("{\"spinnerTipsEnabled\": false}\n")
+    CommandLineEnvironment.putIn()
+    CommandLineEnvironment.takeOut()
+    check(settingsText() == "{\n  \"spinnerTipsEnabled\": false\n}\n", "a block left empty goes with them")
+
+    let theirs = "{\"env\": {\"https_proxy\": \"http://proxy.example.com:8080\"}}"
+    lay(theirs)
+    check(CommandLineEnvironment.read()?.conflict == PoolEnvironment.proxyName
+            && CommandLineEnvironment.putIn() == .refused && settingsText() == theirs,
+          "a proxy of the person's own, in either spelling, is left alone and nothing goes in beside it")
+    lay("{\"env\": {\"HTTPS_PROXY\": \"\(proxy)\", \"NODE_EXTRA_CA_CERTS\": \"/Users/x/corporate.pem\"}}")
+    let mixed = CommandLineEnvironment.read()
+    check(mixed?.conflict == PoolEnvironment.certificateName && mixed?.holding == true,
+          "a certificate of the person's own beside Graft's proxy is read as both")
+    check(UsagePoolController.settleCommandLine(wanted: true, relayReady: true, reading: mixed)
+            == .conflict(PoolEnvironment.certificateName)
+            && settingsText() == "{\n  \"env\": {\n    \"NODE_EXTRA_CA_CERTS\": \"/Users/x/corporate.pem\"\n  }\n}",
+          "and the command line is not shared there, with Graft's own line taken back out")
+    let commented = "{\n  // mine\n  \"env\": {}\n}\n"
+    lay(commented)
+    check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
+            && CommandLineEnvironment.takeOut() == .refused && settingsText() == commented,
+          "a file with comments in it, which a strict reader refuses, is never rewritten")
+    lay("{\"env\": \"HTTPS_PROXY\"}")
+    check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
+            && UsagePoolController.settleCommandLine(wanted: true, relayReady: true, reading: nil) == .unreadable,
+          "nor one whose environment is not a block of names, which the page says it could not read")
+
+    lay("{}\n")
+    func settled(wanted: Bool, relayReady: Bool) -> UsagePoolController.CommandLineState {
+        UsagePoolController.settleCommandLine(wanted: wanted, relayReady: relayReady,
+                                              reading: CommandLineEnvironment.read())
+    }
+    check(settled(wanted: true, relayReady: false) == .waiting && CommandLineEnvironment.read() == .empty,
+          "while the relay is not answering the lines stay out, since a command line sent to it could reach nothing")
+    check(settled(wanted: true, relayReady: true) == .on && CommandLineEnvironment.read()?.complete == true,
+          "they go in once it answers")
+    check(settled(wanted: true, relayReady: false) == .waiting && CommandLineEnvironment.read() == .empty,
+          "and come out again the moment it stops")
+    CommandLineEnvironment.putIn()
+    check(settled(wanted: false, relayReady: true) == .off && CommandLineEnvironment.read() == .empty,
+          "or once the command line draws on nobody")
+
+    let dotfiles = root.appending(path: "dotfiles/claude-settings.json")
+    try? fm.createDirectory(at: dotfiles.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! Data("{}\n".utf8).write(to: dotfiles)
+    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dotfiles.path)
+    try? fm.removeItem(at: settings)
+    try! fm.createSymbolicLink(at: settings, withDestinationURL: dotfiles)
+    CommandLineEnvironment.putIn()
+    check((try? fm.destinationOfSymbolicLink(atPath: settings.path)) == dotfiles.path
+            && CommandLineEnvironment.read()?.complete == true
+            && ((try? fm.attributesOfItem(atPath: dotfiles.path))?[.posixPermissions] as? Int) == 0o600,
+          "a settings file kept as a link stays one, and the file it points at keeps its permissions")
+    try? fm.createDirectory(at: UsagePool.directory, withIntermediateDirectories: true)
+    try? fm.removeItem(at: CommandLineEnvironment.recordFile)
+    CommandLineEnvironment.takeOut(now: Date(timeIntervalSince1970: 1_000))
+    check(CommandLineEnvironment.takenOut() == Date(timeIntervalSince1970: 1_000),
+          "taking the lines out notes when, for any Claude Code that read them before then")
+    check(!CommandLineEnvironment.stillPointing() && CommandLineEnvironment.takenOut() == nil,
+          "and the note goes once nothing that old is running")
+    try? fm.removeItem(at: settings)
+    CommandLineEnvironment.settingsFileOverride = root.appending(path: "claude-settings.json")
+    check(CommandLineEnvironment.quoted("a \"b\" \\ c\n\u{01}") == "\"a \\\"b\\\" \\\\ c\\n\\u0001\""
+            && CommandLineEnvironment.decoded(CommandLineEnvironment.quoted("é ✓ \u{01}")) == "é ✓ \u{01}",
+          "a value is written as JSON.stringify writes it, and reads back as it was")
+
+    let secret = Data(("{\"claudeAiOauth\":{\"accessToken\":\"access-for-the-command-line\",\"refreshToken\":\"r\","
+        + "\"expiresAt\":1767225600000,\"scopes\":[\"user:inference\"]}}\n").utf8)
+    check(CommandLineLogin.token(in: secret) == .found(digest: UsagePool.digest("access-for-the-command-line"),
+                                                        expires: Date(timeIntervalSince1970: 1_767_225_600)),
+          "the command line's login is known by its token's digest alone, with when it runs out")
+    check(CommandLineLogin.token(in: Data("{\"claudeAiOauth\":{}}".utf8)) == nil
+            && CommandLineLogin.token(in: Data("not json".utf8)) == nil,
+          "and an item holding no token is no login")
+    let credentials = CommandLineLogin.credentialsFile
+    try! Data("{\"claudeAiOauth\":{\"accessToken\":\"kept-in-a-file\",\"expiresAt\":1767225600000}}".utf8)
+        .write(to: credentials)
+    check(CommandLineLogin.token(fromKeychain: (44, Data())) == .found(digest: UsagePool.digest("kept-in-a-file"),
+                                                                     expires: Date(timeIntervalSince1970: 1_767_225_600)),
+          "a login Claude Code kept in its file, with no keychain item, is read from the file")
+    check(CommandLineLogin.token(fromKeychain: (0, secret)) == CommandLineLogin.token(in: secret),
+          "and an item in the keychain wins over the file, as Claude Code reads them")
+    check(CommandLineLogin.token(fromKeychain: (36, Data())) == .unreadable
+            && CommandLineLogin.token(fromKeychain: nil) == .unreadable,
+          "a keychain that cannot be read decides nothing, whatever the file holds")
+    try? fm.removeItem(at: credentials)
+    check(CommandLineLogin.token(fromKeychain: (44, Data())) == .signedOut,
+          "with neither an item nor a file, the command line is signed out")
+    let commandLineConfig = root.appending(path: "home/.claude.json")
+    Graft.claudeConfigFileOverride = commandLineConfig
+    try! JSONSerialization.data(withJSONObject: ["oauthAccount": [
+        "accountUuid": "cli-account", "organizationUuid": "cli-org",
+        "emailAddress": "cli@example.com", "organizationName": "Team",
+    ]]).write(to: commandLineConfig)
+    check(CommandLineLogin.account() == CommandLineLogin.Account(account: "cli-account", organization: "cli-org",
+                                                                 email: "cli@example.com", organizationName: "Team"),
+          "its account is read off its own config, with the address and organization it shows")
+    try! Data("{}".utf8).write(to: commandLineConfig)
+    check(CommandLineLogin.account() == nil, "and a command line never signed in has none")
+    Graft.claudeConfigFileOverride = nil
+    check(CommandLineLogin.Account(account: "a", organization: "o", email: "cli@example.com",
+                                   organizationName: "Team").signedIn
+            == L10n.format("Signed in as %@ · %@", "cli@example.com", "Team")
+            && CommandLineLogin.Account(account: "a", organization: "o", email: "cli@example.com",
+                                        organizationName: "cli@example.com's Organization").signedIn
+            == L10n.format("Signed in as %@", "cli@example.com"),
+          "the page names a team the login works in, but not the organization a personal account is named after")
 
     let pool = UsagePoolController()
     let main = UsagePoolController.mainKey
@@ -6688,6 +7475,21 @@ do {
     check(pool.lenders(of: "second").isEmpty, "lending to a Claude does not make it a borrower")
     pool.removeLender("second", from: main)
     check(pool.sharing.lenders.isEmpty, "a Claude given nothing has no entry left")
+    let cli = UsagePoolController.commandLineKey
+    pool.addLender(main, to: cli)
+    pool.addLender("second", to: cli)
+    check(UsagePoolController().lenders(of: cli) == [main, "second"] && pool.borrowers(of: main) == [cli],
+          "the command line is given accounts to draw on like a Claude, and keeps them between launches")
+    let fromTerminal = UsagePoolController.Chat(id: "s", title: nil, claude: cli, servedBy: nil, assigned: nil,
+                                                choices: [], lastAt: now, passedOver: false)
+    check(pool.name(of: cli) == "Claude Code CLI" && UsagePoolController.isCommandLine(fromTerminal),
+          "it goes by that name, and a conversation of its own is known for one")
+    pool.removeLender(main, from: cli)
+    pool.removeLender("second", from: cli)
+    check(pool.sharing.lenders.isEmpty, "and given nothing it has no entry left either")
+    check(reading("CommandLineView.swift").contains("showPage(ContentView.accountsID)")
+            && reading("ContentView.swift").contains("CommandLineView(showPage: { selection = $0 })"),
+          "its page opens the Accounts page, where the order every account is used in is changed")
 
     func account(_ id: String, uuid: String?, sealed: String) -> PoolAccount {
         PoolAccount(id: id, accountUuid: uuid, email: "\(uuid ?? "x")@example.com", organizationName: nil,
@@ -6707,6 +7509,103 @@ do {
     check(pool.accounts.isEmpty && UsagePoolController().accounts.isEmpty,
           "and goes, login and all, when nothing draws on it any more")
 
+    pool.add(account("account:a", uuid: "a", sealed: "first"), to: main)
+    pool.rename("account:a", to: "  Work  ")
+    check(pool.name(of: "account:a") == "Work" && UsagePoolController().accounts.first?.name == "Work",
+          "a signed-in account can be given a name, which is kept between launches")
+    pool.recolour("account:a", to: .violet)
+    check(pool.preset(of: "account:a") == .violet && UsagePoolController().accounts.first?.iconPreset == .violet,
+          "and a colour of its own")
+    check(pool.drawnOn(by: main) == ["account:a"] && pool.address(of: "account:a") == "a@example.com",
+          "a Claude lists each account it draws on besides its own, by the address it signs in with")
+    check(pool.accountsAlone(besides: [main]).isEmpty && pool.accountsAlone(besides: []).map(\.id) == ["account:a"],
+          "an account listed under a Claude is not listed again alone, and one under no Claude shown still is")
+    check(pool.autoStartKey(of: "account:a") == "account:a" && pool.autoStartKey(of: main) == main,
+          "an account's Auto-start goes by the account, wherever it is listed")
+    pool.learn(addresses: ["someone-else": "else@example.com"])
+    check(pool.address(of: main) == nil, "a Claude whose login has not said whose it is shows no address")
+    var again = account("account:fresh", uuid: "a", sealed: "renewed")
+    again.scopes = AccountSignIn.scopes
+    pool.renew("account:a", with: again)
+    let renewed = pool.accounts.first
+    check(pool.accounts.count == 1 && renewed?.id == "account:a" && renewed?.sealed == "renewed"
+            && renewed?.scopes == AccountSignIn.scopes && renewed?.name == "Work" && renewed?.iconPreset == .violet
+            && pool.lenders(of: main) == ["account:a"],
+          "signing an account in again replaces its login, and leaves its name, its colour and who draws on it alone")
+    pool.renew("account:nobody", with: again)
+    check(pool.accounts.count == 1, "and signs nothing in that was not here already")
+    pool.add(account("account:other-id", uuid: "a", sealed: "added"), to: main)
+    check(pool.accounts.first?.name == "Work" && pool.accounts.first?.sealed == "added",
+          "adding it a second time keeps its name too")
+    pool.rename("account:a", to: "a@example.com")
+    check(pool.accounts.first?.name == nil && pool.name(of: "account:a") == "a@example.com",
+          "an account named for its own address goes by its address")
+    pool.rename("account:a", to: "Work")
+    pool.rename("account:a", to: "   ")
+    check(pool.accounts.first?.name == nil, "as does one whose name is cleared")
+    check(pool.borrowers(of: "account:a") == [main] && pool.borrowers(of: "account:nobody").isEmpty,
+          "an account knows which Claudes draw on it")
+    check(pool.accountsAlone.map(\.id) == ["account:a"],
+          "one that no Claude here is signed in to is listed by itself")
+    let noFigures = pool.entry(forAccount: "account:a")
+    check(noFigures?.id == "account:a" && noFigures?.name == "a@example.com" && noFigures?.usage == nil
+            && noFigures?.mayStartSession == true && pool.entry(forAccount: "account:nobody") == nil,
+          "an account nothing has been heard from has a row under its name, and no figures yet")
+    check(!pool.needsSignIn("account:a") && !pool.needsSignIn(main) && !pool.needsAttention("account:a"),
+          "nothing is asked to sign in again before its login has been looked at")
+    let onWeb = WebUsage.Held(reading: UsageAPI.Reading(fiveHour: 12, week: 40, fable: 68), fetched: Date())
+    // Another reading of the same files, so the checks below see none of it.
+    let webPool = UsagePoolController()
+    webPool.learn(web: onWeb, for: "account:a")
+    webPool.learn(web: onWeb, for: "account:gone")
+    let webEntry = webPool.entry(forAccount: "account:a")
+    check(webEntry?.usage?.fable == 68 && webEntry?.usage?.week == 40 && webEntry?.isLive == true,
+          "what an account's claude.ai sign-in says of it is shown as its figures, its Fable week included")
+    check(webPool.seenOnWeb["account:gone"] == nil, "and nothing is kept for an account no longer signed in")
+
+    let said = PoolLimits(fiveHour: 0.42, fiveHourReset: now + hour, week: 0.18, weekReset: now + day,
+                          refusedUntil: nil, observed: now)
+    let shown = UsagePoolController.usage(from: said)
+    check(shown.fiveHour == 42 && shown.week == 18 && shown.fiveHourReset == now + hour
+            && shown.weekReset == now + day && shown.sampled == now,
+          "what the service says on an answer is shown as the percentages the usage endpoint gives")
+    var windowless = said
+    windowless.fiveHour = 0
+    windowless.fiveHourReset = nil
+    check(UsagePoolController.usage(from: windowless).fiveHour == nil,
+          "and an answer naming no five-hour reset is an account with no five-hour window")
+    var withFable = shown
+    withFable.fable = 7
+    check(UsagePoolController.usage(from: said, keeping: withFable).fable == 7,
+          "a figure the answers never carry is kept from the last time it was asked")
+
+    var lapsed = account("account:old", uuid: "old", sealed: "x")
+    // By the clock, which is what the login is held to: `now` here is a date to come.
+    lapsed.expires = Date().addingTimeInterval(-day)
+    var readLapsed = true
+    do { _ = try UsageMonitor.token(of: lapsed, prompting: .no) } catch ClaudeCredentials.Failure.expired {
+        readLapsed = false
+    } catch {}
+    check(!readLapsed, "a login past its date is never read out of its seal")
+    let unsent = SessionStarter.start(account: lapsed)
+    let saysExpired = unsent.failure?.errorDescription
+        == L10n.text("That account's login has expired. Sign in to it again.")
+    check(saysExpired && unsent.limits == nil,
+          "and a session is not started with one: the press is told to sign in again, and nothing is sent")
+    check(UsageMonitor.failureLine(ClaudeCredentials.Failure.expired, signedIn: true)
+            != UsageMonitor.failureLine(ClaudeCredentials.Failure.expired),
+          "an account's lapsed login says to sign in again, having no Claude to open")
+    check(UsageMonitor.Entry(name: "Work", profile: UsageMonitor.Entry.noProfile, usage: shown, isRunning: false,
+                             refreshed: now, account: "account:a").freshness(now: now)
+            != UsageMonitor.Entry(name: "Claude", profile: Graft.mainProfile, usage: shown, isRunning: false,
+                                  refreshed: now).freshness(now: now),
+          "figures heard on an account's answer are not passed off as a profile's own record")
+
+    pool.addLender("account:a", to: "elsewhere")
+    pool.remove(account: "account:a")
+    check(pool.accounts.isEmpty && pool.sharing.lenders.isEmpty && UsagePoolController().accounts.isEmpty,
+          "removing an account takes it out of every Claude at once, and its login with it")
+
     try? fm.createDirectory(at: Graft.mainProfile, withIntermediateDirectories: true)
     let mainConfig = Graft.mainProfile.appending(path: "config.json")
     let hadConfig = fm.fileExists(atPath: mainConfig.path)
@@ -6714,7 +7613,8 @@ do {
         try! Data(#"{"lastKnownAccountUuid":"a"}"#.utf8).write(to: mainConfig)
         check(pool.sameAccount(as: main, besides: "elsewhere") == nil,
               "nothing is known of a Claude's account until a pass has read it, which no view does")
-        pool.learnAccounts(UsagePoolController.readAccounts([(main, Graft.mainProfile)]))
+        pool.learnAccounts(UsagePoolController.readAccounts([(main, Graft.mainProfile)])
+            .mapValues { Allowance(account: $0) })
         pool.add(account("account:a", uuid: "a", sealed: "s"), to: "elsewhere")
         check(pool.sameAccount(as: "account:a", besides: "elsewhere") == main,
               "an account signed in here that a Claude already holds is named as the same account")
@@ -6964,10 +7864,22 @@ do {
                                                state: "st")
     let query = URLComponents(url: authorize, resolvingAgainstBaseURL: false)?.queryItems ?? []
     func item(_ name: String) -> String? { query.first { $0.name == name }?.value }
-    check(authorize.host == "claude.com" && item("scope") == "user:inference"
+    check(authorize.host == "claude.com" && item("scope") == "user:inference user:profile"
             && item("redirect_uri") == "http://localhost:4321/callback" && item("state") == "st"
             && item("client_id") == AccountSignIn.clientID,
-          "an account is signed in for model requests alone, back to this Mac")
+          "an account is signed in for model requests and its own usage, back to this Mac")
+    let narrow = AccountSignIn.authorizeURL(redirect: "http://localhost:4321/callback", verifier: verifier,
+                                            state: "st", scopes: [AccountSignIn.scope])
+    check(URLComponents(url: narrow, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "scope" }?.value == "user:inference",
+          "and for model requests alone when the wider login is not granted")
+    check(AccountSignIn.Failure.refused(400, nil).isOfTheGrant && AccountSignIn.Failure.shortLived.isOfTheGrant
+            && !AccountSignIn.Failure.ownAccount.isOfTheGrant && !AccountSignIn.Failure.otherAccount.isOfTheGrant
+            && !AccountSignIn.Failure.cancelled.isOfTheGrant && !AccountSignIn.Failure.keychain.isOfTheGrant,
+          "only a refusal of what was asked for is asked again for less")
+    check(!AccountSignIn.Failure.refused(0, nil).isOfTheGrant && !AccountSignIn.Failure.refused(503, nil).isOfTheGrant
+            && !AccountSignIn.Failure.refused(429, nil).isOfTheGrant && AccountSignIn.Failure.refused(403, nil).isOfTheGrant,
+          "and no answer at all, or a service in trouble, is not taken for one")
     let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
         .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
         .replacingOccurrences(of: "=", with: "")
@@ -7045,7 +7957,36 @@ do {
     var archivedUnsent = unsent
     archivedUnsent.putAway = true
     let carriedOld = PoolSession(id: "old", from: "main", servedBy: "main", lastAt: now, requests: 1, model: nil,
-                                 cachedUntil: nil, passedOver: [])
+                                 passedOver: [])
+    func carried(_ id: String, by account: String?, at: Date) -> PoolSession {
+        PoolSession(id: id, from: "main", servedBy: account, lastAt: at, requests: 1, model: nil, passedOver: [])
+    }
+    let yesterday = now.addingTimeInterval(-86_400)
+    let remembered = UsagePoolController.holders(
+        ["left": .init(to: "gone", at: yesterday), "quiet": .init(to: "main", at: yesterday)],
+        hearing: [carried("busy", by: "c2", at: now), carried("unanswered", by: nil, at: now)], known: ["main", "c2"])
+    check(remembered == ["quiet": .init(to: "main", at: yesterday), "busy": .init(to: "c2", at: now)],
+          "the account that answered each conversation is kept for the next relay, and one no longer here is not")
+    check(UsagePoolController.holders(remembered, hearing: [carried("busy", by: "c2", at: now.addingTimeInterval(600))],
+                                      known: ["main", "c2"]) == remembered
+            && UsagePoolController.holders(remembered, hearing: [carried("busy", by: "main", at: now.addingTimeInterval(600))],
+                                           known: ["main", "c2"])["busy"]?.to == "main",
+          "a conversation still in use is not written again on every pass, and one that moved is")
+    let crowd = (0..<300).map { carried("s\($0)", by: "main", at: now.addingTimeInterval(Double($0))) }
+    let capped = UsagePoolController.holders([:], hearing: crowd, known: ["main"])
+    check(capped.count == UsagePoolController.holdersKept && capped["s299"] != nil && capped["s0"] == nil,
+          "only the newest conversations are kept, so the list handed over stays small")
+    let chosen = UsageSharing.Assignment(to: "c2", at: now.addingTimeInterval(-60))
+    check(UsagePoolController.passedOver(carried("moved", by: "main", at: now), choice: chosen)
+            && !UsagePoolController.passedOver(carried("moved", by: "main", at: now.addingTimeInterval(-120)), choice: chosen),
+          "a conversation answered elsewhere since it was moved says so, and one not answered since still names the choice")
+    check(!UsagePoolController.passedOver(carried("moved", by: "main", at: now), choice: chosen, account: { _ in "one" })
+            && !UsagePoolController.passedOver(carried("moved", by: "c2", at: now), choice: chosen),
+          "an account answering under its other name is the account chosen")
+    let fableFigures = Graft.Usage(fiveHour: 10, week: 20, organization: nil, sampled: now, fable: 100, fableReset: now)
+    check(UsagePoolController.modelWindows(fableFigures) == ["fable": PoolLimits.Window(used: 1, reset: now)]
+            && UsagePoolController.modelWindows(Graft.Usage(fiveHour: 10, week: 20, organization: nil, sampled: now)) == nil,
+          "the week Fable has of its own is told to the relay as a fraction, and an account without one tells nothing")
     check(UsagePoolController.uncarried(archivedUnsent, in: "main", carried: [], choices: [], assigned: nil) == nil
             && UsagePoolController.uncarried(unsent, in: "main", carried: [carriedOld], choices: [], assigned: nil) == nil,
           "but not once it is put away, nor when the relay carried it and its own row decides")
@@ -7066,6 +8007,36 @@ do {
     check(UsagePoolController.answeringKey(refused) == "main"
             && UsagePoolController.answeringKey(chat("a", servedBy: "main")) == "main",
           "and the one that answered in its place once it had no room, as for one left to the ranking")
+    // The bar's figure is the answering account's, found among the names the
+    // Claude in front lists, which need not be the name the relay used.
+    let uuids = ["main": "u-main", "c2": "u-two", "account:work": "u-work", "account:again": "u-two"]
+    let names = ["main", "c2", "account:work"]
+    check(UsagePoolController.answering(chat("a", servedBy: "account:work"), among: names, account: { uuids[$0] })
+            == "account:work",
+          "a conversation answered by an account signed in here has that account's figure beside it")
+    check(UsagePoolController.answering(chat("a", servedBy: "account:again"), among: names, account: { uuids[$0] })
+            == "c2",
+          "an account the relay knows by another of its names is found by the account itself")
+    check(UsagePoolController.answering(chat("a", servedBy: "main", assigned: "account:work"), among: names,
+                                        account: { uuids[$0] }) == "account:work",
+          "a conversation just moved shows the figure of the account it was moved to")
+    check(UsagePoolController.answering(chat("a", servedBy: nil), among: names, account: { uuids[$0] }) == nil
+            && UsagePoolController.answering(nil, among: names, account: { uuids[$0] }) == nil
+            && UsagePoolController.answering(chat("a", servedBy: "gone"), among: names, account: { uuids[$0] }) == nil,
+          "and with nobody known to answer, the Claude in front keeps its own figure")
+
+    var elsewhere = chat("b", servedBy: "account:work")
+    elsewhere.claude = "c2"
+    check(UsagePoolController.spent([chat("a", servedBy: "account:work")], open: ["main"],
+                                    account: { uuids[$0] }, now: now) == ["u-work"],
+          "an account answering a conversation in an open Claude is being spent")
+    check(UsagePoolController.spent([elsewhere, chat("a", quiet: 31 * 60, servedBy: "account:work")], open: ["main"],
+                                    account: { uuids[$0] }, now: now).isEmpty,
+          "one whose Claude has closed, or whose conversation went quiet half an hour ago, is not")
+    check(UsagePoolController.spent([chat("a", servedBy: "stranger")], open: ["main"],
+                                    account: { uuids[$0] }, now: now) == ["stranger"],
+          "and an account whose owner is not known yet still counts, by its own name")
+
     check(pool.automaticTitle(chat("a", servedBy: "main")) == "Automatic · now Claude",
           "Automatic says which account it has settled on")
     check(pool.automaticTitle(chat("a", servedBy: "c2", assigned: "c2")) == "Automatic"
@@ -7104,9 +8075,10 @@ do {
         return dir
     }
     func record(_ profile: URL, _ name: String, session: String, title: String? = nil,
-                archived: Bool = false, focused: TimeInterval? = nil) {
+                archived: Bool = false, focused: TimeInterval? = nil, startedBy: [String: Any]? = nil) {
         var json: [String: Any] = ["sessionId": "local_\(name)", "cliSessionId": session, "isArchived": archived]
         if let title { json["title"] = title }
+        if let startedBy { json["spawnedFrom"] = startedBy }
         if let focused { json["lastFocusedAt"] = Int(now.addingTimeInterval(-focused).timeIntervalSince1970 * 1000) }
         try! JSONSerialization.data(withJSONObject: json).write(to: store(profile).appending(path: "local_\(name).json"))
     }
@@ -7134,7 +8106,7 @@ do {
 
     let sessions = ["s-open", "s-earlier", "s-archived", "s-marked", "s-deleted", "s-mirrored", "s-untitled"].map {
         PoolSession(id: $0, from: "main", servedBy: "main", lastAt: now, requests: 1, model: nil,
-                    cachedUntil: nil, passedOver: [])
+                    passedOver: [])
     }
     let profiles = [("main", mainProfile), ("c2", otherProfile)]
     let first = pool.lookUpRecords(sessions, profiles: profiles, now: now)
@@ -7155,6 +8127,28 @@ do {
           "a conversation with no record yet takes its title from the transcript, quotes and dashes whole")
     check(first.filed["s-deleted"]?.title == "Throwaway",
           "a stash beside the store is not read as a record")
+
+    // The command line keeps no records, so its transcripts say what it holds.
+    try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-terminal"}"# + "\n")
+        .write(to: projects.appending(path: "s-terminal.jsonl"), atomically: true, encoding: .utf8)
+    let terminalPool = UsagePoolController()
+    try! (#"{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s-earlier"}"# + "\n")
+        .write(to: projects.appending(path: "s-earlier.jsonl"), atomically: true, encoding: .utf8)
+    let fromCommandLine = ["s-terminal", "s-titling", "s-earlier"].map {
+        PoolSession(id: $0, from: UsagePoolController.commandLineKey, servedBy: "main", lastAt: now, requests: 1,
+                    model: nil, passedOver: [])
+    }
+    let unrecorded = PoolSession(id: "s-unrecorded", from: "main", servedBy: "main", lastAt: now, requests: 1,
+                                 model: nil, passedOver: [])
+    let commandLine = terminalPool.lookUpRecords(fromCommandLine + [unrecorded], profiles: profiles, now: now)
+    check(commandLine.filed["s-terminal"]?.noTranscript == false,
+          "a conversation from the command line that kept a transcript is listed")
+    check(commandLine.filed["s-titling"]?.noTranscript == true,
+          "a call that kept none, as an app makes to name a thread, is no conversation to list")
+    check(commandLine.filed["s-unrecorded"]?.noTranscript == false,
+          "and a conversation in Claude is not judged by its transcript")
+    check(commandLine.filed["s-earlier"]?.noTranscript == false && commandLine.filed["s-earlier"]?.title == "Earlier",
+          "one resumed in a terminal from Claude's sidebar is found by its transcript and keeps its record's title")
 
     gone(mainProfile, "r-deleted")
     gone(mainProfile, "r-mirrored")
@@ -7217,6 +8211,32 @@ do {
     record(here, "m-d", session: "s-untitled", focused: 0.5)
     check(mirrorPool.lookUpRecords([], profiles: pair, now: now).focused["main"]?.title == "Prime \"numbers\" — checked",
           "one on screen whose record has no title yet takes it from the transcript")
+
+    // A conversation with a side chat asked beside it, as Claude records the two.
+    let sidePool = UsagePoolController()
+    let desk = [("main", root.appending(path: "side-chat/Claude"))]
+    let askedBeside: [String: Any] = ["sessionId": "local_p-main", "sideSession": true, "userFork": true, "btw": true]
+    func onScreen() -> UsagePoolController.Focus? { sidePool.lookUpRecords([], profiles: desk, now: now).focused["main"] }
+    record(desk[0].1, "p-main", session: "p-resumed", title: "Ledger import", focused: 60)
+    record(desk[0].1, "p-side", session: "p-side", title: "btw: which column is the date", focused: 58, startedBy: askedBeside)
+    record(desk[0].1, "p-other", session: "p-other", title: "Elsewhere", focused: 300)
+    let besideIt = onScreen()
+    check(besideIt?.session == "p-resumed" && besideIt?.title == "Ledger import"
+            && besideIt.map { abs($0.at.timeIntervalSince(now.addingTimeInterval(-58))) < 0.01 } == true,
+          "a side chat focused after the conversation it was asked beside leaves that conversation the one on screen")
+    record(desk[0].1, "p-other", session: "p-other", title: "Elsewhere", focused: 30)
+    let away = onScreen()
+    record(desk[0].1, "p-side", session: "p-side", title: "btw: which column is the date", focused: 10, startedBy: askedBeside)
+    check(away?.session == "p-other" && onScreen()?.session == "p-resumed",
+          "and after another conversation, a focus on the side chat alone brings back the one it sits beside")
+    record(desk[0].1, "p-task", session: "p-task", title: "Nightly export", focused: 5,
+           startedBy: ["sessionId": "local_p-main", "sideSession": true, "title": "Nightly export"])
+    check(onScreen()?.session == "p-task",
+          "a session another one started is a conversation of its own")
+    gone(desk[0].1, "p-main")
+    record(desk[0].1, "p-side", session: "p-side", title: "btw: which column is the date", focused: 2, startedBy: askedBeside)
+    check(onScreen()?.session == "p-side",
+          "a side chat whose conversation was deleted is named itself")
 
     let stampFile = root.appending(path: "stamped.json"), stampLink = root.appending(path: "stamped-link.json")
     try! Data("{}".utf8).write(to: stampFile)
@@ -7314,10 +8334,10 @@ do {
     let bar = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/App/MenuBarController.swift"),
         encoding: .utf8)) ?? ""
-    check(bar.contains("if wasShowing, let id = chat?.id { keepReachable(id) }")
-            && bar.contains("guard let self, self.newChat?.id == id, self.tickerText != nil, !self.isShowing")
-            && bar.contains("let text = chat?.id == tickerRefused ? nil : words"),
-          "text that pushes the item out of a full bar gives way, and stays out for that conversation")
+    check(bar.contains("if wasShowing, let subject { keepReachable(subject) }")
+            && bar.contains("guard let self, self.tickerSubject == subject, self.tickerText != nil, !self.isShowing")
+            && bar.contains("let text = subject == tickerRefused ? nil : words"),
+          "text that pushes the item out of a full bar gives way, and stays out for that conversation or choice")
     check(bar.contains("item?.menu = menu\n        button.performClick(nil)\n        item?.menu = nil")
             && !bar.contains("menu.popUp(positioning:"),
           "the right-click menu opens under the item, where macOS puts menu-bar menus")
@@ -7383,10 +8403,11 @@ do {
     let truth = button.bitmapImageRepForCachingDisplay(in: button.bounds)!
     button.cacheDisplay(in: button.bounds, to: truth)
     let scale = window.backingScaleFactor
+    // A wide-gamut screen keeps this green with its red near a half.
     let solidCorner = (0..<truth.pixelsHigh).lazy.compactMap { row -> NSPoint? in
         let filled = (0..<truth.pixelsWide).filter { column in
             truth.colorAt(x: column, y: row)?.usingColorSpace(.sRGB).map {
-                $0.greenComponent > 0.7 && $0.redComponent < 0.3 && $0.blueComponent < 0.3 } ?? false
+                $0.greenComponent > 0.7 && $0.redComponent < 0.6 && $0.blueComponent < 0.5 } ?? false
         }
         return filled.count >= Int(moving.image.size.width * scale) - 2
             ? NSPoint(x: CGFloat(filled[0]) / scale, y: CGFloat(row) / scale) : nil
@@ -7396,16 +8417,38 @@ do {
     MainActor.assumeIsolated { moving.place(in: button) }
     let laid = moving.strip?.frame ?? .zero
     let laidTop = button.isFlipped ? laid.minY : button.bounds.height - laid.maxY
+    // A plain button rounds a centred title to whole pixels as it draws
+    // itself, which a status item's does not, so the column may be a point out,
+    // and at 2x the row a pixel of the screen's.
+    let rowSlack = scale > 1 ? 1 / scale : 0
     check(moving.strip?.isHidden == false && laid.size == moving.image.size && solidCorner != nil
-            && laid.minX == solidCorner?.x && laidTop == solidCorner?.y,
-          "the moving text lies exactly where AppKit draws a picture of its size, in a title an icon makes taller")
+            && abs(laid.minX - (solidCorner?.x ?? -9)) <= 1 && abs(laidTop - (solidCorner?.y ?? -9)) <= rowSlack,
+          "the moving text lies on the row where AppKit draws a picture of its size, in a title an icon makes taller")
+    let frontSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appending(path: "Sources/App/FrontClaude.swift"), encoding: .utf8)) ?? ""
+    check(!frontSource.contains("cacheDisplay(") && !frontSource.contains("marking")
+            && frontSource.contains("cell.controlView = nil\n            cell.attributedTitle = marked"),
+          "the mark that finds the text's place is drawn by a copy of the title, never by the button on the bar")
+    // The same title built again, as every pass builds it: new objects, same pieces.
+    let placedAt = moving.strip?.frame
+    moving.strip?.frame.origin.x += 40
+    button.attributedTitle = FrontTitle.make(icon: icon, tag: nil, figure: nil, font: font, ticker: moving.image)
+    MainActor.assumeIsolated { moving.place(in: button) }
+    check(moving.strip?.frame.origin.x == (placedAt?.origin.x ?? 0) + 40,
+          "a title built again from the same pieces is not measured again")
+    button.attributedTitle = FrontTitle.make(icon: icon, tag: nil, figure: Graft.Usage.Headline(percent: 35, isWeekly: false),
+                                             font: font, ticker: moving.image)
+    MainActor.assumeIsolated { moving.place(in: button) }
+    check((moving.strip?.frame.minX ?? 0) > (placedAt?.minX ?? 0) && moving.strip?.frame.origin.x != (placedAt?.origin.x ?? 0) + 40,
+          "a figure coming into the title moves the text along with its blank")
     button.attributedTitle = FrontTitle.make(icon: nil, tag: nil, figure: nil, font: font, ticker: still.image)
     MainActor.assumeIsolated { moving.place(in: button) }
     check(moving.strip?.isHidden == true, "moving text whose blank has left the title is not shown")
 
     check(!bar.contains("Timer(") && !bar.contains("setNeedsDisplay") && !bar.contains("advanceTicker"),
           "nothing in Graft wakes while the text moves: no timer, and the button is never asked to draw again")
-    check(bar.contains("tickerStarted = nil\n") && bar.contains("NewChatTicker.Picture(text, font: font, started: tickerStarted)"),
+    check(bar.contains("if subject != tickerSubject { tickerStarted = nil }")
+            && bar.contains("NewChatTicker.Picture(text, font: font, started: tickerStarted)"),
           "a new conversation starts its pass from the beginning, and new words for the same one carry on")
     let walk = controllerSource.components(separatedBy: "func lookUpRecords(").last?
         .components(separatedBy: "/// Read again only when the transcript has grown").first ?? ""
@@ -7435,6 +8478,8 @@ do {
     check(poolSource.contains("if let claude = claude(sameAccountAs: key) { return preset(of: claude) }")
             && poolSource.contains("stored.iconPreset = accounts[index].iconPreset"),
           "an account that is also a Claude wears that Claude's colour, and a login renewed keeps its colour")
+    check(poolSource.contains("entry.isRunning = spent.contains(accountUuid(of: account.id) ?? account.id)"),
+          "an account is found among those being spent by the name it is counted under, organisation and all")
     let contentSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/App/ContentView.swift"),
         encoding: .utf8)) ?? ""
@@ -7443,6 +8488,95 @@ do {
     check(bar.contains("let symbol = alert ?? (front == nil ? StatusSymbol.idle : nil)")
             && bar.contains("afterImage: button.image != nil"),
           "Graft's own mark gives way to the Claude in front, and comes back for an update or when none is shown")
+}
+
+section("The next conversation starts where it was asked to")
+
+do {
+    // Whole seconds, so a date that goes through JSON comes back equal.
+    let now = Date(timeIntervalSinceReferenceDate: 816_000_000)
+    let soon = PoolNext(id: "n1", claude: "main", to: "second", at: now.addingTimeInterval(-30),
+                        until: now.addingTimeInterval(570))
+    let elsewhere = PoolNext(id: "n2", claude: "second", to: "main", at: now, until: now.addingTimeInterval(600))
+    let sharing = UsageSharing(lenders: ["main": ["second"]], next: [soon])
+    let settled = UsagePoolController.settled(sharing, taken: ["n1": "s1"])
+    check(settled.assignments["s1"] == UsageSharing.Assignment(to: "second", at: soon.at) && settled.next == nil,
+          "a choice the relay gave to a conversation becomes that conversation's own, dated when it was made")
+    check(UsagePoolController.settled(sharing, taken: ["n0": "s1"]) == sharing,
+          "a choice the relay has not given away goes on waiting")
+
+    let ended = UsagePoolController.ended([soon, elsewhere], in: "main", at: now)
+    check(ended?.first?.until == now && ended?.first?.id == soon.id && ended?.last == elsewhere,
+          "taking a choice back ends it at once, and only that Claude's")
+    check(UsagePoolController.ended([soon, elsewhere], at: now)?.allSatisfy { $0.until == now } == true,
+          "sleep ends every choice")
+    check(UsagePoolController.unspent(ended, over: now) == [elsewhere]
+            && UsagePoolController.unspent([soon], over: now) == [soon],
+          "an ended choice is let go once the relay has answered a configuration that said so, and a live one is not")
+
+    let lenders = ["main": ["second"]]
+    check(UsagePoolController.standing([soon], lenders: lenders, now: now) == [soon],
+          "a choice stands while its Claude draws on the account it names")
+    check(UsagePoolController.standing([soon], lenders: ["main": ["third"]], now: now) == nil
+            && UsagePoolController.standing([soon], lenders: [:], now: now) == nil,
+          "and goes once its Claude stops drawing on that account, or on anybody")
+    let home = PoolNext(id: "n3", claude: "main", to: "main", at: now, until: now.addingTimeInterval(600))
+    check(UsagePoolController.standing([home], lenders: lenders, now: now) == [home],
+          "a Claude's own account may be chosen for its next conversation, against the order")
+    check(UsagePoolController.standing([soon], lenders: lenders, now: soon.until.addingTimeInterval(86_400)) == nil,
+          "a choice over for a day goes even with no relay to say it was not taken")
+    check(UsagePoolController.nextWindow == 10 * 60, "a choice waits ten minutes for a conversation to begin")
+
+    let older = Data(#"{"lenders":{"main":["second"]},"assignments":{}}"#.utf8)
+    check((try? JSONDecoder().decode(UsageSharing.self, from: older)).map { $0.next == nil } == true,
+          "a settings file from before choices for the next conversation still reads")
+    let quiet = Data(#"{"binary":"x","pid":1,"started":0,"enabled":true,"configured":true,"members":[],"recent":[],"sessions":[],"openExchanges":0}"#.utf8)
+    check((try? JSONDecoder().decode(PoolStatus.self, from: quiet)).map { $0.taken == nil } == true,
+          "and a relay from before them is still understood")
+    let configuration = PoolConfiguration(enabled: true, members: [], next: [soon, elsewhere])
+    check((try? JSONEncoder().encode(configuration)).flatMap { try? JSONDecoder().decode(PoolConfiguration.self, from: $0) }
+            == configuration,
+          "the choices reach the relay whole")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    func source(_ path: String) -> String { (try? String(contentsOf: repo.appending(path: path), encoding: .utf8)) ?? "" }
+    let relay = source("Sources/Relay/PoolState.swift")
+    check(relay.contains("guard begins, !bound, conversations[session] == nil, launchers[session] == nil,")
+            && relay.contains("let choice = next.first(where: { $0.claude == own && $0.until > now && taken[$0.id] == nil }),")
+            && relay.contains("?? chosenNext(for: session, own: own, begins: begins, bound: bound, now: now, counted: counted)"),
+          "only a new conversation's first request, from the Claude it was chosen for, takes the choice, and only once")
+    let pool = source("Sources/App/UsagePoolController.swift")
+    check(pool.contains("forName: NSWorkspace.willSleepNotification") && pool.contains("forName: NSWorkspace.didWakeNotification")
+            && pool.contains("watchSleep()")
+            && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
+          "a choice ends at sleep, and the relay hears so on waking if not before")
+    check(pool.contains("holders: holders, first: first, next: waiting)")
+            && pool.contains("var configured = status != nil && !keyShut")
+            && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
+            && pool.contains("if self.settleNext() { self.sync() }"),
+          "every pass hands the relay the choices, and turns the ones it gave away into choices for their conversations")
+    let bar = source("Sources/App/MenuBarController.swift")
+    check(bar.contains("guard chat != nil || next != nil else { return nil }")
+            && bar.contains("addChoices(for: next, to: menu)")
+            && bar.contains("let menu = rightClickMenu(), let button = item?.button"),
+          "the right click offers the next conversation whether or not one is on screen")
+    check(bar.contains("let words = next.map { NewChatTicker.next(pool.name(of: $0.to)) }")
+            && bar.contains("let answering = waiting ?? named.flatMap")
+            && NewChatTicker.next("Claude 2") == "Next: Claude 2",
+          "while a choice waits, the bar names it, lights it and shows its figure in place of the conversation on screen")
+    let rows = source("Sources/App/SharedUsageSection.swift")
+    check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
+          "the dropdown offers the next conversation even with no conversation listed")
+    let item = source("Sources/App/ConversationsBar.swift")
+    check(item.contains("[pool.claudeKey(for: frontmost.profile), UsagePoolController.commandLineKey]")
+            && item.contains("let upcoming = (next ?? offered).filter { source.covers($0.claude) }")
+            && item.contains("ForEach(upcoming, id: \\.claude) { NextConversationRow(next: $0) }"),
+          "the conversations item offers the next conversation in the Claude in front and on the command line, above what it lists")
+    let terminal = PoolNext(id: "n4", claude: UsagePoolController.commandLineKey, to: "second", at: now,
+                            until: now.addingTimeInterval(600))
+    check(UsagePoolController.standing([terminal], lenders: [UsagePoolController.commandLineKey: ["second"]], now: now)
+            == [terminal],
+          "the command line's next conversation is chosen as a Claude's is, and stands while it draws on that account")
 }
 
 // MARK: - Artifacts across accounts
@@ -7487,8 +8621,21 @@ do {
           {"organization":{"uuid":"chat-org","capabilities":["chat","claude_pro"]}}]}
         """#.utf8)
     check(ArtifactAPI.identity(from: account)
-            == ArtifactAPI.Identity(accountUuid: "acc-1", email: "me@example.com", org: "chat-org"),
+            == ArtifactAPI.Identity(accountUuid: "acc-1", email: "me@example.com", org: "chat-org",
+                                    organizations: [ArtifactOrganization(id: "chat-org",
+                                                                         name: L10n.format("Organization %ld", 1))]),
           "an account in a team as well is asked about under the organization that chats")
+    let twoTeams = Data(#"""
+        {"uuid":"acc-2","email_address":"two@example.com","memberships":[
+          {"organization":{"uuid":"api-org","name":"Console","capabilities":["api"]}},
+          {"organization":{"uuid":"team-a","name":"Team A","capabilities":["chat","raven"]}},
+          {"organization":{"uuid":"team-b","name":"Team B","capabilities":["chat","raven"]}}]}
+        """#.utf8)
+    let inTwo = ArtifactAPI.identity(from: twoTeams)
+    check(inTwo?.org == "team-a"
+            && inTwo?.organizations == [ArtifactOrganization(id: "team-a", name: "Team A"),
+                                        ArtifactOrganization(id: "team-b", name: "Team B")],
+          "one address in two teams is offered both by name, and starts in the first")
     check(ArtifactAPI.identity(from: Data(#"{"error":"unauthorized"}"#.utf8)) == nil,
           "an answer that names no account is no sign-in")
 
@@ -7527,6 +8674,50 @@ do {
                                                                   org: "org-b2"))
     check(same.accounts.map(\.id) == [first.id, second.id] && same.accounts.last?.org == "org-b2" && same.retired.isEmpty,
           "signing in again to an account as itself keeps its store and its place")
+
+    if let inTwo {
+        let store = UUID()
+        let listed = ArtifactAccounts.signedIn([first], store: store, as: inTwo).accounts
+        check(listed.last?.org == "team-a" && listed.last?.organizations?.count == 2
+                && listed.last?.organizationName == "Team A" && first.organizationName == nil,
+              "an account with a choice of organization says which it is in, and one without says nothing")
+        let moved = ArtifactAccounts.choosing("team-b", for: store, in: listed)
+        check(moved?.last?.org == "team-b" && moved?.first == first,
+              "choosing the other organization moves that account and no other")
+        check(ArtifactAccounts.choosing("team-a", for: store, in: listed) == nil
+                && ArtifactAccounts.choosing("elsewhere", for: store, in: listed) == nil
+                && ArtifactAccounts.choosing("org-b", for: first.id, in: listed) == nil,
+              "and nothing moves to where it already is, or to an organization the account is not in")
+        let back = ArtifactAccounts.signedIn(moved ?? [], store: UUID(), as: inTwo).accounts
+        check(back.last?.org == "team-b", "signing in again keeps the organization that was chosen")
+        var left = inTwo
+        left.organizations.removeAll { $0.id == "team-b" }
+        check(ArtifactAccounts.signedIn(moved ?? [], store: UUID(), as: left).accounts.last?.org == "team-a",
+              "until the account no longer belongs to it")
+        // Two Claudes on that one address, each in a team of its own.
+        let here = [ClaudeHere(name: "Claude", account: "acc-2", organization: "TEAM-A"),
+                    ClaudeHere(name: "Claude 2", account: "acc-2", organization: "team-b"),
+                    ClaudeHere(name: "Other", account: "acc-a", organization: "elsewhere")]
+        check(listed.last.flatMap { ArtifactAccounts.claude(for: $0, among: here) } == "Claude"
+                && moved?.last.flatMap { ArtifactAccounts.claude(for: $0, among: here) } == "Claude 2",
+              "an account is named after the Claude working in the organization it shows")
+        check(moved?.last.flatMap { ArtifactAccounts.claude(for: $0, among: [here[0]]) } == nil
+                && moved?.last.flatMap { ArtifactAccounts.claude(for: $0, among: [ClaudeHere(name: "Claude", account: "acc-2")]) } == "Claude",
+              "and after none where the only Claude on its address is in the other one, unless nothing says where that Claude is")
+        check(ArtifactAccounts.claude(for: first, among: here) == "Other",
+              "an account with no choice of organization goes by its Claude as before")
+        check(ArtifactAccounts.starting(inTwo, among: [here[1], here[0]]).org == "team-b"
+                && ArtifactAccounts.starting(inTwo, among: [here[2]]) == inTwo
+                && ArtifactAccounts.starting(inTwo, among: [ClaudeHere(name: "Gone", account: "acc-2", organization: "left")]) == inTwo,
+              "a sign-in starts in the organization a Claude here is working in, and in the first listed where none is")
+        check(ArtifactAccounts.signedIn(moved ?? [], store: UUID(),
+                                        as: ArtifactAccounts.starting(inTwo, among: [here[0]])).accounts.last?.org == "team-b",
+              "but an organization somebody chose still outlives signing in again")
+        let before = Data(#"[{"id":"\#(store.uuidString)","email":"two@example.com","accountUuid":"acc-2","org":"team-b"}]"#.utf8)
+        let kept = try? JSONDecoder().decode([ArtifactAccount].self, from: before)
+        check(kept?.first?.org == "team-b" && kept?.first?.organizations == nil,
+              "a record kept before organizations were listed still reads, and is asked for them")
+    }
 
     let mine = UUID(), other = UUID()
     let listing = Data(#"""
@@ -8103,12 +9294,57 @@ do {
             && !source("ArtifactCenter.swift").contains("merge(Array(lists.values))")
             && center.contains("guard generation == self.searchGeneration, accounts.account(id) != nil else { continue }")
             && center.contains("results = ClaudeAPI.interleave(accounts.accounts.compactMap { lists[$0.id] })")
-            && center.contains("guard accounts.account(id) != nil else { return }\n            projectLists[id] = found"),
+            && center.contains("var current: Bool { accounts.account(id) != nil && projectGenerations[id] == generation }")
+            && center.contains("guard current else { return }\n            projectLists[id] = found"),
           "an account signed out while its list or search was running does not come back with what it found")
-    check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(").count == 2
+    check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(account: id, at: Date(), moved: true)").count == 2
+            && center.contains("if moved {\n"),
+          "an account moved to another organization is announced as moved, and its projects and results are asked for again")
+    check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(account: id, at: Date())").count == 2
+            && source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(").count == 3
             && source("ArtifactCenter.swift").contains("ArtifactAccounts.signedIn(accounts, store: id, as: identity)")
             && source("ArtifactCenter.swift").contains("for earlier in change.retired { retire(earlier) }"),
           "a sign-in is announced under the store it was made in, whether it adds an account or finds one already there")
+}
+
+section("What’s New is shown once, after an update")
+do {
+    let news = WhatsNew.releases.first { $0.version == "2.3" }
+    check(news != nil && WhatsNew.unseen(running: "2.3.0", seen: "2.2.1", usedBefore: true) == news,
+          "an update to a release with something new shows it")
+    check(WhatsNew.unseen(running: "2.3.0", seen: nil, usedBefore: true) == news,
+          "so does an update from a version that kept no record of what it had shown")
+    check(WhatsNew.unseen(running: "2.3.0", seen: nil, usedBefore: false) == nil,
+          "a first install is shown nothing")
+    check(WhatsNew.unseen(running: "2.3.0", seen: "2.3.0", usedBefore: true) == nil,
+          "a release already seen is not shown again")
+    check(WhatsNew.unseen(running: "2.3.1", seen: "2.3.0", usedBefore: true) == nil,
+          "nor by a patch to it")
+    check(WhatsNew.unseen(running: "2.3.1", seen: "2.2.1", usedBefore: true) == news,
+          "an update that skipped the release itself still shows what it brought")
+    check(WhatsNew.unseen(running: "9.9.0", seen: "2.3.0", usedBefore: true) == nil,
+          "a release with nothing written for it shows nothing")
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    func strings(_ language: String) -> [String: String] {
+        let file = repo.appending(path: "Resources/\(language).lproj/Localizable.strings")
+        return (try? Data(contentsOf: file)).flatMap {
+            try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: String]
+        } ?? [:]
+    }
+    let english = strings("en"), russian = strings("ru")
+    let lines = WhatsNew.releases.flatMap(\.items).flatMap { [$0.title, $0.detail] }
+    check(lines.allSatisfy { line in english[line] == line && russian[line].map { $0 != line } == true },
+          "every line of it is in the catalog and reads in Russian when macOS does")
+    check(WhatsNew.asksForSupport(running: "2.3.0", asked: nil)
+            && WhatsNew.asksForSupport(running: "2.3.0", asked: "2.2"),
+          "a donation is asked for once the list of a release has been put away")
+    check(!WhatsNew.asksForSupport(running: "2.3.0", asked: "2.3")
+            && !WhatsNew.asksForSupport(running: "2.3.1", asked: "2.3"),
+          "and not again for that release, however often the list is opened or patched")
+    let app = (try? String(contentsOf: repo.appending(path: "Sources/App/ClaudeGraftApp.swift"))) ?? ""
+    check(app.contains("Shared.whatsNew.start(usedBefore: lastWindow != nil)")
+            && app.contains("&& Shared.whatsNew.showing == nil"),
+          "an update with something to show opens the window even where it was left closed")
 }
 
 section("A chat two Claudes both carried on becomes two")
@@ -8282,6 +9518,158 @@ do {
           "ordinary project records remain byte-for-byte unchanged")
 }
 
+section("What the background walks cost in memory, CPU and disk")
+do {
+    // 2.2.0 kept every record it parsed until the pass ended, and a history of
+    // 66,000 records took Graft past 40 GB before macOS killed it.
+    // Live heap, not the footprint: freed pages stay in the footprint, and a
+    // walk that reuses what the one before it freed shows no growth at all.
+    func liveHeap() -> Int? {
+        var stats = malloc_statistics_t()
+        malloc_zone_statistics(nil, &stats)
+        return Int(stats.size_in_use)
+    }
+    /// What `work` left in memory, measured before the pool around it drains.
+    func growth(_ work: () -> Void) -> Int {
+        var grown = Int.max
+        autoreleasepool {
+            let before = liveHeap()
+            work()
+            if let before, let after = liveHeap() { grown = after - before }
+        }
+        return grown
+    }
+    /// The most `work` held at once, sampled from another thread while it ran.
+    func peak(_ work: () -> Void) -> Int {
+        let lock = NSLock()
+        let start = liveHeap() ?? 0
+        var highest = start, sampling = true
+        Thread {
+            while true {
+                lock.lock(); let going = sampling; lock.unlock()
+                guard going else { return }
+                if let now = liveHeap() { lock.lock(); highest = max(highest, now); lock.unlock() }
+                usleep(1000)
+            }
+        }.start()
+        autoreleasepool { work() }
+        lock.lock(); defer { lock.unlock() }
+        sampling = false
+        return highest - start
+    }
+    /// The CPU this thread spent on `work`, in seconds.
+    func cpu(_ work: () -> Void) -> Double {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        work()
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+    }
+    // Not `resourceValues`: a URL keeps the size it first read, and with no
+    // run loop turning it never reads again.
+    func bytes(_ url: URL) -> Int {
+        guard Graft.isDirectory(url) else { return ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0 }
+        return ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).reduce(0) { $0 + bytes(url.appending(path: $1)) }
+    }
+    /// Every file under `url`, by what a write to it changes.
+    func writes(_ url: URL) -> [String: String] {
+        guard Graft.isDirectory(url) else {
+            guard let attributes = try? fm.attributesOfItem(atPath: url.path) else { return [:] }
+            let written = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+            return [url.path: "\(attributes[.systemFileNumber] ?? 0) \(written)"]
+        }
+        return ((try? fm.contentsOfDirectory(atPath: url.path)) ?? [])
+            .reduce(into: [:]) { found, name in found.merge(writes(url.appending(path: name))) { kept, _ in kept } }
+    }
+    let previous = Graft.applicationSupportOverride
+    let isolated = root.appending(path: "large-history-support")
+    Graft.applicationSupportOverride = isolated
+    defer { Graft.applicationSupportOverride = previous }
+    let one = isolated.appending(path: "Claude-Second/claude-code-sessions/OWNACC/OWNORG")
+    let other = isolated.appending(path: "Claude/claude-code-sessions/SRCACC/SRCORG")
+    for folder in [one, other] { try! fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+    // A hundred long chats of about 200 KB each, and a thousand short ones.
+    // Small objects, as real turns are: one long string costs a parse little.
+    for index in 0..<100 {
+        let turns = (0..<2000).map { ["uuid": "turn-\($0)-of-chat-\(index)", "parentUuid": "turn-\($0 - 1)-of-chat-\(index)", "n": $0] }
+        let record: [String: Any] = ["sessionId": "local_\(index)", "cliSessionId": "large-\(index)",
+            "cwd": "/a/project", "originCwd": "/a/project", "title": "Chat \(index)",
+            "lastActivityAt": 100, "turns": turns]
+        try! JSONSerialization.data(withJSONObject: record).write(to: other.appending(path: "local_\(index).json"))
+    }
+    for index in 0..<1000 {
+        let record: [String: Any] = ["sessionId": "local_short-\(index)", "cliSessionId": "short-\(index)",
+            "cwd": "/a/project", "originCwd": "/a/project", "title": "Short chat \(index)", "lastActivityAt": 100]
+        try! JSONSerialization.data(withJSONObject: record).write(to: other.appending(path: "local_short-\(index).json"))
+    }
+    let firstPeak = peak { Graft.mirrorChatFolders(one, other) }
+    check(firstPeak < 8_000_000,
+          "mirroring a large history holds one record at a time, never the whole history")
+    check(Graft.mirrorChatFolders(one, other) == 0
+            && (try? fm.contentsOfDirectory(atPath: one.path))?.count == 1100,
+          "and every record still arrives, settled")
+
+    // The other two walks read every record whole the first time through.
+    let firstSweep = peak { _ = Graft.sessionStoreContents() }
+    let pool = UsagePoolController()
+    let profiles = [("main", isolated.appending(path: "Claude")), ("c2", isolated.appending(path: "Claude-Second"))]
+    let firstLook = peak { _ = pool.lookUpRecords([], profiles: profiles) }
+    check(firstSweep < 8_000_000, "the first session sweep over it holds one record at a time too")
+    check(firstLook < 8_000_000, "and so does the menu bar's first look through it")
+
+    // A leak too slow for one pass to show adds up over a day of them: the
+    // walks below run every two seconds, at every launch and after every quit,
+    // each as a queue's work item of its own.
+    func repeated(_ walk: () -> Void) -> Int { growth { for _ in 0..<30 { autoreleasepool(invoking: walk) } } }
+    let quietPasses = repeated { Graft.mirrorChatFolders(one, other) }
+    let sweeps = repeated { _ = Graft.sessionStoreContents() }
+    let looks = repeated { _ = pool.lookUpRecords([], profiles: profiles) }
+    check(quietPasses < 2_000_000, "thirty quiet passes over it hold no more memory than one")
+    check(sweeps < 2_000_000, "nor do thirty session sweeps")
+    check(looks < 2_000_000, "nor thirty looks from the menu bar")
+
+    // Disk: a pass that moves nothing writes nothing, and a history deleted
+    // everywhere leaves no state behind it.
+    let written = [one, other, isolated.appending(path: "ClaudeGraft")]
+    let before = written.map(writes)
+    for _ in 0..<10 { Graft.mirrorChatFolders(one, other) }
+    check(written.map(writes) == before && before.allSatisfy { !$0.isEmpty },
+          "quiet passes write nothing: not a record, not the mirror's state, not a log line")
+    let state = [isolated.appending(path: "ClaudeGraft/mirrored-chats.json"), Graft.mirrorFieldsFolder]
+    for folder in [one, other] {
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            try? fm.removeItem(at: folder.appending(path: name))
+        }
+    }
+    Graft.mirrorChatFolders(one, other)
+    check(bytes(state[0]) < 4096 && bytes(state[1]) == 0,
+          "and a history deleted from both sides leaves no baseline or fields behind")
+    let logLine = String(repeating: "x", count: 2000)
+    for _ in 0..<(Diagnostics.sizeLimit / 2000 + 200) { Diagnostics.note("storage.fill", ["padding": logLine]) }
+    let logs = bytes(Diagnostics.file) + bytes(Diagnostics.file.deletingLastPathComponent().appending(path: "diagnostics.log.1"))
+    check(logs <= 2 * Diagnostics.sizeLimit + 4096 && logs > Diagnostics.sizeLimit,
+          "the diagnostics log keeps one older generation and never grows past it")
+
+    // CPU: a quiet pass reads and hashes each record and parses none of them.
+    // Long lists of numbers cost far more to parse than to read.
+    let cpuOne = isolated.appending(path: "Claude-Numbers/claude-code-sessions/OWNACC/OWNORG")
+    let cpuOther = isolated.appending(path: "Claude-Counted/claude-code-sessions/SRCACC/SRCORG")
+    for folder in [cpuOne, cpuOther] { try! fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+    for index in 0..<40 {
+        let record: [String: Any] = ["sessionId": "local_n\(index)", "cwd": "/a/project", "originCwd": "/a/project",
+                                     "title": "Numbers \(index)", "numbers": Array(0..<30_000)]
+        try! JSONSerialization.data(withJSONObject: record).write(to: cpuOther.appending(path: "local_n\(index).json"))
+    }
+    Graft.mirrorChatFolders(cpuOne, cpuOther)
+    let files = [cpuOne, cpuOther].flatMap { folder in
+        ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).map { folder.appending(path: $0) }
+    }
+    let reading = cpu { for file in files { _ = Graft.digest((try? Data(contentsOf: file)) ?? Data()) } }
+    var moved = -1
+    let quiet = cpu { moved = Graft.mirrorChatFolders(cpuOne, cpuOther) }
+    check(files.count == 80 && moved == 0 && quiet < reading * 2 + 0.02,
+          "a quiet pass costs about what reading its records does, never a parse of each")
+    try? fm.removeItem(at: isolated)
+}
+
 section("Project order follows the most recently reordered account")
 do {
     func value(_ order: [String], _ time: Int) -> String {
@@ -8339,6 +9727,519 @@ do {
           "the displayed order goes into the desktop settings file through the helper, keeping its layout and permissions")
     check(SidebarSync.translateProjectOrder(["preset::shared-id", "/x", "/x"], from: [], to: [["id": "shared-id"]]) == ["preset::shared-id", "/x"],
           "an environment both accounts share by identifier is kept and duplicates are dropped")
+}
+
+section("Dictation")
+
+do {
+    var hold = DictationGesture()
+    check(hold.press(at: 0) == [.begin],
+          "a press opens the microphone at once, since people speak as they press")
+    check(hold.passed(0.1).isEmpty && hold.deadline == DictationGesture.tap,
+          "and nothing is sent while it could still be the start of a shortcut")
+    check(hold.passed(0.3) == [.commit], "a press held past a tap is dictation")
+    check(hold.press(at: 1).isEmpty, "a second report of the same press starts nothing")
+    check(hold.release(at: 4) == [.finish] && hold.state == .idle,
+          "letting go ends the recording, and the words are typed")
+
+    var quick = DictationGesture()
+    _ = quick.press(at: 0)
+    check(quick.release(at: 0.5) == [.commit, .finish],
+          "a hold let go before the clock looked at it is still a hold")
+
+    var twice = DictationGesture()
+    _ = twice.press(at: 0)
+    check(twice.release(at: 0.1).isEmpty && twice.state == .tapped(at: 0.1),
+          "a tap waits to see whether a second one follows")
+    check(twice.press(at: 0.3) == [.commit, .lock] && twice.isHandsFree,
+          "a second tap keeps the recording going with no key held")
+    check(twice.release(at: 2).isEmpty && twice.state == .locked,
+          "however long that second tap is held")
+    check(twice.otherKey(escape: false).isEmpty && twice.clicked().isEmpty,
+          "typing or clicking while it records hands-free is no reason to stop")
+    check(twice.press(at: 30) == [.finish], "the next press ends a hands-free recording")
+    check(twice.release(at: 30.1).isEmpty && twice.state == .idle, "and its release starts nothing")
+
+    var stray = DictationGesture()
+    _ = stray.press(at: 0)
+    _ = stray.release(at: 0.1)
+    check(stray.passed(0.3).isEmpty, "a single tap is given time for its second")
+    check(stray.passed(0.6) == [.cancel(.strayTap)] && stray.state == .idle,
+          "and thrown away when none came")
+
+    var late = DictationGesture()
+    _ = late.press(at: 0)
+    _ = late.release(at: 0.1)
+    check(late.press(at: 2) == [.cancel(.strayTap), .begin] && late.state == .pressed(since: 2),
+          "a tap long after another is a new press, not the second half of a double")
+
+    var chord = DictationGesture()
+    _ = chord.press(at: 0)
+    check(chord.otherKey(escape: false) == [.cancel(.chord)] && chord.state == .spent,
+          "another key under the held one is a shortcut being typed, not speech")
+    check(chord.release(at: 1).isEmpty && chord.state == .idle,
+          "and letting go of that shortcut types nothing")
+
+    var clickedEarly = DictationGesture()
+    _ = clickedEarly.press(at: 0)
+    check(clickedEarly.clicked() == [.cancel(.chord)] && clickedEarly.state == .spent,
+          "a click before the press has outlasted a tap is a modifier-click, not speech")
+    var pointing = DictationGesture()
+    _ = pointing.press(at: 0)
+    _ = pointing.passed(0.3)
+    check(pointing.clicked().isEmpty && pointing.state == .held,
+          "once somebody is speaking, a click leaves the held recording going")
+    check(pointing.release(at: 5) == [.finish], "and letting go still types what was said")
+
+    var escaped = DictationGesture()
+    _ = escaped.press(at: 0)
+    _ = escaped.release(at: 0.1)
+    _ = escaped.press(at: 0.2)
+    _ = escaped.release(at: 0.3)
+    check(escaped.otherKey(escape: true) == [.cancel(.escape)] && escaped.state == .idle,
+          "Escape discards a hands-free recording")
+
+    var cut = DictationGesture()
+    _ = cut.press(at: 0)
+    _ = cut.passed(0.3)
+    cut.ended()
+    check(cut.state == .spent && cut.keyIsExpectedDown && cut.release(at: 601).isEmpty && cut.state == .idle,
+          "a recording stopped at its limit is not ended a second time by the release")
+    var left = DictationGesture()
+    _ = left.press(at: 0)
+    _ = left.release(at: 0.1)
+    _ = left.press(at: 0.2)
+    _ = left.release(at: 0.3)
+    left.ended()
+    check(left.state == .idle && left.press(at: 700) == [.begin],
+          "a hands-free recording that ended by itself leaves the key ready for the next one")
+
+    check([DictationEnd.asked, .tooLong, .wentQuiet, .microphoneLost, .guarded].allSatisfy(\.keepsWords)
+            && [DictationEnd.chord, .escape, .strayTap, .away, .switchedOff].allSatisfy { !$0.keepsWords },
+          "what was said is typed unless the person took the press back or went away")
+    check(!DictationEnd.escape.keepsHistory
+            && [DictationEnd.chord, .strayTap, .away, .switchedOff, .asked, .microphoneLost].allSatisfy(\.keepsHistory),
+          "what was heard stays in the history however the recording ended, unless Escape threw it away")
+
+    check(DictationLimits.end(elapsed: 599, quietFor: 0, handsFree: false) == nil
+            && DictationLimits.end(elapsed: 600, quietFor: 0, handsFree: false) == .tooLong
+            && DictationLimits.end(elapsed: 600, quietFor: 0, handsFree: true) == .tooLong,
+          "a recording ends at ten minutes however it was started")
+    check(DictationLimits.end(elapsed: 100, quietFor: 60, handsFree: false) == nil
+            && DictationLimits.end(elapsed: 100, quietFor: 44, handsFree: true) == nil
+            && DictationLimits.end(elapsed: 100, quietFor: 45, handsFree: true) == .wentQuiet,
+          "silence ends a hands-free recording and never a held one")
+    check(DictationLimits.secondsLeft(elapsed: 500) == nil && DictationLimits.secondsLeft(elapsed: 575.5) == 25
+            && DictationLimits.secondsLeft(elapsed: 700) == 0,
+          "the last half minute is counted down")
+    check(DictationLimits.backlog == 480_000, "fifteen seconds of sound are kept while the connection opens")
+
+    var loud = Data()
+    for index in 0..<1600 { withUnsafeBytes(of: Int16(index % 2 == 0 ? 16_384 : -16_384).littleEndian) { loud.append(contentsOf: $0) } }
+    check(DictationSound.level(of: Data(count: 3200)) == -120 && DictationSound.level(of: Data()) == -120,
+          "silence and no sound at all both read as the quietest there is")
+    check(abs(DictationSound.level(of: loud) + 6.02) < 0.1, "half of full scale is six decibels below it")
+    var quiet = DictationQuiet(startedAt: 0)
+    quiet.heard(level: -60, at: 10)
+    check(quiet.lasted(until: 20) == 20, "a room's hum is not a voice")
+    quiet.heard(level: -20, at: 15)
+    check(quiet.lasted(until: 20) == 5, "and quiet is counted from the last thing loud enough to be one")
+
+    let request = DictationWire.request(token: " secret-login\n", language: "ru")
+    let asked = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+    func item(_ name: String) -> String? { asked?.queryItems?.first { $0.name == name }?.value }
+    check(request.url?.host == "api.anthropic.com" && request.url?.scheme == "wss",
+          "what is said goes to Anthropic, over an encrypted connection")
+    check(request.timeoutInterval > DictationLimits.longest,
+          "a service that says nothing while it listens is not taken for one that has gone")
+    check(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret-login"
+            && request.url?.absoluteString.contains("secret") == false,
+          "the borrowed login rides in a header and never in the address")
+    check(item("encoding") == "linear16" && item("sample_rate") == "16000" && item("channels") == "1"
+            && item("language") == "ru",
+          "the service is told the sound is sixteen-bit, 16 kHz, one channel, and in which language")
+    check(asked?.queryItems?.contains { $0.name.contains("conversation") || $0.name.contains("organization") } == false,
+          "and nothing ties a recording to a chat")
+    check(DictationWire.language(preferred: ["ru-RU", "en"]) == "ru"
+            && DictationWire.language(preferred: ["zh-Hans-CN"]) == "zh"
+            && DictationWire.language(preferred: []) == "en"
+            && DictationWire.language(preferred: ["x"]) == "en",
+          "the language is the Mac's first, bare, and English when that cannot be read")
+
+    check(DictationWire.frame(#"{"type": "TranscriptText", "data": "The quick brown fox."}"#) == .final("The quick brown fox.")
+            && DictationWire.frame(#"{"type":"TranscriptInterim","data":"the qui"}"#) == .interim("the qui")
+            && DictationWire.frame(#"{"type": "TranscriptEndpoint"}"#) == .endpoint,
+          "settled words, a guess still forming and the end of an utterance are told apart")
+    let refusal = #"{"type":"error","error":{"type":"permission_error","message":"Invalid authorization","details":{"error_visibility":"user_facing","error_code":"account_session_invalid"}},"request_id":"req_1"}"#
+    check(DictationWire.frame(refusal) == .failure(message: "Invalid authorization", code: "account_session_invalid"),
+          "a refused login is read as one, with the reason the service gave")
+    check(DictationWire.frame(#"{"type":"TranscriptError","error_code":"overloaded"}"#)
+            == .failure(message: nil, code: "overloaded")
+            && DictationWire.frame("not json") == .other && DictationWire.frame(#"{"type":"Surprise"}"#) == .other,
+          "an error mid-recording is a failure, and anything unrecognised is passed over")
+
+    var heard = DictationTranscript()
+    heard.take(.interim("the quick"))
+    check(heard.spoken == "the quick" && heard.settled.isEmpty, "a guess is shown while it forms")
+    heard.take(.final("The quick brown fox."))
+    check(heard.spoken == "The quick brown fox.", "and its correction takes the guess's place")
+    heard.take(.endpoint)
+    heard.take(.interim("jumps"))
+    heard.take(.final("  Jumps\nover.  "))
+    check(heard.spoken == "The quick brown fox. Jumps over.",
+          "utterances are joined in order on one line, since a line break typed into a chat sends it")
+    heard.take(.endpoint)
+    heard.take(.final("The quick brown fox. Jumps over. The end."))
+    check(heard.spoken == "The quick brown fox. Jumps over. The end.",
+          "a service that repeats everything so far is not typed twice")
+    heard.take(.final("   "))
+    check(heard.spoken.hasSuffix("The end."), "and an empty correction leaves what was heard")
+    var short = DictationTranscript()
+    short.take(.final("No"))
+    short.take(.endpoint)
+    short.take(.final("Nothing else"))
+    check(short.spoken == "No Nothing else",
+          "an utterance that only begins with the letters of the last one is not taken for a repeat of it")
+    var revised = DictationTranscript()
+    revised.take(.final("Their going home."))
+    revised.take(.final("They're going home."))
+    check(revised.spoken == "They're going home.", "a second correction of the same utterance replaces the first")
+    var unsettled = DictationTranscript()
+    unsettled.take(.final("First."))
+    unsettled.take(.interim("sec"))
+    check(unsettled.spoken == "First. sec",
+          "a guess after a correction begins the next utterance, and the corrected one is kept")
+    var unfinished = DictationTranscript()
+    unfinished.take(.interim("only a guess"))
+    check(unfinished.spoken == "only a guess", "words the service never got to correct are still typed")
+    check(unsettled.guesses == 1 && unsettled.corrections == 1 && unfinished.guesses == 1 && unfinished.corrections == 0,
+          "guesses and corrections are counted apart, for a log that may not hold the words")
+    check(DictationWire.request(token: "t", language: "en").url?.query?.contains("forward_interims=typed") == true,
+          "the service is asked for its guesses as they form, which is what the pill shows")
+
+    check(DictationText.insertion("hello", before: "word", afterOwn: false) == " hello"
+            && DictationText.insertion("hello", before: "word ", afterOwn: false) == "hello"
+            && DictationText.insertion("hello", before: "", afterOwn: true) == "hello"
+            && DictationText.insertion("hello", before: "(", afterOwn: false) == "hello",
+          "a space goes in front only where the words would run into what is there")
+    check(DictationText.insertion(", then", before: "word", afterOwn: true) == ", then",
+          "never before punctuation that closes what came before")
+    check(DictationText.insertion("hello", before: nil, afterOwn: true) == " hello"
+            && DictationText.insertion("hello", before: nil, afterOwn: false) == "hello",
+          "and in an app that says nothing, only after dictation's own last words")
+    let long = String(repeating: "a", count: 45)
+    check(DictationText.strokes(long).map(\.count) == [20, 20, 5], "words are typed twenty units to a press")
+    let faces = String(repeating: "😀", count: 11) + "\u{E9}"
+    let strokes = DictationText.strokes(faces)
+    check(strokes.map(\.count) == [20, 3] && Array(faces.utf16) == strokes.flatMap { $0 },
+          "no character is cut in half between two presses, and none is lost")
+    check(DictationText.strokes("").isEmpty, "nothing said types nothing")
+
+    check(DictationKey.key(code: 62) == .rightControl && DictationKey.key(code: 61) == .rightOption
+            && DictationKey.key(code: 0) == .rightCommand,
+          "a key nobody offers reads as Right Command, never as one that types")
+    check(Set(DictationKey.all.map(\.code)).count == DictationKey.all.count && DictationKey.all.first == .rightCommand,
+          "every offered key is a different key, Right Command first")
+    check(DictationKey.rightCommand.isDown(flags: 0x100010) && !DictationKey.rightCommand.isDown(flags: 0x100008),
+          "the left Command is not the right one")
+    check(DictationKey.rightControl.isDown(flags: 0x42000) && !DictationKey.rightControl.isDown(flags: 0x40001),
+          "the left Control is not the right one")
+
+    let fresh = UserDefaults(suiteName: "graft-dictation-\(UUID().uuidString)")!
+    check(!AppSettings(defaults: fresh).dictationEnabled && AppSettings(defaults: fresh).dictationKey == 54,
+          "dictation is off until somebody turns it on, and its key is Right Command")
+    check(!AppSettings(defaults: fresh).dictationCopies, "nothing is copied to the clipboard until that is asked for")
+    check(AppSettings(defaults: fresh).dictationHistory == 0, "no history is kept until somebody asks for one")
+    fresh.set(4, forKey: "dictationKey")
+    check(AppSettings(defaults: fresh).dictationKey == 54, "a stored key that types is not taken")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    func read(_ path: String) -> String {
+        (try? String(contentsOf: repo.appending(path: path), encoding: .utf8)) ?? ""
+    }
+    let parts = ["Dictation", "DictationStream", "DictationMicrophone", "DictationTyping", "DictationController"]
+        .map { read("Sources/App/\($0).swift") }
+    check(parts.allSatisfy { !$0.isEmpty }, "dictation's source is there to be read")
+    check(parts[1].contains("session: URLSession = UsageAPI.session") && !parts.joined().contains("URLSession("),
+          "the login it borrows goes out through the session that writes nothing down")
+    check(parts.allSatisfy { part in
+              !["write(to", "FileHandle", "AVAudioFile", "FileManager", "UserDefaults"].contains { part.contains($0) } },
+          "nothing said, heard or written down is kept on disk by what records, sends or types it")
+    let keeping = read("Sources/App/DictationHistory.swift")
+    check(!keeping.isEmpty && !["AVAudio", "pcm", "samples", "Diagnostics"].contains { keeping.contains($0) }
+            && parts[4].contains("self.keepInHistory(recording, place.isPassword ? nil : words)"),
+          "the history holds words alone, never sound, and nothing said at a password field")
+    let store = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "graft-history-\(UUID().uuidString).json")
+    let history = DictationHistory(file: store)
+    history.add("never kept", keeping: 0)
+    check(history.entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "with history off nothing is kept, and no file is made")
+    for word in ["one", "two", "three"] { history.add(word, keeping: 2) }
+    check(history.entries.map(\.words) == ["three", "two"], "the history keeps the newest, as many as were asked for")
+    let mode = (try? FileManager.default.attributesOfItem(atPath: store.path)[.posixPermissions] as? Int) ?? 0
+    check(DictationHistory(file: store).entries.map(\.words) == ["three", "two"] && mode == 0o600,
+          "it is read back on the next launch, from a file only its owner can read")
+    history.remove(history.entries[0].id)
+    check(history.entries.map(\.words) == ["two"], "one entry can be taken out")
+    history.keep(0)
+    check(history.entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "turned off, what was kept is deleted and the file with it")
+
+    let cutOff = UUID()
+    history.keepUnfinished("half a thought", for: cutOff, keeping: 10)
+    check(history.entries.isEmpty, "a recording under way is not listed while it runs")
+    check(DictationHistory(file: store).entries.map(\.words) == ["half a thought"],
+          "but what it heard is found by the next launch, as a crash or a forced quit would leave it")
+    check(DictationHistory(file: store).entries.map(\.id) == [cutOff], "and found once, not at every launch")
+    let reloaded = DictationHistory(file: store)
+    let whole = UUID()
+    reloaded.keepUnfinished("the quick", for: whole, keeping: 10)
+    reloaded.keepUnfinished("the quick brown fox", for: whole, keeping: 10)
+    reloaded.finish(whole, words: "The quick brown fox.", keeping: 10)
+    check(DictationHistory(file: store).entries.map(\.words) == ["The quick brown fox.", "half a thought"],
+          "a recording that ends is kept once, as the service corrected it, and its guesses are gone")
+    let firstKept = reloaded.entries[0].at
+    reloaded.add("Said after.", keeping: 10, id: UUID())
+    reloaded.add("The quick brown fox jumps.", keeping: 10, at: firstKept.addingTimeInterval(60), id: whole)
+    check(reloaded.entries.map(\.words) == ["Said after.", "The quick brown fox jumps.", "half a thought"]
+            && reloaded.entries[1].at == firstKept,
+          "corrected later, a recording's entry is replaced where it stands and keeps its time, never doubled")
+    let secret = UUID()
+    reloaded.keepUnfinished("open sesame", for: secret, keeping: 10)
+    reloaded.finish(secret, words: nil, keeping: 10)
+    check(DictationHistory(file: store).entries.count == 3,
+          "and one that may not be kept leaves nothing behind for a launch to find")
+    reloaded.keepUnfinished("still going", for: UUID(), keeping: 10)
+    reloaded.keep(0)
+    check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "turned off, a recording under way goes with the rest")
+    reloaded.keepUnfinished("never kept", for: UUID(), keeping: 0)
+    check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
+          "and with history off nothing of one is written down")
+    check(parts.joined().components(separatedBy: "\n").filter { $0.contains("Diagnostics.note") }
+            .allSatisfy { !$0.contains("words") && !$0.contains("text") && !$0.contains("token") },
+          "and neither the words nor the login reach the diagnostics log")
+    check(parts[4].components(separatedBy: "DictationTyping.askForTrust()").count == 2
+            && parts[4].contains("private func switched(on: Bool)"),
+          "macOS is asked for Accessibility from the switch alone, where somebody is there to read it")
+    check(parts[4].contains("perform(gesture.clicked())") && !parts[4].contains(".scrollWheel"),
+          "a scroll is never watched and a click is asked of the gesture, so a mouse moved while somebody speaks ends nothing")
+    check(parts[4].components(separatedBy: "putAway(recording, keepingHistory: reason.keepsHistory)").count == 3
+            && parts[4].contains("guard self.recording === recording || recording.isPutAway else { return }")
+            && parts[4].contains("keepInHistory(recording, recording.transcript.spoken)"),
+          "a recording cut short is still written down to its end, so the history keeps the corrections and not the guesses")
+    check(parts[4].contains("guard keepingHistory, !recording.metPassword, (settings?.dictationHistory ?? 0) > 0 else {")
+            && parts[4].contains("guard let stream = recording.stream, stream.isOpen else {")
+            && parts[1].contains("private(set) var isOpen"),
+          "with history off it is dropped at once, and sound not yet sent never leaves after the pill has gone")
+    check(parts[4].contains("words: recording.metPassword ? nil : words")
+            && parts[4].contains("if !recording.metPassword, DictationTyping.keyboardIsGuarded {"),
+          "nothing of a recording a password field had the keyboard for is kept, wherever its words went")
+    check(parts[4].contains("Shared.dictationHistory.keepUnfinished(words, for: recording.id"),
+          "and one under way is written down as it goes")
+    check(parts[3].contains("if key.isModifier {\n            return key.isDown(flags:"),
+          "a held modifier is read from the flags, since the key table says it is up")
+    check(parts[4].components(separatedBy: "DictationMicrophone.askPermission").count == 3
+            && parts[4].contains("if NSApp.isActive { DictationMicrophone.askPermission"),
+          "the microphone is asked for from the switch or with Graft in front, never from a press of the key")
+    check(parts[4].contains("app != NSWorkspace.shared.frontmostApplication?.processIdentifier"),
+          "words written down after the person moved to another app are not typed into it")
+    check(parts[3].contains("event.flags = []") && !parts[3].contains("NSPasteboard.general.string("),
+          "typed words carry no held modifier, and the clipboard is never read")
+    check(read("Resources/Info.plist").contains("<key>NSMicrophoneUsageDescription</key>"),
+          "the bundle says why it wants the microphone, without which macOS ends the app that asks")
+    let app = read("Sources/App/ClaudeGraftApp.swift")
+    let page = read("Sources/App/DictationView.swift")
+    check(page.contains("DictationControl()") && !app.contains("DictationControl()")
+            && app.contains("Shared.dictation.start(settings: Shared.settings)"),
+          "dictation's own page carries the switch and the key, and the launch starts listening for it")
+    check(page.contains("$settings.dictationCopies")
+            && parts[4].contains("if typed, copies { DictationTyping.copy(words) }"),
+          "words that were typed go to the clipboard too only where that was asked for")
+    let window = read("Sources/App/ContentView.swift")
+    check(window.contains(".tag(Self.claudesID)") && window.contains("if listsClaudes { claudeList } else { pageList }"),
+          "among the pages every Claude is behind one row, which opens a list of them")
+    check(["dictationID", "settingsID", "guideID"].allSatisfy { window.contains("tag: Self.\($0)") }
+            && window.contains("SettingsView(asPage: true)"),
+          "dictation, the settings and the guide each have a page the sidebar leads to")
+}
+
+section("Claude Code tokens, by account")
+do {
+    func answer(_ id: String, request: String, output: Int, model: String = "claude-opus-5-5",
+                at: String = "2026-11-28T10:00:00.000Z", entrypoint: String = "claude-desktop",
+                input: Int = 10, written1h: Int = 0, written5m: Int = 0, read: Int = 0,
+                speed: String = "standard") -> String {
+        let usage: [String: Any] = [
+            "input_tokens": input, "output_tokens": output,
+            "cache_creation_input_tokens": written1h + written5m, "cache_read_input_tokens": read,
+            "cache_creation": ["ephemeral_1h_input_tokens": written1h, "ephemeral_5m_input_tokens": written5m],
+            "speed": speed,
+        ]
+        let line: [String: Any] = [
+            "type": "assistant", "timestamp": at, "requestId": request, "entrypoint": entrypoint,
+            "uuid": UUID().uuidString,
+            "message": ["id": id, "model": model, "role": "assistant",
+                        "content": [["type": "text", "text": "Done."]], "usage": usage],
+        ]
+        return String(data: try! JSONSerialization.data(withJSONObject: line), encoding: .utf8)!
+    }
+    let precise = ISO8601DateFormatter()
+    precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let stamps = ["2026-11-28T10:00:00.000Z", "2024-02-29T23:59:59.999Z", "2000-03-01T00:00:00.001Z",
+                  "1970-01-01T00:00:00.000Z", "2099-12-31T12:34:56.789Z"]
+    check(stamps.allSatisfy { abs(TokenTranscript.date(from: $0)!.timeIntervalSince(precise.date(from: $0)!)) < 0.000_5 },
+          "a transcript's timestamp read by hand is the moment the formatter reads")
+    check(TokenTranscript.date(from: "2026-11-28T10:00:00Z") == ISO8601DateFormatter().date(from: "2026-11-28T10:00:00Z")
+          && TokenTranscript.date(from: "2026-11-28T10:00:00.000+05:30") != nil
+          && TokenTranscript.date(from: "yesterday") == nil,
+          "a timestamp written any other way is left to the formatter")
+    let projects = root.appending(path: "token-projects")
+    let project = projects.appending(path: "-Users-someone-work")
+    try! fm.createDirectory(at: project.appending(path: "s-main/subagents"), withIntermediateDirectories: true)
+    let finishing = answer("msg_c", request: "req_c", output: 77)
+    let quoted = #"{"type":"user","timestamp":"2026-11-28T10:00:01.000Z","toolUseResult":{"usage":{"input_tokens":5,"output_tokens":900}}}"#
+    let main = [
+        answer("msg_a", request: "req_a", output: 6),
+        answer("msg_a", request: "req_a", output: 6),
+        answer("msg_a", request: "req_a", output: 1220),
+        quoted,
+        answer("msg_s", request: "req_s", output: 40, model: "<synthetic>"),
+        answer("msg_b", request: "req_b", output: 300, written1h: 1000, read: 5000),
+    ].joined(separator: "\n") + "\n" + finishing.dropLast(4)
+    try! main.write(to: project.appending(path: "s-main.jsonl"), atomically: true, encoding: .utf8)
+    try! (answer("msg_d", request: "req_d", output: 50, model: "claude-haiku-5-5") + "\n")
+        .write(to: project.appending(path: "s-main/subagents/agent-1.jsonl"), atomically: true, encoding: .utf8)
+    // A fork copies its conversation so far, answers and all.
+    try! ([answer("msg_b", request: "req_b", output: 300, written1h: 1000, read: 5000),
+           answer("msg_e", request: "req_e", output: 10, entrypoint: "cli")].joined(separator: "\n") + "\n")
+        .write(to: project.appending(path: "s-fork.jsonl"), atomically: true, encoding: .utf8)
+
+    let cache = root.appending(path: "token-cache/token-usage.json")
+    let ledger = TokenLedger(projects: projects, cacheFile: cache)
+    ledger.refresh()
+    func byKey(_ answers: [TokenAnswer]) -> [String: TokenAnswer] {
+        var found: [String: TokenAnswer] = [:]
+        for (id, request) in [("msg_a", "req_a"), ("msg_b", "req_b"), ("msg_c", "req_c"),
+                              ("msg_d", "req_d"), ("msg_e", "req_e"), ("msg_s", "req_s")] {
+            found[id] = answers.first { $0.entry.key == TokenTranscript.hash("\(id):\(request)") }
+        }
+        return found
+    }
+    var found = byKey(ledger.answers())
+    check(found["msg_a"]?.entry.counts.output == 1220,
+          "an answer written once per content block counts once, at the output its last copy reports")
+    check(ledger.answers().count == 4, "a fork's copy of an answer is not counted a second time")
+    check(found["msg_s"] == nil, "Claude Code's stand-in for an answer that never came is not counted")
+    check(!ledger.answers().contains { $0.entry.counts.output == 900 },
+          "a tool's result that quotes a usage figure is not taken for an answer")
+    check(found["msg_c"] == nil, "a line still being written is left for the next reading")
+    check(found["msg_d"]?.session == "s-main", "a subagent's tokens belong to the session that started it")
+    check(found["msg_b"]?.entry.counts.cacheWrite1h == 1000 && found["msg_b"]?.entry.counts.cacheRead == 5000,
+          "cache writes and reads are kept apart, an hour's writes from five minutes'")
+    check(found["msg_e"]?.entrypoint == "cli" && found["msg_b"]?.entrypoint == "claude-desktop",
+          "each answer says what wrote it, a fork's copies included")
+    check(found["msg_b"]?.session == "s-main", "a fork's copy of an answer stays with the transcript it was written in")
+
+    try! (main + String(finishing.suffix(4)) + "\n")
+        .write(to: project.appending(path: "s-main.jsonl"), atomically: true, encoding: .utf8)
+    ledger.refresh()
+    found = byKey(ledger.answers())
+    check(found["msg_c"]?.entry.counts.output == 77 && found["msg_a"]?.entry.counts.output == 1220,
+          "once the line is finished it is read, and what was read before is not read twice")
+
+    let again = TokenLedger(projects: projects, cacheFile: cache)
+    check(again.refresh() == false, "a second launch reads nothing that has not changed since")
+    func sorted(_ answers: [TokenAnswer]) -> [TokenAnswer] { answers.sorted { $0.entry.key < $1.entry.key } }
+    let reread = sorted(again.answers()), first = sorted(ledger.answers())
+    check(reread.map(\.session) == first.map(\.session) && reread.map(\.entry.counts) == first.map(\.entry.counts)
+            && reread.map(\.entry.model) == first.map(\.entry.model)
+            && zip(reread, first).allSatisfy { abs($0.entry.at.timeIntervalSince($1.entry.at)) < 0.002 },
+          "and what it kept reads back as the same answers")
+    try! fm.removeItem(at: project.appending(path: "s-fork.jsonl"))
+    again.refresh()
+    check(byKey(again.answers())["msg_e"] == nil && byKey(again.answers())["msg_b"] != nil,
+          "a deleted transcript takes its answers with it, and leaves the ones another holds")
+
+    check(TokenPricing.canonical("claude-haiku-4-5-20251001") == "haiku-4-5"
+            && TokenPricing.canonical("us.anthropic.claude-sonnet-4-5-20250929-v1:0") == "sonnet-4-5"
+            && TokenPricing.canonical("claude-3-5-haiku-20241022") == "haiku-3-5"
+            && TokenPricing.canonical("claude-sonnet-4-6[1m]") == "sonnet-4-6"
+            && TokenPricing.canonical("glm-5.3") == nil,
+          "a model is priced by family and version, whatever dates, regions or providers its name carries")
+    check(TokenPricing.displayName("claude-opus-5-5") == "Opus 5.5" && TokenPricing.displayName("kimi-k3") == "kimi-k3",
+          "a model is shown by its family and version, and another provider's by its own name")
+    func entry(_ model: String, _ counts: TokenCounts, fast: Bool = false) -> TokenEntry {
+        TokenEntry(key: 0, at: Date(), model: model, counts: counts, fast: fast)
+    }
+    let million = 1_000_000
+    func near(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 0.000_1 } ?? false }
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(input: million, output: million))), 24),
+          "a million tokens in and out of Opus 5.5 cost what the API charges for them")
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheWrite5m: million))), 5)
+            && near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheWrite1h: million))), 8)
+            && near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheRead: million))), 0.2),
+          "five-minute writes cost a quarter more than input, hour-long ones double, and reads their own rate")
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(output: million), fast: true)), 40),
+          "fast mode costs twice as much")
+    check(near(TokenPricing.cost(of: entry("claude-haiku-5-5", TokenCounts(input: 200_000))), 0.1),
+          "Haiku 5.5 costs more once its prompt passes 100K tokens")
+    check(TokenPricing.cost(of: entry("glm-5.3", TokenCounts(input: million))) == nil,
+          "another provider's model is not given a price")
+
+    let record = makeProfile("Claude-Tokens", account: "TOKACCT", org: "TOKORG")
+        .appending(path: "claude-code-sessions/TOKACCT/TOKORG/local_tokens.json")
+    try! JSONSerialization.data(withJSONObject: ["cliSessionId": "s-recorded", "priorCliSessionIds": ["s-earlier"]])
+        .write(to: record)
+    let records = TokenAttribution.readRecords()
+    check(records["s-recorded"] == "TOKACCT" && records["s-earlier"] == "TOKACCT",
+          "a session goes under the account whose sidebar files its record, and so do the sessions it grew out of")
+    let attribution = TokenAttribution(holders: ["s-shared": "LENDER"],
+                                       records: ["s-shared": "TOKACCT", "s-recorded": "TOKACCT", "s-3p": "TOKACCT"],
+                                       login: "LOGIN")
+    check(attribution.account(of: "s-shared", entrypoint: "claude-desktop") == .account("LENDER"),
+          "a conversation shared usage answered goes under the account that answered it")
+    check(attribution.account(of: "s-recorded", entrypoint: "claude-desktop") == .account("TOKACCT"),
+          "otherwise under its Claude's account")
+    check(attribution.account(of: "s-terminal", entrypoint: "cli") == .account("LOGIN"),
+          "Claude Code in a terminal goes under the account it is signed in to")
+    check(attribution.account(of: "s-lost", entrypoint: "claude-desktop") == .unknown,
+          "a Claude's session nothing places is not guessed at")
+    check(attribution.account(of: "s-3p", entrypoint: "claude-desktop-3p") == .otherProvider,
+          "a Claude set up for another provider is nobody's account")
+
+    let now = Date()
+    let day = 86_400.0
+    func dated(_ ago: Double, _ model: String, _ output: Int) -> TokenEntry {
+        TokenEntry(key: TokenTranscript.hash("\(ago)\(model)"), at: now.addingTimeInterval(-ago * day),
+                   model: model, counts: TokenCounts(output: output))
+    }
+    let answers = [
+        TokenAnswer(session: "s-shared", entrypoint: "claude-desktop", entry: dated(0, "claude-opus-5-5", million)),
+        TokenAnswer(session: "s-recorded", entrypoint: "claude-desktop", entry: dated(1, "claude-sonnet-5-5", million)),
+        TokenAnswer(session: "s-recorded", entrypoint: "claude-desktop", entry: dated(20, "claude-opus-5-5", million)),
+        TokenAnswer(session: "s-3p", entrypoint: "claude-desktop-3p", entry: dated(1, "glm-5.3", 500)),
+    ]
+    let week = TokenReport.make(answers, since: now.addingTimeInterval(-7 * day), attribution: attribution)
+    check(week.total.answers == 3 && near(week.total.cost, 30) && week.total.unpriced == 500,
+          "a period counts only its own answers, and what has no price is counted but not priced")
+    check(week.accounts.map(\.account) == [.account("LENDER"), .account("TOKACCT"), .otherProvider],
+          "accounts are listed by what they would have cost")
+    check(week.models.first?.model == "Opus 5.5" && week.sessions == 3,
+          "models are listed by name, and sessions counted once each")
+    check(Set(week.days.map(\.day)).count == 2, "each day stands on its own")
+    let ever = TokenReport.make(answers, since: nil, attribution: attribution)
+    check(ever.total.answers == 4 && near(ever.accounts.first { $0.account == .account("TOKACCT") }?.totals.cost, 30),
+          "all time counts everything")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let view = (try? String(contentsOf: repo.appending(path: "Sources/App/TokenUsageView.swift"), encoding: .utf8)) ?? ""
+    let content = (try? String(contentsOf: repo.appending(path: "Sources/App/ContentView.swift"), encoding: .utf8)) ?? ""
+    check(view.contains("queue.async") && !view.contains("Timer") && !view.contains("onReceive")
+            && view.components(separatedBy: "center.refresh(pool: pool)").count == 3,
+          "transcripts are read off the main thread, when the page is shown or refreshed and never on a timer")
+    check(content.contains("tag: Self.analyticsID") && content.contains("TokenUsageView(center:"),
+          "the sidebar leads to the analytics")
 }
 
 print("\n\(checks - failures)/\(checks) checks passed")

@@ -55,6 +55,40 @@ once, since its window closes before the item has been placed, so it asks again
 `placementGrace` later and puts the window up if the item is still out of
 reach.
 
+## The sidebar and its pages
+
+**Every Claude is behind one sidebar row, which opens a list of them.** A row
+each, two lines tall, put the pages under them out of sight once there were a
+handful, and people run ten. Among the pages the row is tagged
+`ContentView.claudesID`, and `pageSelection` lights it for whichever Claude is
+showing. Choosing it sets `listsClaudes`, and the sidebar becomes `claudeList`:
+All Pages as its heading, which goes back, then every Claude on one line with its own icon, what its
+second line used to say now its tooltip, and New Shortcut under them. Ten fit
+the default window without scrolling. `selection` still holds a Claude's own
+id throughout, so everything that selects one is unchanged, and deleting the
+Claude being shown goes back to Claude, never to nothing.
+
+Two things were tried first and are not to be tried again. A row of chips
+above the page put the fullest page 36 points past the bottom of the default
+window; segments in the titlebar fitted five Claudes and no more. And the
+Claudes row once carried its count as a `.badge`, applied after `.tag`: the
+row then took no selection at all, so a click on it did nothing and it never
+lit. The count is drawn in the row itself, and the row also takes the click
+with a tap gesture, since a row already lit says nothing when clicked again.
+
+**Settings is a page as well as a window.** The Settings scene is reached only
+by ⌘, or the app menu, which somebody who lives in the menu bar never opens.
+`SettingsView(asPage: true)` is the same rows in the main window; the scene
+stays, since a Mac app is expected to answer ⌘,. Dictation's switches are on
+its own page and on neither.
+
+**The guide is drawn, not photographed.** `GuideView` shows one subject at a
+time so it fits one view as every page must, and `GuidePicture` draws each
+picture from shapes, so it follows the appearance, the accent colour and the
+language, and no screenshot goes stale. Every step names a control by the
+label it has in the app; change a label and the step that names it changes
+with it.
+
 ## SwiftUI and accessibility
 
 **The profile selector is a `NavigationSplitView`, and the notices sit inside
@@ -116,13 +150,43 @@ SwiftUI builds a window's accessibility tree only once a request arrives from
 another process, and only after `finishLaunching`; asked from inside, every
 window measured as an empty tree, and the elements it builds then do not adopt
 `NSAccessibilityProtocol` anyway. So `test-layout.sh` reads each surface
-through the `AXUIElement` calls an assistive app makes, from a second thread
-while the main one answers, and needs Accessibility allowed for whatever starts
-it. Two things it follows that a plain walk would miss: a control in a grouped
+through the `AXUIElement` calls an assistive app makes, and needs
+Accessibility allowed for whatever starts it. It makes them on the main thread.
+A call addressed to the process's own number is not sent anywhere: the system
+runs AppKit's answer on the calling thread. The suite used to call from a
+second thread, believing the main one answered, so every walk built table rows
+and their layout engines beside the main thread, which AppKit logged as
+"modifying the autolayout engine from a background thread", thirteen times in
+one run. Mostly nothing came of it. On the hosted runner, four runs in one day
+ended in an abort over a dictionary freed while still in use, or in one usage
+bar read without its description. Two things it follows that a plain walk would miss: a control in a grouped
 form has no name of its own and is linked to the label beside it through
 `AXTitleUIElement`, which is what VoiceOver reads; and an SF Symbol leaves its
 own name as an image's identifier, which is why the check asks for this app's
 prefix rather than for any identifier at all.
+
+**What's New is a sheet on the main window, once per release.** `WhatsNew`
+holds a short list for a release, keyed by major and minor, and the sheet shows
+when the running version's line differs from the one in `whatsNewSeenVersion`,
+which is written when the sheet is dismissed. A first install is shown
+nothing: versions before 2.3 kept no such record, so an update is told from an
+install by `mainWindowOpen` having been written at all. A launch with
+something to show opens the window even where it was left closed, the one
+exception to coming back as left, because a sheet has nowhere else to appear
+and an update relaunch is the moment it is for. Help › What's New opens it
+again, or the releases page for a version that announced nothing. A release
+worth announcing adds its entry and both languages' strings; a patch adds none.
+
+**A donation is asked for once, after that list.** Asked for by the owner on
+28 November 2026: Donate sits in the sheet beside All Release Notes, and when
+the list is put away, by Continue or by Escape, a small sheet says the app is
+free and offers Donate and Not Now. It follows the list once for a release
+line (`donationAskedVersion`), so opening the list again from Help does not ask
+again, and a release with no list asks nothing. Donate is not the default
+button there and Not Now takes Escape: Return had just closed the list, and a
+key pressed out of habit must not open a page that asks for money. The second
+sheet goes up on the next turn of the run loop, since one cannot be presented
+while the one before it is still coming down.
 
 **A popover is not one of the app's windows until it is put there.** AppKit
 hangs an `NSPopover`'s window under the status item that opened it, as an

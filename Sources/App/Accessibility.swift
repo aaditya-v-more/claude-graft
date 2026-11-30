@@ -18,6 +18,7 @@ enum ControlSurface {
     static let dropdown = "dropdown"
     static let window = "window"
     static let settings = "settings"
+    static let conversations = "conversations"
 }
 
 private struct SurfaceKey: EnvironmentKey { static let defaultValue = "" }
@@ -56,6 +57,12 @@ extension View {
     /// The controls below this point act on this profile.
     func controls(profile: URL) -> some View {
         environment(\.controlProfile, profile.lastPathComponent)
+    }
+
+    /// The same for an account signed in through Graft, by its saved id.
+    func controls(account id: String) -> some View {
+        environment(\.controlProfile, id.hasPrefix(UsagePoolController.accountPrefix)
+            ? String(id.dropFirst(UsagePoolController.accountPrefix.count)) : id)
     }
 
     /// Read as one thing, "Name, Claude". A form row otherwise reaches

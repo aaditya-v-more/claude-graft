@@ -31,6 +31,7 @@ enum ClaudeCredentials {
         var expires: Date
         var plan: String?
         var scopes: [String]
+        var organization: String? = nil
 
         var isCurrent: Bool { expires > Date().addingTimeInterval(120) }
 
@@ -292,14 +293,26 @@ enum ClaudeCredentials {
 
     // MARK: - The token
 
-    /// Nil when this profile has no login cached at all.
+    /// Nil when this profile has no login cached at all. `organization` is
+    /// the one its Claude is working in, which says whose login to take.
     static func token(for profile: URL,
                       prompting: Prompting,
-                      requiring scopes: [String] = [usageScope]) throws -> Token? {
+                      requiring scopes: [String] = [usageScope],
+                      organization: String? = nil) throws -> Token? {
         guard let all = try tokens(for: profile, prompting: prompting) else { return nil }
-        let best = all.filter { $0.isCurrent && $0.covers(scopes) }.max { $0.expires < $1.expires }
+        let best = inUse(all.filter(\.isCurrent), organization: organization)
+            .filter { $0.covers(scopes) }.max { $0.expires < $1.expires }
         guard let best else { throw Failure.expired }
         return best
+    }
+
+    /// A profile that has been in two organizations holds a login for each.
+    /// These are the ones for the organization it is in, or every one where
+    /// nothing says which or that organization has none.
+    static func inUse(_ tokens: [Token], organization: String?) -> [Token] {
+        guard let wanted = organization?.lowercased() else { return tokens }
+        let here = tokens.filter { $0.organization == nil || $0.organization == wanted }
+        return here.isEmpty ? tokens : here
     }
 
     /// Every entry the profile's cache holds, current or not. The usage pool
@@ -330,8 +343,20 @@ enum ClaudeCredentials {
             return Token(value: token,
                          expires: Date(timeIntervalSince1970: expires / 1000),
                          plan: entry["subscriptionType"] as? String,
-                         scopes: Self.scopes(in: composite))
+                         scopes: Self.scopes(in: composite),
+                         organization: Self.organization(in: composite))
         }
+    }
+
+    /// The key is `<client>:<organization>:<api host>:<scopes>`, with
+    /// `acct:<account>|` in front of it in a newer cache.
+    static func organization(in composite: String) -> String? {
+        let key = composite.hasPrefix("acct:")
+            ? composite.split(separator: "|", maxSplits: 1).dropFirst().first.map(String.init) ?? "" : composite
+        guard let host = key.range(of: ":https://") else { return nil }
+        let before = key[..<host.lowerBound].split(separator: ":", omittingEmptySubsequences: false)
+        guard before.count == 2, !before[1].isEmpty else { return nil }
+        return before[1].lowercased()
     }
 
     /// Scopes are appended to the cache key after the api host.

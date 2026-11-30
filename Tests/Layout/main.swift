@@ -38,6 +38,9 @@ Graft.applicationSupportOverride = temporary
 Installer.installDirectoryOverride = temporary.appending(path: "Applications")
 Installer.registersWithLaunchServices = false
 Graft.runningClaudesOverride = { [] }
+// Claude Code's own settings and login stay out of reach, as Graft's state does.
+CommandLineEnvironment.settingsFileOverride = temporary.appending(path: "claude-settings.json")
+Graft.claudeConfigFileOverride = temporary.appending(path: "claude.json")
 Shared.usage.mayPromptUnasked = false
 // Claude 2 is created, borrows Claude's chats and draws on two accounts,
 // which is the fullest a shortcut's pane gets; Claude 3 is a draft. A bundle
@@ -61,6 +64,7 @@ try JSONEncoder().encode([lentAccount]).write(to: UsagePool.accountsFile)
 try JSONEncoder().encode(UsageSharing(lenders: [
     UsagePoolController.mainKey: [UsagePoolController.key(for: shortcut), lentAccount.id],
     UsagePoolController.key(for: shortcut): [UsagePoolController.mainKey, lentAccount.id],
+    UsagePoolController.commandLineKey: [UsagePoolController.mainKey, lentAccount.id],
 ])).write(to: UsagePool.settingsFile)
 Shared.usagePool.attach(store: Shared.store, usage: Shared.usage)
 let app = NSApplication.shared
@@ -111,6 +115,8 @@ func readFromOutside(_ window: NSWindow) -> [String: String] {
 struct Seen {
     var role = "", subrole = "", label = "", title = "", titledBy = "", value = "", identifier = ""
     var frame = CGRect.zero
+    /// Whether it can be pressed without a pointer.
+    var pressable = false
     /// What VoiceOver says the element is. A control in a grouped form has
     /// none of its own: AppKit links it to the label drawn beside it instead,
     /// and VoiceOver reads that.
@@ -118,66 +124,59 @@ struct Seen {
     var described: String { "\(role) “\(name)” \(identifier)" }
 }
 
-/// Reads `window` from outside, through the calls an assistive app makes,
-/// from another thread while this one answers them.
+/// Reads `window` through the calls an assistive app makes, on the main
+/// thread.
 ///
-/// Nothing asked from inside the process would do. SwiftUI builds a window's
-/// accessibility tree only once a request has come in from outside, and the
-/// elements it builds then do not adopt the protocol a local walk would go
-/// through; both were measured, the first as an empty tree under every
-/// window. Reading from outside is also the only way to see what VoiceOver
-/// is actually given, which is the thing being checked.
+/// Nothing asked through AppKit's own protocol would do. SwiftUI builds a
+/// window's accessibility tree only once a request has come in through these
+/// calls, and the elements it builds then do not adopt the protocol a local
+/// walk would go through; both were measured, the first as an empty tree
+/// under every window. A request to this process's own number is answered on
+/// the thread that makes it, which is why none is made from another.
 func seen(_ window: NSWindow) -> [Seen]? {
-    let title = window.title
-    var result: [Seen]?
-    var finished = false
-    DispatchQueue.global(qos: .userInitiated).async {
-        let app = AXUIElementCreateApplication(getpid())
-        AXUIElementSetMessagingTimeout(app, 5)
-        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-            var value: CFTypeRef?
-            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
-        }
-        func text(_ element: AXUIElement, _ name: String) -> String {
-            switch attribute(element, name) {
-            case let value as String: return value
-            case let value as NSNumber: return value.stringValue
-            default: return ""
-            }
-        }
-        func frame(_ element: AXUIElement) -> CGRect {
-            var origin = CGPoint.zero, size = CGSize.zero
-            if let value = attribute(element, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &origin) }
-            if let value = attribute(element, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
-            return CGRect(origin: origin, size: size)
-        }
-        // A scroller's arrows belong to AppKit, which names them itself.
-        func walk(_ element: AXUIElement) -> [Seen] {
-            let role = text(element, kAXRoleAttribute)
-            guard role != kAXScrollBarRole else { return [] }
-            // A bar's value is a fraction, and what VoiceOver says is the
-            // description that comes with it.
-            let described = text(element, "AXValueDescription")
-            let titledBy = attribute(element, kAXTitleUIElementAttribute)
-                .flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
-                .map { text($0, kAXValueAttribute) } ?? ""
-            let here = Seen(role: role, subrole: text(element, kAXSubroleAttribute),
-                            label: text(element, kAXDescriptionAttribute),
-                            title: text(element, kAXTitleAttribute),
-                            titledBy: titledBy,
-                            value: described.isEmpty ? text(element, kAXValueAttribute) : described,
-                            identifier: text(element, "AXIdentifier"),
-                            frame: frame(element))
-            return [here] + ((attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []).flatMap(walk)
-        }
-        let windows = (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
-        // A subtitle is read as part of the title, after it.
-        let found = windows.first { text($0, kAXTitleAttribute).hasPrefix(title) }.map(walk)
-        DispatchQueue.main.async { result = found; finished = true }
+    let app = AXUIElementCreateApplication(getpid())
+    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
-    let deadline = Date().addingTimeInterval(30)
-    while !finished && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-    return result
+    func text(_ element: AXUIElement, _ name: String) -> String {
+        switch attribute(element, name) {
+        case let value as String: return value
+        case let value as NSNumber: return value.stringValue
+        default: return ""
+        }
+    }
+    func frame(_ element: AXUIElement) -> CGRect {
+        var origin = CGPoint.zero, size = CGSize.zero
+        if let value = attribute(element, kAXPositionAttribute) { AXValueGetValue(value as! AXValue, .cgPoint, &origin) }
+        if let value = attribute(element, kAXSizeAttribute) { AXValueGetValue(value as! AXValue, .cgSize, &size) }
+        return CGRect(origin: origin, size: size)
+    }
+    // A scroller's arrows belong to AppKit, which names them itself.
+    func walk(_ element: AXUIElement) -> [Seen] {
+        let role = text(element, kAXRoleAttribute)
+        guard role != kAXScrollBarRole else { return [] }
+        // A bar's value is a fraction, and what VoiceOver says is the
+        // description that comes with it.
+        let described = text(element, "AXValueDescription")
+        let titledBy = attribute(element, kAXTitleUIElementAttribute)
+            .flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+            .map { text($0, kAXValueAttribute) } ?? ""
+        var actions: CFArray?
+        AXUIElementCopyActionNames(element, &actions)
+        var here = Seen(role: role, subrole: text(element, kAXSubroleAttribute),
+                        label: text(element, kAXDescriptionAttribute),
+                        title: text(element, kAXTitleAttribute),
+                        titledBy: titledBy,
+                        value: described.isEmpty ? text(element, kAXValueAttribute) : described,
+                        identifier: text(element, "AXIdentifier"),
+                        frame: frame(element))
+        here.pressable = (actions as? [String])?.contains(kAXPressAction) == true
+        return [here] + ((attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []).flatMap(walk)
+    }
+    let windows = (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    // A subtitle is read as part of the title, after it.
+    return windows.first { text($0, kAXTitleAttribute).hasPrefix(window.title) }.map(walk)
 }
 
 let controlRoles: Set<String> = [
@@ -188,12 +187,37 @@ let controlRoles: Set<String> = [
 let windowButtons: Set<String> = [kAXCloseButtonSubrole, kAXMinimizeButtonSubrole,
                                   kAXZoomButtonSubrole, kAXFullScreenButtonSubrole]
 
+/// Whether AppKit is showing the toolbar's overflow button, and which items
+/// it has folded into it. Spaces and the sidebar's separator draw nothing and
+/// are never among the visible items.
+func toolbarOverflow(_ window: NSWindow) -> (shown: Bool, folded: [String]) {
+    guard let toolbar = window.toolbar else { return (false, []) }
+    let chrome = window.contentView?.superview?.subviews.filter { $0 !== window.contentView } ?? []
+    let shown = chrome.flatMap(descendants).contains {
+        String(describing: type(of: $0)) == "NSToolbarClippedItemsIndicator" && !$0.isHiddenOrHasHiddenAncestor
+    }
+    let visible = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier))
+    return (shown, toolbar.items.filter { $0.view != nil && !visible.contains($0.itemIdentifier) }.map(\.label))
+}
+
 /// The rules every surface is held to in every state it is drawn in. A
 /// control says what it is, can be asked for by a name this app gave it, and
 /// is the only thing answering to that name; a picture is either part of
 /// something that says what it shows or kept out of VoiceOver's way.
 @discardableResult
 func checkAccessibility(_ window: NSWindow, surface: String, _ place: String) -> [Seen] {
+    if window.toolbar != nil {
+        // On macOS 26 a toolbar's first layout shows the overflow button with
+        // every item still visible, until its next pass; late in a run on a
+        // slow machine that pass can be more than a second away.
+        let deadline = Date().addingTimeInterval(10)
+        while toolbarOverflow(window).shown && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        let overflow = toolbarOverflow(window)
+        check(!overflow.shown && overflow.folded.isEmpty,
+              "\(place): the toolbar fits without an overflow button (folded into it: \(overflow.folded))")
+    }
     guard let elements = seen(window), elements.count > 1 else {
         check(false, "\(place): the window can be read the way VoiceOver reads it, which needs Accessibility allowed for whatever runs this suite")
         return []
@@ -286,7 +310,10 @@ let pageFigures = [Graft.mainProfile, shortcut.profileDir].map { profile in
 
 func sampleArtifacts() -> (ArtifactCenter, [Artifact]) {
     MainActor.assumeIsolated {
-        let first = ArtifactAccount(id: UUID(), email: "me@example.com", accountUuid: "a1", org: "o1")
+        // One address in two teams, which is the widest a chip gets.
+        let first = ArtifactAccount(id: UUID(), email: "me@example.com", accountUuid: "a1", org: "o1",
+                                    organizations: [ArtifactOrganization(id: "o1", name: "Team A"),
+                                                    ArtifactOrganization(id: "o3", name: "Team B")])
         let second = ArtifactAccount(id: UUID(), email: "lent@example.com", accountUuid: "a2", org: "o2")
         func artifact(_ id: String, _ title: String, _ account: ArtifactAccount, _ audience: String,
                       _ rel: String) -> Artifact {
@@ -309,14 +336,34 @@ struct Page {
     let name: String
     let selection: UUID
     let profile: URL?
+    /// The window opens on Claude among the pages; any other Claude is
+    /// reached through the list of Claudes, so it is shown with it.
+    var listsClaudes = false
 }
 let pages = [
     Page(name: "claude", selection: ContentView.mainProfileID, profile: Graft.mainProfile),
-    Page(name: "claude-2", selection: shortcut.id, profile: shortcut.profileDir),
-    Page(name: "claude-3-draft", selection: draft.id, profile: draft.profileDir),
+    Page(name: "claude-2", selection: shortcut.id, profile: shortcut.profileDir, listsClaudes: true),
+    Page(name: "claude-3-draft", selection: draft.id, profile: draft.profileDir, listsClaudes: true),
     Page(name: "artifacts", selection: ContentView.artifactsID, profile: nil),
     Page(name: "projects", selection: ContentView.projectsID, profile: nil),
     Page(name: "search", selection: ContentView.searchID, profile: nil),
+    Page(name: "accounts", selection: ContentView.accountsID, profile: nil),
+    Page(name: "dictation", selection: ContentView.dictationID, profile: nil),
+    Page(name: "settings", selection: ContentView.settingsID, profile: nil),
+    Page(name: "guide", selection: ContentView.guideID, profile: nil),
+    Page(name: "command-line", selection: ContentView.commandLineID, profile: nil),
+    Page(name: "analytics", selection: ContentView.analyticsID, profile: nil),
+]
+let ownPages = [ContentView.accountsID, ContentView.dictationID, ContentView.settingsID, ContentView.guideID,
+                ContentView.commandLineID, ContentView.analyticsID]
+// The account signed in here, with figures of its own, as one the usage
+// endpoint answers for has them.
+let accountFigures = [
+    UsageMonitor.Entry(name: "", profile: UsageMonitor.Entry.noProfile,
+                       usage: Graft.Usage(fiveHour: 41, week: 63, organization: nil, sampled: taken,
+                                          fiveHourReset: taken.addingTimeInterval(4 * 3600),
+                                          weekReset: taken.addingTimeInterval(4 * 86400)),
+                       isRunning: false, isLive: true, plan: "Max", refreshed: taken, account: lentAccount.id),
 ]
 let (pageArtifacts, artifactSamples) = sampleArtifacts()
 
@@ -354,9 +401,32 @@ func sampleProjects(_ accounts: ArtifactCenter) -> ProjectCenter {
 }
 let pageProjects = sampleProjects(pageArtifacts)
 
+/// Four accounts' worth of tokens: two Claudes, one signed in here and one
+/// session nothing places, the most rows the page shows from a fresh install.
+let pageTokens: TokenUsageCenter = {
+    let now = Date()
+    func answer(_ session: String, _ hours: Double, _ model: String, output: Int, read: Int) -> TokenAnswer {
+        TokenAnswer(session: session, entrypoint: "claude-desktop",
+                    entry: TokenEntry(key: TokenTranscript.hash(session), at: now.addingTimeInterval(-hours * 3600),
+                                      model: model, counts: TokenCounts(input: 4_000, output: output,
+                                                                        cacheWrite1h: 90_000, cacheRead: read)))
+    }
+    let answers = [
+        answer("one", 1, "claude-opus-5-5", output: 420_000, read: 31_000_000),
+        answer("two", 30, "claude-fable-5-2", output: 120_000, read: 9_000_000),
+        answer("three", 50, "claude-sonnet-5-5", output: 60_000, read: 4_000_000),
+        answer("four", 70, "claude-haiku-5-5", output: 8_000, read: 200_000),
+    ]
+    let attribution = TokenAttribution(holders: ["two": lentAccount.id],
+                                       records: ["one": UsagePoolController.mainKey,
+                                                 "three": UsagePoolController.key(for: shortcut)])
+    return TokenUsageCenter(sample: TokenReport.make(answers, since: nil, attribution: attribution))
+}()
+
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
-    let root = ContentView(selection: page.selection, artifacts: pageArtifacts, projects: pageProjects)
+    let root = ContentView(selection: page.selection, artifacts: pageArtifacts, projects: pageProjects,
+                           listsClaudes: page.listsClaudes, tokens: pageTokens)
         .environmentObject(Shared.store)
         .environmentObject(Shared.settings)
         .environmentObject(Shared.usage)
@@ -399,11 +469,11 @@ for page in pages {
         check(dropdownHeader <= (state.hasPrefix("current") ? 32 : 52),
               "\(state): the dropdown's update line takes \(state.hasPrefix("current") ? "one line" : "two at most")")
         for size in [NSSize(width: 820, height: 560), NSSize(width: 1200, height: 800)] {
-            Shared.usage.setEntriesForTesting(pageFigures)
+            Shared.usage.setEntriesForTesting(pageFigures, accounts: accountFigures)
             window.setContentSize(size)
             settle()
             if Shared.usage.entry(for: Graft.mainProfile)?.usage == nil {
-                Shared.usage.setEntriesForTesting(pageFigures)
+                Shared.usage.setEntriesForTesting(pageFigures, accounts: accountFigures)
                 settle()
             }
             hosting.layoutSubtreeIfNeeded()
@@ -435,13 +505,22 @@ for page in pages {
                           "\(place): the profile folder is read out under its own name")
                     check(element(scope + "open", in: tree)?.role == kAXButtonRole,
                           "\(place): Open can be asked for by the profile it opens")
-                    check(element("\(ControlSurface.window).sidebar.\(profile)", in: tree) != nil,
-                          "\(place): each sidebar row can be asked for by its profile")
+                    if page.listsClaudes {
+                        for claude in [Graft.mainProfile, shortcut.profileDir, draft.profileDir] {
+                            check(element("\(ControlSurface.window).sidebar.\(claude.lastPathComponent)", in: tree) != nil,
+                                  "\(place): \(claude.lastPathComponent) can be asked for by its profile in the list of Claudes")
+                        }
+                        check(element("\(ControlSurface.window).sidebar.back", in: tree)?.pressable == true
+                                && element("\(ControlSurface.window).sidebar.new-shortcut", in: tree) != nil,
+                              "\(place): the list of Claudes has the way back to the pages and a new shortcut under it")
+                    }
                     if page.profile != draft.profileDir {
                         check(element(scope + "week", in: tree)?.role == kAXProgressIndicatorRole,
                               "\(place): the week's figure is drawn")
                         check(element(scope + "shared-usage.add", in: tree) != nil,
                               "\(place): adding an account can be asked for by name")
+                        check(element(scope + "shared-usage-info.caution", in: tree)?.pressable == true,
+                              "\(place): the caution about plan terms sits beside the heading and opens")
                     }
                     if page.selection == ContentView.mainProfileID {
                         let lent = scope + "lender.\(shortcut.profileDir.lastPathComponent)"
@@ -452,16 +531,61 @@ for page in pages {
                         check(element(scope + "lender.lent-account.remove", in: tree)?.name
                                 == L10n.format("Stop drawing on %@", "lent@example.com"),
                               "\(place): an account signed in here is named by its email")
+                        let lentFigures = element(scope + "lender.lent-account.usage", in: tree)
+                            .map { $0.name + $0.value } ?? ""
+                        check(lentFigures.contains(L10n.format("Week %ld%%", 63)) && lentFigures.contains("("),
+                              "\(place): an account signed in here shows what it has used and when that starts again (\(lentFigures))")
                     }
                 }
-                if page.profile == nil {
+                if !page.listsClaudes {
+                    let claudesRow = element("\(ControlSurface.window).sidebar.claudes", in: tree)
+                    check(claudesRow?.pressable == true && (claudesRow?.frame.height ?? 99) <= 24,
+                          "\(place): every Claude is behind one line among the pages, and it opens without a pointer (\(claudesRow?.frame.height ?? -1))")
+                    for row in ["accounts", "analytics", "dictation", "settings", "guide", "command-line"] {
+                        check(element("\(ControlSurface.window).sidebar.\(row)", in: tree) != nil,
+                              "\(place): the sidebar leads to \(row)")
+                    }
+                    check(element("\(ControlSurface.window).sidebar.back", in: tree) == nil,
+                          "\(place): the way back belongs to the list of Claudes alone")
+                }
+                if page.selection == ContentView.dictationID {
+                    for control in ["dictation", "dictation-key", "dictation-copies", "dictation-history", "dictation-info"] {
+                        check(element("window.\(control)", in: tree) != nil,
+                              "\(place): \(control) can be asked for by name")
+                    }
+                    check(tree.contains { $0.identifier == "window.dictation-what" && ($0.name + $0.value).contains("Claude") },
+                          "\(place): it says whose dictation this is")
+                    check(element("window.dictation-copies", in: tree)?.name
+                            == L10n.text("Also copy what was said to the clipboard"),
+                          "\(place): the clipboard switch says what it copies")
+                } else if page.selection == ContentView.settingsID {
+                    check(["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "manual-updates",
+                           "hold-updates"].allSatisfy { element("window.\($0)", in: tree) != nil },
+                          "\(place): every switch Settings has is on its page in the window too")
+                } else if page.selection == ContentView.guideID {
+                    check(GuideView.Topic.allCases.allSatisfy {
+                              element("window.guide.topic.\($0.rawValue)", in: tree)?.pressable == true },
+                          "\(place): each subject of the guide can be chosen by name")
+                    check((1...4).allSatisfy { element("window.guide.step.\($0)", in: tree) != nil },
+                          "\(place): a subject is told in four steps")
+                } else if page.selection == ContentView.commandLineID {
+                    check(element("window.command-line.login", in: tree)?.value.isEmpty == false,
+                          "\(place): the command line's page says whose login it runs on, or that it has none")
+                    check(element("window.shared-usage.add", in: tree) != nil,
+                          "\(place): adding an account for the command line can be asked for by name")
+                    check(element("window.command-line.order.change", in: tree)?.pressable == true,
+                          "\(place): the order of use is one press away, on the Accounts page")
+                }
+                if page.profile == nil, !ownPages.contains(page.selection) {
                     // One sign-in for all three: each page heads itself with
                     // the same accounts, each offering to sign in again or out.
                     let scope = page.selection == ContentView.projectsID ? "projects"
                         : page.selection == ContentView.searchID ? "search" : "artifacts"
                     for account in MainActor.assumeIsolated({ pageArtifacts.accounts }) {
-                        check(element("window.\(scope).account.\(account.id.uuidString.prefix(8))", in: tree) != nil,
-                              "\(place): \(account.email ?? "") is shown as signed in here too")
+                        let chip = element("window.\(scope).account.\(account.id.uuidString.prefix(8))", in: tree)
+                        check(chip != nil, "\(place): \(account.email ?? "") is shown as signed in here too")
+                        check(chip?.value.contains("Team A") == (account.organizations != nil),
+                              "\(place): only an account in several organizations says which one it is showing")
                     }
                 }
                 if page.selection == ContentView.projectsID {
@@ -491,6 +615,51 @@ for page in pages {
                           "\(place): a session gone from claude.ai offers Finder, not a dead link")
                     check(element("window.hit.3333333", in: tree)?.value.contains(L10n.text("On this Mac")) == true,
                           "\(place): a Code session says where it ran")
+                } else if page.selection == ContentView.analyticsID {
+                    for control in ["period", "breakdown", "refresh", "cost", "summary", "account.0"] {
+                        check(element("window.analytics.\(control)", in: tree) != nil,
+                              "\(place): analytics \(control) can be asked for by name")
+                    }
+                    check(element("window.analytics.account.0", in: tree)?.name == "Claude",
+                          "\(place): the account that would have cost most comes first, named as its Claude is")
+                    check(element("window.analytics.account.3", in: tree)?.name == L10n.text("Not matched to an account"),
+                          "\(place): a session nothing places is listed apart, not put under a guess")
+                    check(element("window.analytics.cost", in: tree)?.value.contains("$") == true,
+                          "\(place): the API equivalent is read out in dollars")
+                } else if page.selection == ContentView.accountsID {
+                    let scope = "\(ControlSurface.window).lent-account."
+                    check(element(scope + "name", in: tree)?.name == L10n.text("Name"),
+                          "\(place): an account's name can be asked for by name")
+                    check(element(scope + "colour", in: tree)?.name == L10n.text("Account colour"),
+                          "\(place): its colour is read out as its colour, not as a picture")
+                    check(element(scope + "sign-in-again", in: tree)?.name
+                            == L10n.format("Sign in to %@ again", "lent@example.com"),
+                          "\(place): signing in again says which account")
+                    check(element(scope + "remove", in: tree)?.name == L10n.format("Remove %@", "lent@example.com"),
+                          "\(place): removing says which account, not “Remove…”")
+                    check(element(scope + "details", in: tree).map { ($0.name + $0.value).contains("Claude 2") } == true,
+                          "\(place): an account says which Claudes draw on it")
+                    check(element(scope + "start-session", in: tree) == nil,
+                          "\(place): no session is offered on a login nobody has looked at yet")
+                    check(element("window.order.mode", in: tree)?.name == L10n.text("Order of use"),
+                          "\(place): how the order is decided can be asked for by name")
+                    for (profile, name) in [("Claude", "Claude"), ("Claude-2", "Claude 2"), ("lent-account", "lent@example.com")] {
+                        check(element("window.\(profile).auto-session", in: tree)?.name
+                                == L10n.format("Start sessions automatically for %@", name),
+                              "\(place): the switch that starts \(name)'s sessions says whose they are")
+                        let toggle = element("window.\(profile).auto-session", in: tree)
+                        check(toggle?.role == kAXCheckBoxRole && toggle?.pressable == true
+                                && ["0", "1"].contains(toggle?.value ?? ""),
+                              "\(place): and says whether it is on, and turns without a pointer \(toggle?.described ?? "missing") “\(toggle?.value ?? "")”")
+                        let move = element("window.\(profile).order.move", in: tree)
+                        check(move?.name == L10n.format("Move %@", name),
+                              "\(place): moving \(name) in the order says which account moves \(move?.described ?? "missing")")
+                    }
+                    check(element("window.Claude-3.auto-session", in: tree) == nil,
+                          "\(place): a shortcut not created yet has no sessions to start")
+                    check(element(scope + "week", in: tree)?.role == kAXProgressIndicatorRole
+                            && element(scope + "five-hour", in: tree)?.role == kAXProgressIndicatorRole,
+                          "\(place): an account's figures are drawn as a Claude's are")
                 } else if page.selection == ContentView.artifactsID {
                     for control in ["refresh", "add-account", "filter", "search", "groups"] {
                         check(element("window.artifacts.\(control)", in: tree) != nil,
@@ -562,7 +731,7 @@ for page in pages {
             if let sidebarList {
                 let account = hosting.convert(sidebarList.rect(ofRow: 1), from: sidebarList)
                 check(account.minY >= titlebarHeight - 1 && account.maxY <= hosting.bounds.maxY,
-                      "\(place): the main account row is fully visible, below the titlebar")
+                      "\(place): the row every Claude is behind is fully visible, below the titlebar")
             }
             let sidebarLine = NSHostingController(rootView: ClaudeUpdateStatus(stacked: true))
                 .sizeThatFits(in: CGSize(width: 220, height: 1000)).height
@@ -573,6 +742,13 @@ for page in pages {
             // fit goes behind an ⓘ, never below the bottom edge or under the
             // toolbar. A horizontal strip of account chips is not a page.
             let sidebarScroll = sidebarList?.enclosingScrollView
+            // Laid over the list, the foot let a list long enough to scroll
+            // show through the update line and the links.
+            if let sidebarScroll {
+                let list = hosting.convert(sidebarScroll.bounds, from: sidebarScroll)
+                check(list.maxY <= hosting.bounds.maxY - sidebarLine + 1,
+                      "\(place): the sidebar's list ends where its foot begins, not under it (\(Int(hosting.bounds.maxY - list.maxY)) points clear)")
+            }
             let pageScrolls = views.compactMap { $0 as? NSScrollView }.filter {
                 $0 !== sidebarScroll && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.height > 40
             }
@@ -622,6 +798,8 @@ func hosted<V: View>(_ view: V, title: String) -> NSWindow {
     return window
 }
 
+// By account is what a dropdown opens on; the list by Claude is checked first.
+Shared.settings.usageByAccount = false
 let dropdown = hosted(MenuBarContent(openMainWindow: {})
     .environmentObject(Shared.store)
     .environmentObject(Shared.settings)
@@ -632,6 +810,63 @@ for control in ["open-at-login", "show-in-menu-bar", "front-icon", "front-name",
                 "claude-update.check"] {
     check(element("dropdown.\(control)", in: dropdownTree) != nil, "the dropdown's \(control) can be asked for by name")
 }
+check(element("dropdown.usage-view.by-claude", in: dropdownTree) != nil
+        && element("dropdown.usage-view.by-account", in: dropdownTree) != nil,
+      "with accounts shared, the dropdown offers its two ways of listing them")
+let underClaude = "dropdown.\(Graft.mainProfile.lastPathComponent)."
+let underClaude2 = "dropdown.\(shortcut.profileDir.lastPathComponent)."
+check(element(underClaude + "lent-account.account", in: dropdownTree)?.name == "lent@example.com",
+      "an account a Claude draws on is listed under that Claude, by its address")
+check(element(underClaude2 + "lent-account.account", in: dropdownTree)?.name == "lent@example.com",
+      "and again under every other Claude that draws on it")
+check(element(underClaude + shortcut.profileDir.lastPathComponent + ".account", in: dropdownTree)?.name == "Claude 2",
+      "another Claude it draws on is listed under it as well")
+check(element("dropdown.lent-account.account", in: dropdownTree) == nil,
+      "and an account listed under its Claudes is not listed again by itself")
+check(element(underClaude + "own-account", in: dropdownTree) != nil
+        && element(underClaude + "account", in: dropdownTree)?.name == "Claude",
+      "a Claude's own account has a row under its name like the ones it draws on")
+for control in ["auto-session", "refresh-usage", "freshness"] {
+    check(element(underClaude + control, in: dropdownTree) != nil
+            && element(underClaude + "lent-account." + control, in: dropdownTree) != nil
+            && element(underClaude + shortcut.profileDir.lastPathComponent + "." + control, in: dropdownTree) != nil,
+          "every account under a Claude has the same \(control), its own and the ones it draws on")
+}
+check(element(underClaude + "open", in: dropdownTree)?.name == L10n.format("Open %@", "Claude"),
+      "and the Claude is opened from the line that names it")
+check(element(underClaude + "start-session", in: dropdownTree)?.name == L10n.format("Start Session for %@", "Claude")
+        && element(underClaude + "lent-account.start-session", in: dropdownTree) == nil
+        && element(underClaude + shortcut.profileDir.lastPathComponent + ".start-session", in: dropdownTree) == nil,
+      "a session is started from the Claude's line, on its own account, and from no row under it")
+if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+    let language = Bundle.main.preferredLocalizations.first ?? "en"
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        dropdown.appearance = NSAppearance(named: appearance)
+        capture(dropdown, as: "\(language)-dropdown-\(name)", in: directory)
+    }
+    dropdown.appearance = nil
+}
+check(element(underClaude + "lent-account.auto-session", in: dropdownTree)?.pressable == true,
+      "its Auto-start turns without a pointer")
+let autoStartBefore = element(underClaude2 + "lent-account.auto-session", in: dropdownTree)?.value
+Shared.autoSessions.set(lentAccount.id, on: true)
+settle()
+let autoStartTree = checkAccessibility(dropdown, surface: ControlSurface.dropdown, "the dropdown with Auto-start on")
+check(element(underClaude + "lent-account.auto-session", in: autoStartTree)?.value
+        == element(underClaude2 + "lent-account.auto-session", in: autoStartTree)?.value
+        && element(underClaude2 + "lent-account.auto-session", in: autoStartTree)?.value != autoStartBefore,
+      "Auto-start turned on for an account shows on under every Claude that draws on it")
+Shared.autoSessions.set(lentAccount.id, on: false)
+Shared.settings.usageByAccount = true
+settle()
+let byAccountTree = checkAccessibility(dropdown, surface: ControlSurface.dropdown, "the dropdown listed by account")
+check(element("dropdown.lent-account.account", in: byAccountTree)?.name == "lent@example.com",
+      "listed by account, an account signed in here has a row of its own, under its name")
+check(element(underClaude + "lent-account.account", in: byAccountTree) == nil,
+      "and none under the Claudes that draw on it")
+check(element("dropdown.lent-account.start-session", in: byAccountTree) == nil,
+      "which offers no session on a login nobody has looked at")
+Shared.settings.usageByAccount = false
 dropdown.orderOut(nil)
 
 // Someone with seven accounts found the dropdown running off the bottom of
@@ -715,7 +950,8 @@ check(element(second + "refresh-usage", in: rowTree)?.name
 let fiveHours = element(second + "five-hour", in: rowTree)
 check(fiveHours?.role == kAXProgressIndicatorRole && fiveHours?.name == L10n.text("5 hours")
         && fiveHours?.value.hasPrefix(L10n.format("%1$ld%% used, resets in %2$@", 6, "")) == true,
-      "a usage bar is read as one progress bar: what it measures, how much is used and when it resets")
+      "a usage bar is read as one progress bar: what it measures, how much is used and when it resets "
+        + "(\(fiveHours.map { "\($0.described) “\($0.value)”" } ?? "not found"))")
 let account = element(second + "account", in: rowTree)
 check(account?.name == "Claude 2"
         && account?.value == "Max, \(L10n.text("Not running"))",
@@ -723,7 +959,41 @@ check(account?.name == "Claude 2"
 check(element("dropdown.\(Graft.mainProfile.lastPathComponent).account", in: rowTree)?.value
         == "Max, \(L10n.text("Running"))",
       "a running Claude's heading says so")
+check(element(second + "auto-session", in: rowTree)?.name
+        == L10n.format("Start sessions automatically for %@", "Claude 2"),
+      "each account's Auto-start says whose sessions it starts")
+check(element(second + "auto-session", in: rowTree)?.pressable == true,
+      "and turns without a pointer")
+check(element(third + "auto-session", in: rowTree) == nil,
+      "and an account with no five-hour window has none to start")
 rows.orderOut(nil)
+
+// A name somebody typed at length shares its line with two buttons.
+let longProfile = shortcut.profileDir.deletingLastPathComponent().appending(path: "Claude-Long")
+let longNamed = UsageMonitor.Entry(name: "Client work for the Northern Lights studio (billing account)",
+                                   profile: longProfile,
+                                   usage: Graft.Usage(fiveHour: 37, week: 52, organization: nil, sampled: now,
+                                                      fiveHourReset: now.addingTimeInterval(3600),
+                                                      weekReset: now.addingTimeInterval(2 * 86400)),
+                                   isRunning: false, shortcut: UUID(), isLive: true, plan: "Max", refreshed: now)
+for (place, row) in [("listed by account", AnyView(UsageRow(entry: longNamed, starting: false, open: {}, start: {},
+                                                            refresh: {}))),
+                     ("listed by Claude", AnyView(ClaudeHeading(entry: longNamed, starting: false, open: {},
+                                                                start: {})))] {
+    let long = hosted(row.frame(width: 320).environment(\.controlSurface, ControlSurface.dropdown),
+                      title: "Long name check")
+    let longTree = checkAccessibility(long, surface: ControlSurface.dropdown, "a long name \(place)")
+    let scope = "dropdown.\(longProfile.lastPathComponent)."
+    let named = element(scope + "account", in: longTree)?.frame ?? .zero
+    let opens = element(scope + "open", in: longTree)?.frame ?? .zero
+    let starts = element(scope + "start-session", in: longTree)?.frame ?? .zero
+    let width = long.contentView?.fittingSize.width ?? 0
+    check(!named.isEmpty && !opens.isEmpty && !starts.isEmpty && width <= 321
+            && named.width <= 320 && opens.maxX - min(named.minX, starts.minX) <= 320
+            && !named.intersects(opens) && !named.intersects(starts),
+          "a long name \(place) is cut short inside its row and leaves both buttons whole")
+    long.orderOut(nil)
+}
 
 // Drawn from figures, since in here no relay has carried a conversation.
 let claude2 = UsagePoolController.key(for: shortcut)
@@ -751,7 +1021,131 @@ check(element("dropdown.conversation.second-session", in: conversationTree)?.val
       "a conversation the chosen account could not take says so out loud as well as in orange")
 check(element("dropdown.conversations.others", in: conversationTree)?.value == L10n.text("Shown"),
       "the other conversations sit behind a line that says whether they are shown")
+if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+    conversations.appearance = NSAppearance(named: .darkAqua)
+    capture(conversations, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-conversations-dark", in: directory)
+    conversations.appearance = nil
+}
 conversations.orderOut(nil)
+
+// The menu bar's second item, from figures too: one conversation in Claude and
+// one from the command line whose chosen account had no room.
+let commandLine = UsagePoolController.commandLineKey
+let item = hosted(ConversationsView(openMainWindow: { _ in }, chats: [
+    UsagePoolController.Chat(id: "desktop-session", title: "Plan the next release", claude: UsagePoolController.mainKey,
+                             servedBy: claude2, assigned: nil, choices: [UsagePoolController.mainKey, claude2],
+                             lastAt: now, passedOver: false),
+    UsagePoolController.Chat(id: "terminal-session", title: "Tidy the relay's logs", claude: commandLine,
+                             servedBy: commandLine, assigned: lentAccount.id,
+                             choices: [commandLine, UsagePoolController.mainKey, lentAccount.id],
+                             lastAt: now.addingTimeInterval(-300), passedOver: true),
+    UsagePoolController.Chat(id: "long-session", title: "Rework the settings import so a damaged file is set aside whole",
+                             claude: commandLine, servedBy: commandLine, assigned: nil,
+                             choices: [commandLine, UsagePoolController.mainKey],
+                             lastAt: now.addingTimeInterval(-600), passedOver: false),
+]).environment(\.controlSurface, ControlSurface.conversations), title: "Conversations item check")
+let itemTree = checkAccessibility(item, surface: ControlSurface.conversations, "the conversations item")
+check(ConversationSource.allCases.allSatisfy {
+          element("conversations.conversations.source.\($0.rawValue)", in: itemTree)?.pressable == true },
+      "the conversations item offers All, Desktop and CLI, each by name")
+check(element("conversations.conversation.terminal-session.account", in: itemTree)?.name
+        == L10n.format("Account answering “%@”", "Tidy the relay's logs"),
+      "a conversation from the command line is moved as one in Claude is, by a menu that says which")
+check(element("conversations.conversation.terminal-session", in: itemTree)?.value
+        == L10n.format("%@ had no room", "lent@example.com"),
+      "and it says when the account chosen for it had no room")
+check(element("conversations.conversation.desktop-session", in: itemTree)?.value == L10n.format("in %@", "Claude"),
+      "a conversation in Claude says which Claude it is in")
+let longTitle = element("conversations.conversation.long-session", in: itemTree)
+let longChip = element("conversations.conversation.long-session.account", in: itemTree)
+check((longTitle?.frame.maxX ?? 0) > (longChip?.frame.minX ?? .infinity),
+      "a long title runs on above its account's chip rather than stopping where the chip begins")
+check((item.contentView?.fittingSize.width ?? 0) <= 381,
+      "the conversations item keeps to its width (\(Int(item.contentView?.fittingSize.width ?? 0)))")
+check((item.contentView?.fittingSize.height ?? 999) < 320,
+      "and is only as tall as what it lists, not as the screen (\(Int(item.contentView?.fittingSize.height ?? 0)))")
+if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+    let language = Bundle.main.preferredLocalizations.first ?? "en"
+    capture(item, as: "\(language)-conversations-item-light", in: directory)
+    item.appearance = NSAppearance(named: .darkAqua)
+    capture(item, as: "\(language)-conversations-item-dark", in: directory)
+    item.appearance = nil
+}
+item.orderOut(nil)
+// The by-Claude list with figures in it, for a picture alone: the dropdown
+// above is drawn before any account in here has been heard from.
+if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+    func pictured(_ name: String, _ profile: URL, _ id: UUID?, five: Int?, week: Int, fable: Int?) -> UsageMonitor.Entry {
+        UsageMonitor.Entry(name: name, profile: profile,
+                           usage: Graft.Usage(fiveHour: five, week: week, organization: nil, sampled: now,
+                                              fiveHourReset: five == nil ? nil : now.addingTimeInterval(2 * 3600 + 43 * 60),
+                                              weekReset: now.addingTimeInterval(4 * 86400 + 5 * 3600 + 33 * 60),
+                                              fable: fable,
+                                              fableReset: fable == nil ? nil : now.addingTimeInterval(4 * 86400 + 5 * 3600)),
+                           isRunning: id == nil, shortcut: id, isLive: true, plan: "Max", refreshed: now)
+    }
+    Shared.usagePool.learn(web: WebUsage.Held(reading: UsageAPI.Reading(
+        fiveHour: 84, week: 43, fiveHourReset: now.addingTimeInterval(3 * 3600 + 33 * 60),
+        weekReset: now.addingTimeInterval(33 * 60), plan: nil, fable: 91,
+        fableReset: now.addingTimeInterval(33 * 60)), fetched: now), for: lentAccount.id)
+    let one = pictured("Claude", Graft.mainProfile, nil, five: 24, week: 46, fable: 68)
+    let two = pictured("Claude 2", shortcut.profileDir, shortcut.id, five: 15, week: 16, fable: nil)
+    let picture = hosted(VStack(alignment: .leading, spacing: 0) {
+        ClaudeHeading(entry: one, starting: false, open: {}, start: {})
+        ClaudeAccountRow(claude: one, account: one.key, refresh: {})
+        Divider().padding(.leading, 12)
+        ClaudeAccountRow(claude: one, account: lentAccount.id, refresh: {})
+        ClaudeHeading(entry: two, starting: false, open: {}, start: {})
+        ClaudeAccountRow(claude: two, account: two.key, refresh: {})
+        Divider().padding(.leading, 12)
+        ClaudeAccountRow(claude: two, account: lentAccount.id, refresh: {})
+        ClaudeHeading(entry: unlimited, starting: false, open: {}, start: {})
+        ClaudeAccountRow(claude: unlimited, account: unlimited.key, refresh: {})
+        ClaudeHeading(entry: longNamed, starting: false, open: {}, start: {})
+        Divider()
+        ConversationList(chats: [
+            UsagePoolController.Chat(id: "first-session", title: "Plan the next release",
+                                     claude: UsagePoolController.mainKey, servedBy: UsagePoolController.mainKey,
+                                     assigned: nil, choices: [UsagePoolController.mainKey, claude2],
+                                     lastAt: now, passedOver: false),
+            UsagePoolController.Chat(id: "second-session", title: "Refactor the usage monitor", claude: claude2,
+                                     servedBy: claude2, assigned: claude2,
+                                     choices: [UsagePoolController.mainKey, claude2],
+                                     lastAt: now.addingTimeInterval(-60), passedOver: false),
+            UsagePoolController.Chat(id: "third-session", title: "Fix the relay's certificate check",
+                                     claude: UsagePoolController.mainKey, servedBy: UsagePoolController.mainKey,
+                                     assigned: claude2, choices: [UsagePoolController.mainKey, claude2],
+                                     lastAt: now.addingTimeInterval(-120), passedOver: true),
+        ], front: UsagePoolController.mainKey, othersShown: true)
+        .padding(.bottom, 8)
+    }
+    .frame(width: 320)
+    .environment(\.controlSurface, ControlSurface.dropdown), title: "Dropdown picture")
+    let language = Bundle.main.preferredLocalizations.first ?? "en"
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        picture.appearance = NSAppearance(named: appearance)
+        capture(picture, as: "\(language)-dropdown-figures-\(name)", in: directory)
+    }
+    picture.orderOut(nil)
+    let byAccount = hosted(VStack(alignment: .leading, spacing: 0) {
+        UsageRow(entry: one, starting: false, open: {}, start: {}, refresh: {})
+        Divider().padding(.leading, 12)
+        UsageRow(entry: two, starting: false, open: {}, start: {}, refresh: {})
+        Divider().padding(.leading, 12)
+        UsageRow(entry: longNamed, starting: false, open: {}, start: {}, refresh: {})
+        Divider().padding(.leading, 12)
+        UsageRow(entry: unlimited, starting: false, open: {}, start: {}, refresh: {})
+        Divider().padding(.leading, 12)
+        AccountUsageRow(account: lentAccount, starting: false, start: {}, refresh: {})
+    }
+    .frame(width: 320)
+    .environment(\.controlSurface, ControlSurface.dropdown), title: "Dropdown by account")
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        byAccount.appearance = NSAppearance(named: appearance)
+        capture(byAccount, as: "\(language)-dropdown-accounts-\(name)", in: directory)
+    }
+    byAccount.orderOut(nil)
+}
 
 let folded = hosted(ConversationList(chats: [
     UsagePoolController.Chat(id: "first-session", title: "Plan the next release", claude: UsagePoolController.mainKey,
@@ -771,6 +1165,48 @@ check(element("dropdown.conversation.first-session", in: foldedTree) != nil
             == L10n.format("Other conversations · %ld", 1),
       "the conversation in front comes first, and the rest wait behind a count until asked for")
 folded.orderOut(nil)
+
+let waitsUntil = now.addingTimeInterval(UsagePoolController.nextWindow)
+let waiting = hosted(ConversationList(chats: [], front: UsagePoolController.mainKey,
+                                      next: UsagePoolController.NextConversation(
+                                          claude: UsagePoolController.mainKey,
+                                          choices: [UsagePoolController.mainKey, claude2],
+                                          chosen: claude2, until: waitsUntil))
+.frame(width: 320)
+.environment(\.controlSurface, ControlSurface.dropdown), title: "Next conversation check")
+let waitingTree = checkAccessibility(waiting, surface: ControlSurface.dropdown, "the next conversation")
+let nextAccount = element("dropdown.next-conversation.account", in: waitingTree)
+check(nextAccount?.name == L10n.text("Account the next conversation starts on") && nextAccount?.value == "Claude 2"
+        && element("dropdown.next-conversation.cancel", in: waitingTree) != nil,
+      "the next conversation is offered with nothing listed, names the account chosen for it, and can be taken back")
+check(element("dropdown.next-conversation", in: waitingTree)?.value
+        == L10n.format("Until %@", waitsUntil.formatted(date: .omitted, time: .shortened)),
+      "and says until when the choice waits")
+waiting.orderOut(nil)
+
+// The conversations item offers the same for the Claude in front and for the
+// command line, above the list or the word that it is empty.
+let nextItem = hosted(ConversationsView(openMainWindow: { _ in }, chats: [], next: [
+    UsagePoolController.NextConversation(claude: UsagePoolController.mainKey,
+                                         choices: [UsagePoolController.mainKey, claude2],
+                                         chosen: claude2, until: waitsUntil),
+    UsagePoolController.NextConversation(claude: commandLine, choices: [commandLine, UsagePoolController.mainKey],
+                                         chosen: nil, until: nil),
+]).environment(\.controlSurface, ControlSurface.conversations), title: "Conversations item next check")
+let nextItemTree = checkAccessibility(nextItem, surface: ControlSurface.conversations,
+                                      "the next conversation in the conversations item")
+let nextInClaude = "conversations.next-conversation.\(UsagePoolController.mainKey)"
+let nextOnCommandLine = "conversations.next-conversation.\(commandLine)"
+check(element("\(nextInClaude).account", in: nextItemTree)?.value == "Claude 2"
+        && element("\(nextInClaude).cancel", in: nextItemTree) != nil
+        && element(nextInClaude, in: nextItemTree)?.value == L10n.format("in %@", "Claude") + " · "
+            + L10n.format("Until %@", waitsUntil.formatted(date: .omitted, time: .shortened)),
+      "the conversations item offers the next conversation in the Claude in front, with the account chosen and until when")
+check(element("\(nextOnCommandLine).account", in: nextItemTree)?.value == L10n.text("Automatic")
+        && element("\(nextOnCommandLine).cancel", in: nextItemTree) == nil
+        && element("conversations.conversations.empty", in: nextItemTree) != nil,
+      "and on the command line, going by the order until an account is chosen, above the word that nothing is listed")
+nextItem.orderOut(nil)
 
 // Sized by its content, as the Settings scene sizes its window.
 let settingsController = NSHostingController(rootView: SettingsView().environmentObject(Shared.settings))
@@ -793,6 +1229,96 @@ check(["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "manual-
         .allSatisfy { element("settings.\($0)", in: settingsTree) != nil },
       "every switch in Settings can be asked for by name, apart from the dropdown's copy of it")
 settingsWindow.orderOut(nil)
+
+// What a release opens with, as the sheet draws it.
+do {
+    let release = WhatsNew.releases[0]
+    let window = hosted(WhatsNewView(release: release)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.controlSurface, ControlSurface.window), title: "News check")
+    let tree = checkAccessibility(window, surface: ControlSurface.window, "what’s new")
+    check(element("window.whats-new.continue", in: tree)?.name == L10n.text("Continue")
+            && element("window.whats-new.release-notes", in: tree)?.name == L10n.text("All Release Notes"),
+          "what’s new: both buttons can be found and say what they do")
+    check(element("window.whats-new.donate", in: tree)?.name == L10n.text("Donate")
+            && element("window.whats-new.donate", in: tree)?.pressable == true,
+          "what’s new: Donate is there beside them")
+    let said = tree.map { $0.name + "\n" + $0.value }.joined(separator: "\n")
+    check(release.items.allSatisfy { said.contains(L10n.text($0.title)) && said.contains(L10n.text($0.detail)) },
+          "what’s new: every change is read out with its title and what it does")
+    if let content = window.contentView {
+        check(content.fittingSize.height <= 620 && content.fittingSize.width <= 500,
+              "what’s new: the sheet fits a small window in this language (\(content.fittingSize))")
+    }
+    window.orderOut(nil)
+}
+
+do {
+    let window = hosted(DonateView()
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.controlSurface, ControlSurface.window), title: "Donate check")
+    let tree = checkAccessibility(window, surface: ControlSurface.window, "the donation sheet")
+    check(element("window.donate.donate", in: tree)?.pressable == true
+            && element("window.donate.not-now", in: tree)?.name == L10n.text("Not Now"),
+          "the donation sheet: giving and not giving are both a button with a name")
+    check(tree.contains { ($0.name + $0.value).contains("Ko-fi") },
+          "the donation sheet: it says where the money goes")
+    if let content = window.contentView {
+        check(content.fittingSize.height <= 300 && content.fittingSize.width <= 400,
+              "the donation sheet: it is a small sheet in this language (\(content.fittingSize))")
+    }
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(window, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-donate", in: directory)
+    }
+    window.orderOut(nil)
+}
+
+do {
+    let kept = DictationHistory(file: URL(fileURLWithPath: NSTemporaryDirectory())
+        .appending(path: "graft-layout-history-\(UUID().uuidString).json"))
+    kept.add("The quick brown fox jumps over the lazy dog.", keeping: 10)
+    kept.add("A second thing said, long enough to run to another line in the list and show how it wraps there.", keeping: 10)
+    let window = hosted(DictationHistoryView(history: kept, done: {})
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.controlSurface, ControlSurface.window), title: "History check")
+    let tree = checkAccessibility(window, surface: ControlSurface.window, "dictation history")
+    check(["history.0.copy", "history.1.copy", "history.0.remove", "history.clear", "history.done"]
+            .allSatisfy { element("window.\($0)", in: tree)?.pressable == true },
+          "dictation history: each entry can be copied or removed, and all of it cleared, by name")
+    check(tree.contains { ($0.name + $0.value).contains("The quick brown fox") },
+          "dictation history: what was said is read out")
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(window, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-dictation-history", in: directory)
+    }
+    window.orderOut(nil)
+    kept.keep(0)
+}
+
+do {
+    let key = "layout-times"
+    Shared.autoSessions.add(6 * 60, to: key)
+    Shared.autoSessions.add(13 * 60 + 30, to: key)
+    let window = hosted(AutoSessionTimes(key: key, name: "Claude 2")
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.controlSurface, ControlSurface.window), title: "Times check")
+    let tree = checkAccessibility(window, surface: ControlSurface.window, "session times")
+    check(["auto-session-times.360.remove", "auto-session-times.810.remove", "auto-session-times.add"]
+            .allSatisfy { element("window.\($0)", in: tree)?.pressable == true },
+          "session times: each time can be removed and another added, by name")
+    check(element("window.auto-session-times.at", in: tree) != nil,
+          "session times: the time to add has a name")
+    check(element("window.auto-session-times.none", in: tree) == nil,
+          "session times: with times set it no longer says a session starts whenever the last runs out")
+    check((window.contentView?.fittingSize.height ?? 0) <= 320,
+          "session times: two times and the way to add a third fit a popover (\(Int(window.contentView?.fittingSize.height ?? 0)))")
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(window, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-session-times", in: directory)
+    }
+    window.orderOut(nil)
+    Shared.autoSessions.remove(6 * 60, from: key)
+    Shared.autoSessions.remove(13 * 60 + 30, from: key)
+    Shared.autoSessions.set(key, on: false)
+}
 
 // Artifacts, drawn from sample rows: the real list is asked of claude.ai,
 // which a layout check must never reach.
@@ -1360,6 +1886,179 @@ do {
         try? fm.removeItem(at: adopted)
     }
     Shared.store.shortcuts = saved
+}
+
+// MARK: - Twenty Claudes
+
+// Somebody with twenty accounts gets the same window and the same dropdown:
+// lists that scroll where they stand, and nothing pushed off an edge.
+do {
+    let saved = Shared.store.shortcuts
+    let many: [Shortcut] = (2...20).map { number in
+        var one = Shortcut(name: "Claude \(number)", source: .own)
+        one.installedName = one.name
+        return one
+    }
+    Shared.store.shortcuts = many
+    func figures(_ name: String, _ profile: URL, _ id: UUID?, _ index: Int) -> UsageMonitor.Entry {
+        UsageMonitor.Entry(name: name, profile: profile,
+                           usage: Graft.Usage(fiveHour: (index * 7) % 100, week: (index * 13) % 100,
+                                              organization: nil, sampled: taken,
+                                              fiveHourReset: taken.addingTimeInterval(Double(index + 1) * 600),
+                                              weekReset: taken.addingTimeInterval(Double(index + 1) * 7200),
+                                              fable: index % 3 == 0 ? 50 : nil,
+                                              fableReset: taken.addingTimeInterval(4 * 86400)),
+                           isRunning: index % 4 == 0, shortcut: id, isLive: true, plan: "Max", refreshed: taken)
+    }
+    let crowd = [figures("Claude", Graft.mainProfile, nil, 0)]
+        + many.enumerated().map { figures($1.name, $1.profileDir, $1.id, $0 + 1) }
+    Shared.usage.setEntriesForTesting(crowd, accounts: accountFigures)
+
+    let root = ContentView(selection: ContentView.accountsID, artifacts: pageArtifacts, projects: pageProjects)
+        .environmentObject(Shared.store)
+        .environmentObject(Shared.settings)
+        .environmentObject(Shared.usage)
+    let controller = NSHostingController(rootView: root)
+    controller.sizingOptions = []
+    if #available(macOS 14, *) { controller.sceneBridgingOptions = .all }
+    let window = LayoutWindow(contentRect: NSRect(x: 100, y: 100, width: 820, height: 560),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+    window.contentViewController = controller
+    window.setContentSize(NSSize(width: 820, height: 560))
+    window.title = "Claude Graft"
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    window.orderBack(nil)
+    settle()
+    Shared.usage.setEntriesForTesting(crowd, accounts: accountFigures)
+    settle()
+    let hosting = controller.view
+    hosting.layoutSubtreeIfNeeded()
+    let place = "twenty Claudes, the accounts page"
+    let tree = checkAccessibility(window, surface: ControlSurface.window, place)
+    let switches = tree.filter { $0.identifier.hasSuffix(".auto-session") }
+    let moves = tree.filter { $0.identifier.hasSuffix(".order.move") }
+    check(switches.count == 21 && moves.count == 21,
+          "\(place): each of them and the account signed in has its Auto-start and its place (\(switches.count), \(moves.count))")
+    let clocks = tree.filter { $0.identifier.hasSuffix(".auto-session-times") }
+    check(clocks.count == 21 && clocks.allSatisfy(\.pressable),
+          "\(place): and each has its times beside its switch (\(clocks.count))")
+    let names = tree.filter { $0.identifier.hasSuffix(".order.name") }
+    check(names.count == 21 && names.allSatisfy { $0.frame.width >= 40 },
+          "\(place): every one is still named in its row")
+    let frame = tree.first { $0.role == kAXWindowRole }?.frame ?? .zero
+    let controls = tree.filter { controlRoles.contains($0.role) && $0.identifier.hasPrefix("window.") && $0.frame.width > 0 }
+    check(!frame.isEmpty && controls.allSatisfy { $0.frame.minX >= frame.minX - 1 && $0.frame.maxX <= frame.maxX + 1 },
+          "\(place): no control is pushed off the side of the window")
+    let views = descendants(hosting)
+    let split = views.compactMap { $0 as? NSSplitView }.first!
+    let splitBounds = hosting.convert(split.bounds, from: split)
+    check(splitBounds.minX >= -1 && splitBounds.maxX <= hosting.bounds.maxX + 1,
+          "\(place): the page keeps to the window's width")
+    let sidebarList = split.arrangedSubviews.first.map(descendants)?.compactMap { $0 as? NSOutlineView }.first
+    check(sidebarList.map { $0.numberOfRows <= 13 } == true,
+          "\(place): twenty Claudes take the one row in the sidebar that one does")
+    let foot = NSHostingController(rootView: ClaudeUpdateStatus(stacked: true))
+        .sizeThatFits(in: CGSize(width: 220, height: 1000)).height
+    if let scroll = sidebarList?.enclosingScrollView {
+        let list = hosting.convert(scroll.bounds, from: scroll)
+        check(list.maxY <= hosting.bounds.maxY - foot + 1 && (scroll.documentView?.frame.height ?? 0) <= list.height + 1,
+              "\(place): the sidebar ends above its foot and has nothing to scroll")
+    }
+    for name in ["support", "source", "claude-update.check"] {
+        let rect = element("window.\(name)", in: tree)?.frame ?? .zero
+        check(!rect.isEmpty && frame.contains(rect), "\(place): the sidebar's \(name) is still in the window")
+    }
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(window, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-accounts-twenty", in: directory)
+    }
+    window.orderOut(nil)
+
+    // Ten is what people run: all of them in view at once, in the default window.
+    Shared.store.shortcuts = Array(many.prefix(9))
+    let listed = NSHostingController(rootView: ContentView(selection: ContentView.mainProfileID,
+                                                           artifacts: pageArtifacts, projects: pageProjects,
+                                                           listsClaudes: true)
+        .environmentObject(Shared.store)
+        .environmentObject(Shared.settings)
+        .environmentObject(Shared.usage))
+    listed.sizingOptions = []
+    if #available(macOS 14, *) { listed.sceneBridgingOptions = .all }
+    let ten = LayoutWindow(contentRect: NSRect(x: 100, y: 100, width: 820, height: 560),
+                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                           backing: .buffered, defer: false)
+    ten.contentViewController = listed
+    ten.setContentSize(NSSize(width: 820, height: 560))
+    ten.title = "Claude Graft"
+    ten.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    ten.orderBack(nil)
+    settle()
+    listed.view.layoutSubtreeIfNeeded()
+    let tenTree = checkAccessibility(ten, surface: ControlSurface.window, "ten Claudes")
+    let rows = tenTree.filter {
+        $0.identifier.hasPrefix("window.sidebar.") && !$0.identifier.hasSuffix(".back")
+            && !$0.identifier.hasSuffix(".new-shortcut")
+    }
+    check(rows.count == 10, "ten Claudes: each has a row in the list the Claudes row opens (\(rows.count))")
+    let tenFrame = tenTree.first { $0.role == kAXWindowRole }?.frame ?? .zero
+    check(rows.allSatisfy { tenFrame.contains($0.frame) && $0.frame.height <= 24 },
+          "ten Claudes: every one is in the window, on a line of its own")
+    if let list = descendants(listed.view).compactMap({ $0 as? NSOutlineView }).first,
+       let scroll = list.enclosingScrollView {
+        let last = list.rect(ofRow: list.numberOfRows - 1).maxY
+        check(last <= room(in: scroll) + 1,
+              "ten Claudes: the list ends above the foot without scrolling (\(Int(last - room(in: scroll))) points over)")
+    }
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(ten, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-claudes-ten", in: directory)
+    }
+    ten.orderOut(nil)
+
+    // Twenty do not fit, so the list scrolls, above the foot and never under it.
+    Shared.store.shortcuts = many
+    settle()
+    ten.orderBack(nil)
+    settle()
+    listed.view.layoutSubtreeIfNeeded()
+    if let list = descendants(listed.view).compactMap({ $0 as? NSOutlineView }).first,
+       let scroll = list.enclosingScrollView {
+        let foot = NSHostingController(rootView: ClaudeUpdateStatus(stacked: true))
+            .sizeThatFits(in: CGSize(width: 220, height: 1000)).height
+        let shown = listed.view.convert(scroll.bounds, from: scroll)
+        check(list.numberOfRows >= 22, "twenty Claudes: each has a row in the list of Claudes (\(list.numberOfRows))")
+        check(shown.maxY <= listed.view.bounds.maxY - foot + 1
+                && list.rect(ofRow: list.numberOfRows - 1).maxY > room(in: scroll),
+              "twenty Claudes: the list scrolls above its foot rather than running under it or cutting any off")
+    }
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(ten, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-claudes-twenty", in: directory)
+    }
+    ten.orderOut(nil)
+
+    let menu = hosted(MenuBarContent(openMainWindow: {}, maxHeight: 700)
+        .environmentObject(Shared.store)
+        .environmentObject(Shared.settings)
+        .environmentObject(Shared.usage), title: "Twenty accounts dropdown")
+    // Opening the dropdown starts a pass, which in here finds no login.
+    for _ in 0..<6 {
+        settle()
+        if Shared.usage.entries.count == crowd.count, Shared.usage.entries.allSatisfy({ $0.usage != nil }) { break }
+        Shared.usage.setEntriesForTesting(crowd, accounts: accountFigures)
+    }
+    settle()
+    let height = menu.contentView?.fittingSize.height ?? 0
+    check(height > 300 && height <= 700, "the dropdown with twenty Claudes stays within the screen (\(Int(height)))")
+    let menuTree = checkAccessibility(menu, surface: ControlSurface.dropdown, "the dropdown with twenty Claudes")
+    check(element("dropdown.quit", in: menuTree) != nil && element("dropdown.open-at-login", in: menuTree) != nil,
+          "and its switches and Quit are still under the list")
+    check(menuTree.filter { $0.identifier.hasSuffix(".auto-session") }.count == 21,
+          "with an Auto-start for every account in it")
+    if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
+        capture(menu, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-dropdown-twenty", in: directory)
+    }
+    menu.orderOut(nil)
+    Shared.store.shortcuts = saved
+    Shared.usage.setEntriesForTesting(pageFigures, accounts: accountFigures)
 }
 
 print("\(checks - failures)/\(checks) layout checks passed (\(Bundle.main.preferredLocalizations.joined(separator: ",")))")
