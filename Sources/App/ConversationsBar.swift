@@ -243,11 +243,13 @@ private struct SourcePicker: View {
             ForEach(ConversationSource.allCases) { option in
                 let count = counts[option] ?? 0
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { source = option }
+                    source = option
                 } label: {
+                    // One weight for every tab: a bolder chosen one is wider,
+                    // and its centred label and count jumped on each switch.
                     HStack(spacing: 5) {
                         Text(option.title)
-                            .fontWeight(source == option ? .semibold : .regular)
+                            .foregroundStyle(source == option ? .primary : .secondary)
                         Text(verbatim: "\(count)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -273,6 +275,8 @@ private struct SourcePicker: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+        // Only the highlight slides; the list below changes at once.
+        .animation(.easeOut(duration: 0.18), value: source)
     }
 }
 
