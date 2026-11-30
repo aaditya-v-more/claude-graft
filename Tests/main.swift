@@ -187,6 +187,19 @@ do {
     catch { alsoReserved = true }
     check(alsoReserved, "the name Claude Graft is reserved too")
 
+    do {
+        _ = try Installer.install(Shortcut(name: "cLaUdE gRaFt"), sourceDir: nil)
+        check(false, "a reserved application name is refused in any letter case")
+    } catch Installer.InstallError.reservedName {
+        check(true, "a reserved application name is refused in any letter case")
+    } catch { check(false, "a reserved name was refused for the wrong reason") }
+    do {
+        _ = try Installer.install(Shortcut(name: "Work/Personal"), sourceDir: nil)
+        check(false, "a shortcut name must be a single filename")
+    } catch Installer.InstallError.invalidName {
+        check(true, "a shortcut name must be a single filename")
+    } catch { check(false, "a name containing a folder was refused for the wrong reason") }
+
     try? fm.removeItem(at: claude)
     try? fm.removeItem(at: other)
 }
@@ -4824,6 +4837,24 @@ do {
           "a pass that could not read one side does nothing at all")
     check(((try? fm.contentsOfDirectory(atPath: srcOrg.path)) ?? []).count == before,
           "so the side it could read is left exactly as it was")
+
+    let record = ownOrg.appending(path: "local_three.json")
+    let peer = srcOrg.appending(path: "local_three.json")
+    let original = try! Data(contentsOf: peer)
+    try! fm.removeItem(at: record)
+    try! fm.createSymbolicLink(at: record, withDestinationURL: ownOrg.appending(path: "missing"))
+    Graft.mirrorChatFolders(ownOrg, srcOrg)
+    check((try? Data(contentsOf: peer)) == original && Graft.isSymlink(record),
+          "a record that was listed but could not be read leaves its peer intact")
+    try! fm.removeItem(at: record)
+    Graft.mirrorChatFolders(ownOrg, srcOrg)
+    check(!Graft.exists(peer), "once that name disappears its deletion still carries across")
+
+    try! fm.removeItem(at: ownOrg)
+    try! fm.createSymbolicLink(at: ownOrg, withDestinationURL: srcOrg)
+    Graft.ungraft(borrower)
+    check(Graft.exists(srcOrg.appending(path: "local_one.json")),
+          "ending a mirror whose folder now links to the lender leaves the lender's chats in place")
 }
 
 do {
@@ -7084,6 +7115,10 @@ do {
     var broken = ChunkedFraming()
     var ignored: Data?
     check((try? broken.consume(Data("zz\r\n".utf8), collecting: &ignored)) == nil, "a chunk size that is not hex is refused")
+    var longLine = ChunkedFraming()
+    let extensionLine = Data(("0;" + String(repeating: "a", count: 16384) + "\r\n").utf8)
+    check((try? longLine.consume(extensionLine, collecting: &ignored)) == nil,
+          "a chunk line has the same size limit when it arrives in one read")
 
     let member = PoolMember(id: "main", name: "Claude", identify: [UsagePool.digest("token")], token: "token",
                             limits: percent)
@@ -8913,6 +8948,8 @@ do {
                                                                   org: "org-b2"))
     check(same.accounts.map(\.id) == [first.id, second.id] && same.accounts.last?.org == "org-b2" && same.retired.isEmpty,
           "signing in again to an account as itself keeps its store and its place")
+    check(crossed.moved && same.moved && !added.moved,
+          "a store changing account or organization drops its earlier lists")
 
     if let inTwo {
         let store = UUID()
@@ -9476,7 +9513,7 @@ do {
             && !views.contains("Timer") && !views.contains("onReceive"),
           "projects and searches are asked for when a person asks, never on a timer")
     check(!center.contains("throw ClaudeWebSession.Failure.signedOut\n        } catch {\n            return (found, false)")
-            && center.contains("let code = await codeSessions(id, org: org, session: session)"),
+            && center.contains("let code = await codeSessions(id, org: org, session: session, generation: generation)"),
           "an account whose Code session list is refused still has its chats searched, and is not signed out for it")
     check(center.contains("let local = await localSessions(readSince: code.read)")
             && center.contains("organization: org, remote: code.sessions, complete: code.complete")
@@ -9539,7 +9576,7 @@ do {
     check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(account: id, at: Date(), moved: true)").count == 2
             && center.contains("if moved {\n"),
           "an account moved to another organization is announced as moved, and its projects and results are asked for again")
-    check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(account: id, at: Date())").count == 2
+    check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(account: id, at: Date(), moved: change.moved)").count == 2
             && source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(").count == 3
             && source("ArtifactCenter.swift").contains("ArtifactAccounts.signedIn(accounts, store: id, as: identity)")
             && source("ArtifactCenter.swift").contains("for earlier in change.retired { retire(earlier) }"),
@@ -9650,12 +9687,15 @@ do {
           "and the borrower's half becomes a chat of its own, titled with its Claude's name")
     check([name, other].allSatisfy { chatRecord(ownOrg, $0)["titleSource"] as? String == "user" },
           "both titles are kept as given rather than giving way to Claude's next guess")
-    check(Graft.mirrorChatFolders(ownOrg, srcOrg) == 0, "after which a pass has nothing to carry")
     editChatRecord(ownOrg, other) { $0["lastFocusedAt"] = 5000 }
     editChatRecord(srcOrg, other) { $0["isArchived"] = true }
     Graft.mirrorChatFolders(ownOrg, srcOrg)
+    check([srcOrg, ownOrg].allSatisfy {
+        chatRecord($0, other)["lastFocusedAt"] as? Int == 5000 && chatRecord($0, other)["isArchived"] as? Bool == true
+    }, "edits made on both sides immediately after a split survive the next pass")
     check(chats(ownOrg).count == 2 && chatRecord(srcOrg, other)["title"] as? String == "Plan the trip (\(ownName))",
           "and a half shown on one side and archived on the other stays one chat, its title marked once")
+    check(Graft.mirrorChatFolders(ownOrg, srcOrg) == 0, "after which a pass has nothing to carry")
     check(Graft.claudeName(of: Graft.mainProfile) == "Claude" && Graft.claudeName(of: borrower) == "Claude-Split",
           "Claude's own profile is called Claude, and a profile with no shortcut by its folder")
     for profile in [source, borrower] { try? fm.removeItem(at: profile) }
@@ -10281,7 +10321,9 @@ do {
     check(parts[4].components(separatedBy: "DictationMicrophone.askPermission").count == 3
             && parts[4].contains("if NSApp.isActive { DictationMicrophone.askPermission"),
           "the microphone is asked for from the switch or with Graft in front, never from a press of the key")
-    check(parts[4].contains("app != NSWorkspace.shared.frontmostApplication?.processIdentifier"),
+    check(parts[4].contains("app != NSWorkspace.shared.frontmostApplication?.processIdentifier")
+            && parts[3].contains("frontmostApplication?.processIdentifier == app, !keyboardIsGuarded")
+            && parts[3].contains("event.postToPid(app)"),
           "words written down after the person moved to another app are not typed into it")
     check(parts[3].contains("event.flags = []") && !parts[3].contains("NSPasteboard.general.string("),
           "typed words carry no held modifier, and the clipboard is never read")
@@ -10399,6 +10441,18 @@ do {
     again.refresh()
     check(byKey(again.answers())["msg_e"] == nil && byKey(again.answers())["msg_b"] != nil,
           "a deleted transcript takes its answers with it, and leaves the ones another holds")
+
+    let rewritten = project.appending(path: "rewritten.jsonl")
+    let earlier = answer("msg_old", request: "request", output: 14) + "\n"
+    let later = earlier.replacingOccurrences(of: "msg_old", with: "msg_new")
+    try! earlier.write(to: rewritten, atomically: false, encoding: .utf8)
+    again.refresh()
+    try! later.write(to: rewritten, atomically: false, encoding: .utf8)
+    try! fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: rewritten.path)
+    again.refresh()
+    let rewrittenKeys = again.answers().filter { $0.session == "rewritten" }.map(\.entry.key)
+    check(rewrittenKeys == [TokenTranscript.hash("msg_new:request")],
+          "a transcript rewritten at the same size replaces the answers from the previous reading")
 
     check(TokenPricing.canonical("claude-haiku-4-5-20251001") == "haiku-4-5"
             && TokenPricing.canonical("us.anthropic.claude-sonnet-4-5-20250929-v1:0") == "sonnet-4-5"

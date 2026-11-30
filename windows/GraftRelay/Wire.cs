@@ -75,10 +75,11 @@ public sealed class Wire : IAsyncDisposable
         {
             if (HttpHead.LengthIn(Buffer) is int length)
             {
+                if (length > limit) throw new RelayException("head too large");
                 var raw = Take(length);
                 return HttpHead.Parse(raw) is { } head ? (head, raw) : throw new RelayException("malformed head");
             }
-            if (Buffered > limit) throw new RelayException("head too large");
+            if (Buffered >= limit) throw new RelayException("head too large");
             if (!await Fill())
             {
                 if (Buffered == 0) return null;
@@ -103,8 +104,8 @@ public sealed class Wire : IAsyncDisposable
                 while (true)
                 {
                     if (Buffered > 0) Take(chunked.Consume(Buffer, body));
-                    if (chunked.IsDone) return body.ToArray();
                     if (body.Count > limit) throw new TooLarge();
+                    if (chunked.IsDone) return body.ToArray();
                     if (!await Fill()) throw new RelayException("truncated body");
                 }
             case HttpBody.UntilClose:

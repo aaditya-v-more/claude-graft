@@ -297,8 +297,6 @@ try:
 
     relay.terminate()
     relay.wait(timeout=10)
-    # The add-on trusts what the relay said for five seconds.
-    time.sleep(5.5)
     before = len(seen)
     send({"type": "prompt", "message": "Reply with the word direct."})
     end = time.time() + 30

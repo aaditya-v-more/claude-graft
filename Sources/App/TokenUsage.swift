@@ -223,12 +223,16 @@ final class TokenLedger {
                   let size = values.fileSize else { continue }
             let path = url.path
             let modified = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+            let created = values.creationDate?.timeIntervalSince1970
             seen.insert(path)
-            if let old = files[path], old.size == Int64(size), old.modified == modified { continue }
-            // Transcripts only grow. One that shrank was written again from the start.
-            var file = files[path].flatMap { $0.read <= Int64(size) ? $0 : nil }
+            let old = files[path].flatMap { file in
+                created == nil || file.created == created ? file : nil
+            }
+            if let old, old.size == Int64(size), old.modified == modified { continue }
+            // Only a growing transcript can resume at its old line boundary.
+            var file = old.flatMap { $0.size < Int64(size) ? $0 : nil }
                 ?? File(size: 0, modified: 0, read: 0,
-                        created: values.creationDate?.timeIntervalSince1970 ?? modified,
+                        created: created ?? modified,
                         session: Self.session(of: url), entries: [])
             guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { continue }
             let found = TokenTranscript.read(data, from: Int(file.read))
@@ -239,7 +243,7 @@ final class TokenLedger {
             files[path] = file
             changed = true
         }
-        if files.count != seen.count {
+        if !seen.isSuperset(of: files.keys) {
             files = files.filter { seen.contains($0.key) }
             changed = true
         }
@@ -315,7 +319,8 @@ final class TokenLedger {
               let stored = try? JSONDecoder().decode(Stored.self, from: data),
               stored.version == Stored.version else { return }
         holders = stored.holders ?? [:]
-        files = stored.files.mapValues { file -> File in
+        files = stored.files.compactMapValues { file -> File? in
+            guard file.read >= 0, file.read <= file.size else { return nil }
             let entries = file.rows.compactMap { row -> TokenEntry? in
                 guard row.count == 10, row[2] >= 0, Int(row[2]) < file.models.count,
                       row[9] < file.entrypoints.count else { return nil }

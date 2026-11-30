@@ -82,11 +82,14 @@ enum DictationTyping {
     }
 
     /// Blocking; call it off the main thread.
-    static func type(_ text: String) -> Bool {
-        guard isTrusted, !keyboardIsGuarded,
+    static func type(_ text: String, into app: pid_t?) -> Bool {
+        guard let app, isTrusted,
               let source = CGEventSource(stateID: .combinedSessionState)
         else { return false }
         for stroke in DictationText.strokes(text) {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app, !keyboardIsGuarded else {
+                return false
+            }
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
                 else { return false }
@@ -96,7 +99,7 @@ enum DictationTyping {
                 stroke.withUnsafeBufferPointer {
                     event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
                 }
-                event.post(tap: .cgAnnotatedSessionEventTap)
+                event.postToPid(app)
             }
             // Apps that take their keys one event loop turn at a time drop
             // what arrives faster than they turn.

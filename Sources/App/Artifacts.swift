@@ -73,7 +73,7 @@ enum ArtifactAccounts {
     /// this store as some other account goes too: the sign-in it had is the
     /// one this replaced.
     static func signedIn(_ accounts: [ArtifactAccount], store id: UUID,
-                         as identity: ArtifactAPI.Identity) -> (accounts: [ArtifactAccount], retired: [UUID]) {
+                         as identity: ArtifactAPI.Identity) -> (accounts: [ArtifactAccount], retired: [UUID], moved: Bool) {
         let earlier = accounts.first { $0.accountUuid == identity.accountUuid }?.org
         let record = ArtifactAccount(id: id, email: identity.email, accountUuid: identity.accountUuid,
                                      org: organization(chosen: earlier, among: identity),
@@ -87,7 +87,10 @@ enum ArtifactAccounts {
         } else {
             list.append(record)
         }
-        return (list, retired)
+        let moved = accounts.first { $0.id == id }.map {
+            $0.accountUuid != record.accountUuid || $0.org != record.org
+        } ?? false
+        return (list, retired, moved)
     }
 
     /// A choice made earlier holds for as long as the account still belongs

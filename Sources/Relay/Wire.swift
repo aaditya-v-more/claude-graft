@@ -107,11 +107,12 @@ final class Wire: @unchecked Sendable {
     func readHead(limit: Int) async throws -> (head: HTTPHead, raw: Data)? {
         while true {
             if let length = HTTPHead.length(in: buffer) {
+                guard length <= limit else { throw RelayError.tooLarge }
                 let raw = take(length)
                 guard let head = HTTPHead.parse(raw) else { throw RelayError.malformed }
                 return (head, raw)
             }
-            guard buffer.count <= limit else { throw RelayError.tooLarge }
+            guard buffer.count < limit else { throw RelayError.tooLarge }
             guard try await fill() else {
                 if buffer.isEmpty { return nil }
                 throw RelayError.truncated
@@ -135,8 +136,8 @@ final class Wire: @unchecked Sendable {
             var body: Data? = Data()
             while true {
                 if !buffer.isEmpty { _ = take(try framing.consume(buffer, collecting: &body)) }
-                if framing.isDone { return body ?? Data() }
                 guard (body?.count ?? 0) <= limit else { throw RelayError.tooLarge }
+                if framing.isDone { return body ?? Data() }
                 guard try await fill() else { throw RelayError.truncated }
             }
         case .untilClose:

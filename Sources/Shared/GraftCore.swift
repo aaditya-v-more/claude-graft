@@ -2455,6 +2455,9 @@ enum Graft {
         let recordsAsLoaded = loadRecordBaselines(for: key)
         var records = recordsAsLoaded
         var moved = 0
+        let hereNames = Set(oneNames.filter(isMirrored))
+        let thereNames = Set(otherNames.filter(isMirrored))
+        let names = hereNames.union(thereNames)
 
         // A side holding none of the names the baseline describes, while the
         // other still holds them, has not had its sidebar cleared one chat at a
@@ -2468,10 +2471,12 @@ enum Graft {
         // the emptied side is filled again rather than the full one emptied.
         if !baseline.isEmpty {
             let described = Set(baseline.keys)
-            let hereHasNone = Set(oneNames.filter(isMirrored)).isDisjoint(with: described)
-            let thereHasNone = Set(otherNames.filter(isMirrored)).isDisjoint(with: described)
+            let hereHasNone = hereNames.isDisjoint(with: described)
+            let thereHasNone = thereNames.isDisjoint(with: described)
             if hereHasNone != thereHasNone { baseline = [:]; records = [:] }
         }
+        // Forget names gone from both folders before a split can add a new name.
+        baseline = baseline.filter { names.contains($0.key) }
 
         func read(_ folder: URL, _ name: String) -> (data: Data, digest: String)? {
             guard let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
@@ -2625,9 +2630,11 @@ enum Graft {
             if landed { settle(name, settled, known: nil) }
         }
 
-        let names = Set(oneNames.filter(isMirrored)).union(otherNames.filter(isMirrored))
         func mirrorName(_ name: String) {
             let here = read(one, name), there = read(other, name)
+            // A listed entry that failed to read is not a deletion.
+            guard here != nil || !hereNames.contains(name),
+                  there != nil || !thereNames.contains(name) else { return }
             // Fields taken from this baseline and no other.
             let known = records[name].flatMap { $0.digest == baseline[name] ? $0 : nil }
             if known == nil { records.removeValue(forKey: name) }
@@ -2689,12 +2696,8 @@ enum Graft {
         // Every record is read whole; a pool per name lets each go before the next.
         for name in names.sorted() { autoreleasepool { mirrorName(name) } }
 
-        // A name neither side holds any more is never visited by the loop
-        // above, so its entry sat in the baseline for good — growing the state
-        // file, and standing ready to read the name coming back on one side
-        // alone as a deletion to carry across.
-        state.pairs[key] = baseline.filter { names.contains($0.key) }
-        records = records.filter { names.contains($0.key) && baseline[$0.key] == $0.value.digest }
+        state.pairs[key] = baseline
+        records = records.filter { baseline[$0.key] == $0.value.digest }
         // The file holds every pair, and a pass that moved nothing rewrote all
         // of it, once for each pair, every time Graft squared up.
         if state.pairs[key] != stored { saveMirrorState(state) }
@@ -3220,6 +3223,9 @@ enum Graft {
     /// on both sides too, and the byte test alone would hand this profile's
     /// own history to the one it borrowed from and keep nothing back.
     private static func handBack(_ mine: URL, to theirs: URL) -> Int {
+        let profilePath = profile(ofChatFolder: mine).resolvingSymlinksInPath().path + "/"
+        guard mine.resolvingSymlinksInPath().path.hasPrefix(profilePath),
+              !samePath(mine, theirs) else { return 0 }
         mirrorChatFolders(mine, theirs)
         let store = mine.deletingLastPathComponent().deletingLastPathComponent()
         let own = stashedCounterpart(of: mine, store: store)

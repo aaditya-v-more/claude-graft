@@ -37,6 +37,11 @@ enum Installer {
     /// Names that belong to Claude itself and must never be written over.
     static let reservedNames = ["Claude", "Claude Graft"]
 
+    private static func isBundleName(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !name.contains("/") && name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     /// True only for a bundle this app built. Every destructive step checks it,
     /// so an unrelated application that happens to share a name is left alone.
     static func isGraftBundle(_ url: URL) -> Bool {
@@ -123,7 +128,7 @@ enum Installer {
     private static func names(of shortcut: Shortcut) -> [String] {
         var names = [shortcut.name]
         if let installed = shortcut.installedName, installed != shortcut.name { names.append(installed) }
-        return names.filter { !$0.isEmpty }
+        return names.filter(isBundleName)
     }
 
     /// The profile a bundle's `graft.json` opens, or nil without a readable one.
@@ -141,6 +146,7 @@ enum Installer {
 
     enum InstallError: LocalizedError {
         case missingLauncher
+        case invalidName
         case reservedName(String)
         case nameTaken(String)
         case badFolder(String)
@@ -155,6 +161,8 @@ enum Installer {
             switch self {
             case .missingLauncher:
                 return L10n.text("This copy of Claude Graft is missing its launcher binary.")
+            case .invalidName:
+                return L10n.text("Enter a shortcut name that can be used as a filename.")
             case .reservedName(let name):
                 return L10n.format("“%@” is the name of Claude itself. Pick something else.", name)
             case .nameTaken(let path):
@@ -188,7 +196,8 @@ enum Installer {
             throw InstallError.missingLauncher
         }
 
-        guard !reservedNames.contains(shortcut.name) else {
+        guard isBundleName(shortcut.name) else { throw InstallError.invalidName }
+        guard !reservedNames.contains(where: { Graft.isNamed(shortcut.name, $0) }) else {
             throw InstallError.reservedName(shortcut.name)
         }
 

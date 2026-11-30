@@ -116,6 +116,7 @@
 "The Claude you installed, launched the ordinary way. Graft does not create or modify it — shortcuts borrow from it, and it can never be renamed, re-pointed or deleted from here." = "The Claude you installed, launched the ordinary way. Graft does not create or modify it — shortcuts borrow from it, and it can never be renamed, re-pointed or deleted from here.";
 "The menu bar item keeps reporting usage after this window is closed. Quit it from the menu bar itself." = "The menu bar item keeps reporting usage after this window is closed. Quit it from the menu bar itself.";
 "The name is what the installed shortcut app is called. The profile folder is where this account's login, chats and settings are kept, inside ~/Library/Application Support.\n\nNaming an existing folder adopts that profile instead of starting an empty one." = "The name is what the installed shortcut app is called. The profile folder is where this account's login, chats and settings are kept, inside ~/Library/Application Support.\n\nNaming an existing folder adopts that profile instead of starting an empty one.";
+"Enter a shortcut name that can be used as a filename." = "Enter a shortcut name that can be used as a filename.";
 "The profile folder must be a single folder name, not a path." = "The profile folder must be a single folder name, not a path.";
 "The profile folder needs a name." = "The profile folder needs a name.";
 "The profile folder was kept: another shortcut still uses it." = "The profile folder was kept: another shortcut still uses it.";

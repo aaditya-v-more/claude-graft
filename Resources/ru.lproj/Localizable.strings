@@ -116,6 +116,7 @@
 "The Claude you installed, launched the ordinary way. Graft does not create or modify it — shortcuts borrow from it, and it can never be renamed, re-pointed or deleted from here." = "Установленный вами Claude, запущенный обычным способом. Graft не создаёт и не изменяет его: ярлыки могут использовать его данные, но здесь нельзя переименовать, перенастроить или удалить этот профиль.";
 "The menu bar item keeps reporting usage after this window is closed. Quit it from the menu bar itself." = "После закрытия этого окна элемент строки меню продолжает показывать данные об использовании. Завершите приложение через само меню.";
 "The name is what the installed shortcut app is called. The profile folder is where this account's login, chats and settings are kept, inside ~/Library/Application Support.\n\nNaming an existing folder adopts that profile instead of starting an empty one." = "Это имя получает установленное приложение-ярлык. В папке профиля внутри ~/Library/Application Support хранятся данные входа, чаты и настройки этой учётной записи.\n\nЕсли указать существующую папку, будет подключён её профиль вместо создания пустого.";
+"Enter a shortcut name that can be used as a filename." = "Введите имя ярлыка, которое можно использовать как имя файла.";
 "The profile folder must be a single folder name, not a path." = "Укажите одно имя папки профиля, а не путь.";
 "The profile folder needs a name." = "Укажите имя папки профиля.";
 "The profile folder was kept: another shortcut still uses it." = "Папка профиля сохранена: её всё ещё использует другой ярлык.";

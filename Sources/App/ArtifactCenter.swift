@@ -500,16 +500,17 @@ final class ArtifactCenter: ObservableObject {
     private func signedIn(_ id: UUID, _ identity: ArtifactAPI.Identity) {
         signIn = nil
         let identity = ArtifactAccounts.starting(identity, among: claudes)
-        let wasAnother = account(id).map { $0.accountUuid != identity.accountUuid } ?? false
         let change = ArtifactAccounts.signedIn(accounts, store: id, as: identity)
         accounts = change.accounts
         saveAccounts()
         for earlier in change.retired { retire(earlier) }
-        if wasAnother { lists[id] = nil }
+        if change.moved { lists[id] = nil }
+        artifacts = ArtifactAPI.merge(accounts.compactMap { lists[$0.id] })
         if !change.retired.isEmpty { status = L10n.format("Signed in to %@ again", identity.email) }
         sessions[id]?.reset()
+        loadGenerations[id, default: 0] += 1
         Task { await load(id, again: true) }
-        lastSignIn = SignIn(account: id, at: Date())
+        lastSignIn = SignIn(account: id, at: Date(), moved: change.moved)
     }
 
     /// From the account's own menu. Every pane asks again, as after a
@@ -521,6 +522,7 @@ final class ArtifactCenter: ObservableObject {
         lists[id] = nil
         artifacts = ArtifactAPI.merge(accounts.compactMap { lists[$0.id] })
         guard !offline else { return }
+        loadGenerations[id, default: 0] += 1
         Task { await load(id, again: true) }
         lastSignIn = SignIn(account: id, at: Date(), moved: true)
     }
@@ -577,17 +579,19 @@ final class ArtifactCenter: ObservableObject {
     /// The organization an account's chats, projects and artifacts live
     /// under, asked of claude.ai the first time and kept after that.
     func organization(of id: UUID) async throws -> String {
-        var account = account(id) ?? ArtifactAccount(id: id)
+        guard var account = account(id) else { throw ClaudeWebSession.Failure.signedOut }
         if account.org == nil || account.email == nil || account.organizations == nil {
             let identity = ArtifactAccounts.starting(try await session(id).identity(), among: claudes)
+            guard let index = accounts.firstIndex(where: { $0.id == id }) else {
+                throw ClaudeWebSession.Failure.signedOut
+            }
+            if accounts[index] != account, let org = accounts[index].org { return org }
             account.email = identity.email
             account.accountUuid = identity.accountUuid
             account.org = ArtifactAccounts.organization(chosen: account.org, among: identity)
             account.organizations = identity.organizations
-            if let index = accounts.firstIndex(where: { $0.id == id }) {
-                accounts[index] = account
-                saveAccounts()
-            }
+            accounts[index] = account
+            saveAccounts()
         }
         guard let org = account.org else { throw ClaudeWebSession.Failure.unreadable }
         return org
