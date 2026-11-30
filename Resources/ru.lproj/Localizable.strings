@@ -290,6 +290,7 @@
 "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again." = "Этой учётной записью этот Claude уже пользуется, так что ей нечего добавить. Смените учётную запись в браузере и попробуйте снова.";
 "Nothing came back from the browser, so the sign-in was abandoned." = "Браузер ничего не вернул, поэтому вход прерван.";
 "Graft could not listen for the browser's answer on this Mac." = "Graft не смог принять ответ браузера на этом Mac.";
+"Graft could not lock the shared chat data. Try again in a moment." = "Graft не удалось заблокировать общие данные чатов. Повторите попытку чуть позже.";
 "The sign-in was not completed: %@" = "Вход не завершён: %@";
 "The sign-in was not completed." = "Вход не завершён.";
 "Anthropic did not accept the sign-in: %@" = "Anthropic не принял вход: %@";

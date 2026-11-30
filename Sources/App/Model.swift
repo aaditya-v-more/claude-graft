@@ -195,7 +195,8 @@ final class ShortcutStore: ObservableObject {
     @discardableResult
     func delete(_ id: UUID, deletingProfile: Bool = false) -> String? {
         guard let shortcut = shortcut(id) else { return nil }
-        Installer.uninstall(shortcut, among: shortcuts)
+        guard Graft.enterStateLock() else { return Graft.StateLockError.unavailable.localizedDescription }
+        defer { Graft.leaveStateLock() }
 
         // As the disk compares them, which ignores case: `Claude-Work` and
         // `claude-work` are one profile, and deleting either one's would take
@@ -206,21 +207,24 @@ final class ShortcutStore: ObservableObject {
         }
 
         var problem: String?
+        let invalidFolder = Graft.validateFolder(shortcut.folder)
         if deletingProfile {
             if sharedWithAnother {
                 problem = L10n.text("The profile folder was kept: another shortcut still uses it.")
             } else {
+                if let invalidFolder { return invalidFolder }
                 do { try Graft.deleteProfile(shortcut.profileDir) }
-                catch { problem = error.localizedDescription }
+                catch { return error.localizedDescription }
             }
         }
 
+        Installer.uninstall(shortcut, among: shortcuts)
         // Nothing runs this shortcut's launcher again, so nothing is left to
         // undo its mirroring for it, and a pair outliving the shortcut that
         // made it goes on syncing whenever any other profile opens. The copies
         // stay — they are chats, and the person kept the folder — but the two
         // folders stop being squared up against each other.
-        if !sharedWithAnother {
+        if !sharedWithAnother, invalidFolder == nil {
             Graft.forgetMirrors(of: shortcut.profileDir)
         }
         shortcuts.removeAll { $0.id == id }

@@ -209,9 +209,15 @@ struct ContentView: View {
             problem = refusal
             return
         }
+        let message = store.delete(pendingDeletion, deletingProfile: alsoProfile)
+        guard store.shortcut(pendingDeletion) == nil else {
+            problemTitle = L10n.text("Nothing was deleted")
+            problem = message
+            return
+        }
         if selection == pendingDeletion { selection = Self.mainProfileID }
         problemTitle = L10n.text("The shortcut was deleted")
-        problem = store.delete(pendingDeletion, deletingProfile: alsoProfile)
+        problem = message
         Shared.manualUpdates.shortcutsChanged()
     }
 

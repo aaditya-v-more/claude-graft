@@ -761,6 +761,29 @@ do {
     try? fm.removeItem(at: graftMarker)
 
     let store = ShortcutStore()
+    let linked = Shortcut(name: "Linked Profile", source: .own)
+    let follower = Shortcut(name: "Linked Follower", source: .shortcut(linked.id))
+    try! fm.createSymbolicLink(at: linked.profileDir, withDestinationURL: main)
+    let bundle = Installer.bundleURL(for: linked)
+    let resources = bundle.appending(path: "Contents/Resources")
+    try! fm.createDirectory(at: resources, withIntermediateDirectories: true)
+    let config = GraftConfig(profileDir: linked.profileDir.path, sourceDir: nil)
+    try! JSONEncoder().encode(config).write(to: resources.appending(path: "graft.json"))
+    store.shortcuts = [linked, follower]
+    check(store.delete(linked.id, deletingProfile: true) != nil,
+          "removing a shortcut together with a folder that resolves to Claude's own is refused")
+    check(store.shortcut(linked.id) != nil && Installer.isGraftBundle(bundle) && Graft.exists(linked.profileDir)
+            && store.shortcut(follower.id)?.source == .shortcut(linked.id),
+          "a refused profile removal keeps the shortcut, its app, its folder and its borrowers")
+    try? fm.removeItem(at: linked.profileDir)
+    try? fm.removeItem(at: bundle)
+
+    let invalid = Shortcut(name: "Invalid Folder", folder: "Claude/../Claude-Work", source: .own)
+    store.shortcuts = [invalid]
+    check(store.delete(invalid.id, deletingProfile: true) != nil && store.shortcut(invalid.id) != nil
+            && Graft.isDirectory(work),
+          "a stored folder containing a path cannot remove a neighboring profile")
+
     var keeper = Shortcut(name: "Work", source: .main)
     keeper.folder = "Claude-Work"
     var sameFolder = Shortcut(name: "Work Copy", source: .main)
@@ -6314,7 +6337,9 @@ do {
 
     func outsideHolder() -> Int32 {
         let fd = open(Graft.stateLockFile.path, O_CREAT | O_RDWR, 0o600)
-        return flock(fd, LOCK_EX | LOCK_NB) == 0 ? fd : -1
+        guard fd >= 0 else { return -1 }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); return -1 }
+        return fd
     }
     func letGo(_ fd: Int32) { _ = flock(fd, LOCK_UN); close(fd) }
 
@@ -6342,20 +6367,59 @@ do {
     SidebarSync.withLaunchLock { Graft.mirrorChatFolders(one, other) }
     check(Date().timeIntervalSince(inLaunch) < 2, "the launch lock and the state lock do not wait on each other")
 
+    var shortcut = Shortcut(name: "Lock refusal", source: .own)
+    let bundle = try! Installer.install(shortcut, sourceDir: nil)
+    shortcut.installedName = shortcut.name
+    let store = ShortcutStore()
+    store.shortcuts.append(shortcut)
     let stuck = outsideHolder()
+    check(stuck >= 0, "another pass owns the state lock for the refusal checks")
     let patience = Graft.stateLockPatience
-    Graft.stateLockPatience = 0.2
+    Graft.stateLockPatience = 0.05
     try! "b".write(to: one.appending(path: "local_lock-b.json"), atomically: true, encoding: .utf8)
     Graft.mirrorChatFolders(one, other)
-    check(fm.fileExists(atPath: other.appending(path: "local_lock-b.json").path),
-          "a pass kept waiting past its patience goes ahead, so a hung one never stops a Claude opening")
-    Graft.stateLockPatience = patience
+    check(!Graft.exists(other.appending(path: "local_lock-b.json")),
+          "a mirror that cannot take the lock leaves both sides where they are")
+    check(Graft.squareUp(filingInto: [shortcut.profileDir]) == nil,
+          "a busy sweep reports that it was skipped")
+    check(Graft.adoptChats(from: one, into: other, account: "account").stateBusy,
+          "a requested copy reports that the shared data is busy")
+    let fresh = Shortcut(name: "Busy install", source: .own)
+    do {
+        _ = try Installer.install(fresh, sourceDir: nil)
+        check(false, "a busy install asks the person to retry")
+    } catch Graft.StateLockError.unavailable {
+        check(Installer.installedBundle(for: fresh) == nil && !Graft.exists(fresh.profileDir),
+              "a busy install leaves the new shortcut and profile uncreated")
+    } catch { check(false, "a busy install reported an unrelated error") }
+    check(store.delete(shortcut.id, deletingProfile: true) != nil &&
+            store.shortcut(shortcut.id) != nil && Graft.exists(bundle) && Graft.exists(shortcut.profileDir),
+          "a busy deletion keeps the shortcut, its bundle and its profile together for a retry")
     letGo(stuck)
+    Graft.mirrorChatFolders(one, other)
+    check(Graft.exists(other.appending(path: "local_lock-b.json")),
+          "the next mirror carries the pending record over after the lock is free")
+    check(store.delete(shortcut.id, deletingProfile: true) == nil && !Graft.exists(bundle) && !Graft.exists(shortcut.profileDir),
+          "the same deletion succeeds after the other pass finishes")
+
+    let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        Graft.withStateLock {
+            entered.signal()
+            _ = release.wait(timeout: .now() + 3)
+        }
+        ended.signal()
+    }
+    check(entered.wait(timeout: .now() + 2) == .success, "a background pass holds the lock in this process")
+    check(Graft.withStateLock { true } == nil, "a caller on another thread can also time out without touching state")
+    release.signal()
+    _ = ended.wait(timeout: .now() + 3)
+    Graft.stateLockPatience = patience
 
     let core = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/Shared/GraftCore.swift"), encoding: .utf8)) ?? ""
     let compact = core.filter { !$0.isWhitespace }
-    check(compact.contains("withStateLock{apply(config)squareUp(filingInto:filing,checkingRunning:false)}launch(profile:profile)"),
+    check(compact.contains("withStateLock{apply(config)squareUp(filingInto:filing,checkingRunning:false)}launch(profile:profile,synchronizeSidebar:prepared!=nil)"),
           "a launcher links and squares up under one hold of the state lock, and lets it go before launching")
     for dir in [one, other] { try? fm.removeItem(at: dir) }
     try? fm.removeItem(at: Graft.mirrorStateFile)

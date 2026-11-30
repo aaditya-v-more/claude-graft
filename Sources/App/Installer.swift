@@ -258,6 +258,8 @@ enum Installer {
         }
         let config = GraftConfig(profileDir: shortcut.profileDir.path,
                                  sourceDir: sourceDir?.path)
+        guard Graft.enterStateLock() else { throw Graft.StateLockError.unavailable }
+        defer { Graft.leaveStateLock() }
         // Render and sign beside the destination before replacing anything.
         // A missing icon or failed conversion must leave a working shortcut,
         // including its old name and profile description, exactly as it was.

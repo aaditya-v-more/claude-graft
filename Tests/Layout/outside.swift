@@ -15,7 +15,12 @@ func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 }
 func text(_ element: AXUIElement, _ name: String) -> String { attribute(element, name) as? String ?? "" }
 
-let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+var list: CFTypeRef?
+let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
+guard status == .success, let windows = list as? [AXUIElement] else {
+    FileHandle.standardError.write(Data("Could not read windows for \(title) (AX error \(status.rawValue), trusted: \(AXIsProcessTrusted())).\n".utf8))
+    exit(1)
+}
 guard let window = windows.first(where: { text($0, kAXTitleAttribute).hasPrefix(title) }) else {
     FileHandle.standardError.write(Data("no window titled \(title)\n".utf8))
     exit(1)
