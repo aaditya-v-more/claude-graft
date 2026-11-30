@@ -2768,6 +2768,9 @@ do {
     let menuBar = read("App/MenuBarController.swift")
     check(menuBar.contains("setAccessibilityIdentifier(\"status-item\")"),
           "the menu bar item can be asked for by a name that does not change with its figure")
+    let conversationsSource = read("App/ConversationsBar.swift")
+    check(!conversationsSource.contains("fontWeight(source ==") && !conversationsSource.contains("withAnimation(.easeOut(duration: 0.18)) { source = option }"),
+          "choosing All, Desktop or CLI keeps every tab's label where it was, and only the highlight moves")
     check(menuBar.contains("conversations.toggle(from: button, at: chats)") && menuBar.contains("NSEvent.mouseLocation")
             && menuBar.contains("NSAccessibilityCustomAction(name: L10n.text(\"Show Conversations\")")
             && !read("App/ConversationsBar.swift").contains("NSStatusBar.system.statusItem"),
