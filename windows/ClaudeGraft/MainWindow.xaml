@@ -50,6 +50,9 @@
                         SelectionChanged="Sections_SelectionChanged" ItemInvoked="Sections_ItemInvoked">
             <NavigationView.MenuItems>
                 <NavigationViewItemHeader x:Name="ClaudesHeader" Content="Claude" />
+                <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" AutomationProperties.AutomationId="sidebar.accounts">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" AutomationProperties.AutomationId="sidebar.analytics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9EC;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>

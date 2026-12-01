@@ -8,6 +8,7 @@ namespace ClaudeGraft.Core;
 /// </summary>
 public sealed record UsageSharing
 {
+    public List<string> Order { get; init; } = [];
     public Dictionary<string, List<string>> Lenders { get; init; } = new();
     /// Conversations moved to an account by hand, by session.
     public Dictionary<string, Assignment> Assignments { get; init; } = new();
@@ -136,7 +137,7 @@ public sealed class SharedUsage
         }
         var configuration = new PoolConfiguration
         {
-            Enabled = true, Members = members,
+            Enabled = true, Members = members, Order = sharing.Order,
             Assignments = sharing.Assignments.ToDictionary(a => a.Key, a => a.Value.To),
         };
         var journal = PoolEnvironment.ReadJournal();

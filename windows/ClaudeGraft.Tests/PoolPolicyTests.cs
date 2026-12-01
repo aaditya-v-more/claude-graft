@@ -98,6 +98,21 @@ public class PoolPolicyTests
         Assert.Equal(["own", "later", "soon"], Order([Later, Own, Soon], "own", "later"));
     }
 
+    [Fact(DisplayName = "manual order starts a new conversation and a later change of order leaves it on its account")]
+    public void KeepsTheAnsweringAccount()
+    {
+        var state = new PoolState();
+        var config = new PoolConfiguration { Enabled = true, Order = ["other", "own"], Members = [
+            new() { Id = "own", Name = "Own", BorrowsFrom = ["other"] },
+            new() { Id = "other", Name = "Other", Token = "test" }
+        ] };
+        state.Configure(config, Now);
+        Assert.Equal("other", state.Plan("own", "chat", false, at: Now)[0].Member);
+        state.Served("other", "own", "chat", 200, [], null, PoolPolicy.ShortCache, at: Now);
+        state.Configure(config with { Order = ["own", "other"] }, Now + Hour);
+        Assert.Equal("other", state.Plan("own", "chat", false, at: Now + Hour)[0].Member);
+    }
+
     [Fact(DisplayName = "an hour of cache asked for holds a conversation an hour, otherwise five minutes")]
     public void CacheLifetime()
     {

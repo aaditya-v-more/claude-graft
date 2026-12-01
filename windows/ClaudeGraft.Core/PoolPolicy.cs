@@ -31,6 +31,7 @@ public sealed record PoolMember
 public sealed record PoolConfiguration
 {
     public bool Enabled { get; init; }
+    public IReadOnlyList<string>? Order { get; init; }
     public IReadOnlyList<PoolMember> Members { get; init; } = [];
     /// Conversations somebody moved by hand, by session, to the member that
     /// should answer them.

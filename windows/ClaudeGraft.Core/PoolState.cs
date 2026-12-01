@@ -158,7 +158,7 @@ public sealed class PoolState
                     prefer.Add(id);
                 // Reasoning outlives the cache, so a bound conversation stays
                 // until its account has no room, then stays wherever it went.
-                if (held?.ServedBy is string last && (bound || now - held.LastAt < held.CacheLifetime))
+                if (held?.ServedBy is string last)
                 {
                     holder = Counted(last);
                     if (holder is not null) prefer.Add(holder);
@@ -167,6 +167,8 @@ public sealed class PoolState
             // Nothing says where an unseen conversation wrote its reasoning,
             // and the sender's own account is where it began.
             if (bound && holder is null) prefer.Add(own);
+            if (configuration.Order is { } order)
+                prefer.AddRange(order.Select(Counted).OfType<string>());
             var ids = PoolPolicy.Order(own, accounts, prefer, now);
             // The last word is always the sender's own: whatever the lenders
             // said is about a login Claude Code never sent.
