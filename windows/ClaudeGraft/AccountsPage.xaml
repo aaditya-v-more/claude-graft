@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="ClaudeGraft.AccountsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:ClaudeGraft"
+    Background="Transparent">
+    <ScrollViewer>
+        <StackPanel Padding="16" Spacing="16">
+            <ComboBox x:Name="Mode" local:Localized.Header="Order of use" SelectionChanged="Mode_SelectionChanged"
+                      AutomationProperties.AutomationId="order.mode">
+                <ComboBoxItem local:Localized.Content="By weekly reset" />
+                <ComboBoxItem local:Localized.Content="My order" />
+            </ComboBox>
+            <StackPanel x:Name="Rows" Spacing="12" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

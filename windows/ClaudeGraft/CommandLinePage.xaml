@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="ClaudeGraft.CommandLinePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:ClaudeGraft"
+    Background="Transparent">
+    <ScrollViewer>
+        <StackPanel Padding="16" Spacing="12">
+            <TextBlock x:Name="LoginText" TextWrapping="Wrap" AutomationProperties.AutomationId="command-line.login" />
+            <TextBlock local:Localized.Text="Order of use" />
+            <TextBlock x:Name="OrderText" />
+            <Button local:Localized.Content="Change Order…" Click="ChangeOrder_Click" AutomationProperties.AutomationId="command-line.order.change" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

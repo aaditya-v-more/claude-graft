@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="ClaudeGraft.GuidePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:ClaudeGraft"
+    Background="Transparent">
+    <ScrollViewer>
+        <StackPanel Padding="16" Spacing="16">
+            <ComboBox x:Name="Topics" local:Localized.Header="Guide" SelectionChanged="Topics_SelectionChanged"
+                      AutomationProperties.AutomationId="guide.topic">
+                <ComboBoxItem local:Localized.Content="A Claude for every account" />
+                <ComboBoxItem local:Localized.Content="Shared usage" />
+                <ComboBoxItem local:Localized.Content="Accounts and sessions" />
+                <ComboBoxItem local:Localized.Content="The notification area" />
+                <ComboBoxItem local:Localized.Content="Artifacts, projects and chats" />
+            </ComboBox>
+            <ItemsControl x:Name="Instructions">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="12" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <TextBlock Text="{x:Bind}" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

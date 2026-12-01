@@ -60,7 +60,7 @@
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE756;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" AutomationProperties.AutomationId="sidebar.analytics">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9EC;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Tag="artifacts" local:Localized.AutomationName="Artifacts, every account"
                                     AutomationProperties.AutomationId="sidebar.artifacts">

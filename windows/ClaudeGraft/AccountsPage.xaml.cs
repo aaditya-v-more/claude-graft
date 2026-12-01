@@ -5,27 +5,22 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace ClaudeGraft;
 
-public sealed class AccountsPage : Page
+public sealed partial class AccountsPage : Page
 {
-    private readonly ComboBox _mode = new() { Header = L10n.Text("Order of use") };
-    private readonly StackPanel _list = new() { Spacing = 12 };
     private bool _drawing;
     private List<string> _order = [];
 
     public AccountsPage()
     {
-        _mode.ItemsSource = new[] { L10n.Text("By weekly reset"), L10n.Text("My order") };
-        AutomationProperties.SetAutomationId(_mode, "order.mode");
-        _mode.SelectionChanged += (_, _) =>
-        {
-            if (!_drawing && _mode.SelectedIndex >= 0) Save(_mode.SelectedIndex == 0 ? [] : _order);
-        };
-        var panel = new StackPanel { Padding = new Thickness(16), Spacing = 16 };
-        panel.Children.Add(_mode);
-        panel.Children.Add(_list);
-        Content = new ScrollViewer { Content = panel };
+        InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += (_, _) => { App.SharingChanged += Draw; Draw(); };
         Unloaded += (_, _) => App.SharingChanged -= Draw;
+    }
+
+    private void Mode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_drawing && Mode.SelectedIndex >= 0) Save(Mode.SelectedIndex == 0 ? [] : _order);
     }
 
     private void Save(List<string> order)
@@ -51,9 +46,9 @@ public sealed class AccountsPage : Page
                 (profiles.TryGetValue(key, out var profile) ? UsageMonitor.Peek(profile)?.Usage?.WeekReset : null);
             _order = keys.OrderBy(k => sharing.Order.IndexOf(k) is var rank && rank >= 0 ? rank : int.MaxValue)
                 .ThenBy(k => PoolPolicy.NextWeekReset(Reset(k), now) ?? DateTimeOffset.MaxValue).ThenBy(App.SharingName).ToList();
-            _mode.SelectedIndex = sharing.Order.Count == 0 ? 0 : 1;
-            _mode.IsEnabled = _order.Count > 1;
-            _list.Children.Clear();
+            Mode.SelectedIndex = sharing.Order.Count == 0 ? 0 : 1;
+            Mode.IsEnabled = _order.Count > 1;
+            Rows.Children.Clear();
             foreach (var key in _order)
             {
                 var row = new StackPanel { Spacing = 4 };
@@ -70,7 +65,7 @@ public sealed class AccountsPage : Page
                 var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(key)).Select(kv => App.SharingName(kv.Key)).ToList();
                 if (borrowers.Count > 0) row.Children.Add(new TextBlock { Text = L10n.Format("Used by {0}", L10n.List(borrowers)), TextWrapping = TextWrapping.Wrap });
                 if (profile != null) AddSchedule(row, key, profile);
-                if (_mode.SelectedIndex == 1)
+                if (Mode.SelectedIndex == 1)
                 {
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
                     var index = _order.IndexOf(key);
@@ -91,7 +86,7 @@ public sealed class AccountsPage : Page
                     Move(L10n.Text("Move down"), index + 1);
                     row.Children.Add(actions);
                 }
-                _list.Children.Add(row);
+                Rows.Children.Add(row);
             }
         }
         finally { _drawing = false; }
@@ -132,5 +127,4 @@ public sealed class AccountsPage : Page
             row.Children.Add(remove);
         }
     }
-
 }
