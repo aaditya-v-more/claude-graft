@@ -49,7 +49,10 @@
                         IsPaneToggleButtonVisible="False" OpenPaneLength="240"
                         SelectionChanged="Sections_SelectionChanged" ItemInvoked="Sections_ItemInvoked">
             <NavigationView.MenuItems>
-                <NavigationViewItemHeader x:Name="ClaudesHeader" Content="Claude" />
+                <NavigationViewItem x:Name="ClaudeGroup" local:Localized.Content="Claudes" SelectsOnInvoked="False"
+                                    AutomationProperties.AutomationId="sidebar.claudes">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" AutomationProperties.AutomationId="sidebar.accounts">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>

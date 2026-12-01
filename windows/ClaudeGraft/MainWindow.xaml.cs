@@ -165,7 +165,7 @@ public sealed partial class MainWindow : Window
         Heading.Margin = new Thickness(width + 22, 0, 140, 0);
         // Headings and the footer would show cut off beside the icons, so they fade with the width.
         var shown = PaneExpansion;
-        ClaudesHeader.Opacity = ShortcutsHeader.Opacity = PaneFooterPanel.Opacity = SettingsRule.Opacity = shown;
+        ShortcutsHeader.Opacity = PaneFooterPanel.Opacity = SettingsRule.Opacity = shown;
         PaneFooterPanel.IsHitTestVisible = shown > 0.99;
         Theming.SelectionFill(shown);
         // The items narrow with the pane, so a highlight stops short of the page as WinUI's does;
@@ -178,11 +178,11 @@ public sealed partial class MainWindow : Window
     private void FitSidebarRows()
     {
         var shown = PaneExpansion;
-        if (_headerHeight == 0) _headerHeight = ClaudesHeader.ActualHeight;
+        if (_headerHeight == 0) _headerHeight = ShortcutsHeader.ActualHeight;
         // At minimum height, keep the shortcut names and their Open buttons above the footer.
-        ClaudesHeader.Visibility = ShortcutsHeader.Visibility = _compactRows ? Visibility.Collapsed : Visibility.Visible;
-        ClaudesHeader.MaxHeight = ShortcutsHeader.MaxHeight = shown == 1 ? double.PositiveInfinity : _headerHeight * shown;
-        foreach (var item in Sections.MenuItems.Concat(Sections.FooterMenuItems).OfType<NavigationViewItem>())
+        ShortcutsHeader.Visibility = _compactRows ? Visibility.Collapsed : Visibility.Visible;
+        ShortcutsHeader.MaxHeight = shown == 1 ? double.PositiveInfinity : _headerHeight * shown;
+        foreach (var item in Sections.MenuItems.Concat(ClaudeGroup.MenuItems).Concat(Sections.FooterMenuItems).OfType<NavigationViewItem>())
         {
             // WinUI's own fold drops the item's right-hand margin so the icon fills the highlight;
             // this fold never changes its state, so the margin goes with the width instead.
@@ -273,13 +273,12 @@ public sealed partial class MainWindow : Window
         _rebuilding = true;
         try
         {
-            var items = Sections.MenuItems;
+            var items = ClaudeGroup.MenuItems;
             foreach (var old in items.OfType<NavigationViewItem>().Where(i => ((string?)i.Tag)?.StartsWith("claude:") == true).ToList())
                 items.Remove(old);
             var showingClaude = Sections.SelectedItem is not NavigationViewItem { Tag: string t } || t.StartsWith("claude:");
             // Claude heads the first section, as on the Mac; the shortcuts have their own.
-            var mainAt = items.IndexOf(ClaudesHeader) + 1;
-            var shortcutAt = items.IndexOf(ShortcutsHeader) + 1;
+
             foreach (var row in page.Rows.ToList())
             {
                 var line = row.Shortcut is null ? L10n.Text("Installed normally")
@@ -326,12 +325,7 @@ public sealed partial class MainWindow : Window
                 AutomationProperties.SetName(item, $"{row.Name}, {line}");
                 ToolTipService.SetToolTip(item, $"{row.Name}, {line}");
                 AutomationProperties.SetAutomationId(item, "sidebar." + row.Key);
-                if (row.Shortcut is null)
-                {
-                    items.Insert(mainAt, item);
-                    shortcutAt++;
-                }
-                else items.Insert(shortcutAt++, item);
+                items.Add(item);
                 if (showingClaude && row.Key == page.Focused) Sections.SelectedItem = item;
             }
             FitSidebarRows();
@@ -359,7 +353,7 @@ public sealed partial class MainWindow : Window
     private void SelectFocused(MainPage page)
     {
         var tag = "claude:" + page.Focused;
-        if (Sections.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == tag) is { } item)
+        if (ClaudeGroup.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == tag) is { } item)
         {
             _rebuilding = true;
             Sections.SelectedItem = item;
@@ -530,8 +524,8 @@ public sealed partial class MainWindow : Window
     {
         if (Sections.SelectedItem is NavigationViewItem { Tag: string tag } && tag.StartsWith("claude:")) return;
         var focused = RootFrame.Content is MainPage page ? "claude:" + page.Focused : "claude:main";
-        Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == focused)
-            ?? Sections.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => ((string?)i.Tag)?.StartsWith("claude:") == true);
+        Sections.SelectedItem = ClaudeGroup.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == focused)
+            ?? ClaudeGroup.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => ((string?)i.Tag)?.StartsWith("claude:") == true);
     }
 
     private bool _closing, _closed, _shown;
