@@ -1,11 +1,78 @@
-<p>Graft preserves shared chat files when a mirror cannot be read or a profile
-stops sharing. A failed multi-file artifact export keeps the previous export.
-The projects and search pages discard results from an account's previous
-organization when you switch organizations.</p>
+<h2>Claude Code outside Claude</h2>
 
-<p>If another process is still syncing chats, a shortcut can open Claude and
-leave the next sync for later. If Graft cannot remove a profile, its shortcut
-stays in the manager.</p>
+<p>The new Claude Code CLI page chooses the accounts Claude Code draws on when
+it runs outside Claude: in a terminal, an editor or an app such as T3 Code. It
+works like a Claude's own page. While its list has anyone on it, Graft adds
+two lines to <code>~/.claude/settings.json</code> so the command line's
+requests go through Graft, and takes them out again when the list empties or
+Graft quits. It never adds them beside a proxy or certificate of your own.</p>
+
+<h2>Conversations in the menu bar</h2>
+
+<p>Speech bubbles at the end of Graft's item open the last day's
+conversations, under All, Desktop and CLI, each with the Claude it is in and
+the account answering it. A conversation can be moved to another of that
+Claude's accounts from its chip, and one just started from the command line is
+listed as soon as Claude Code writes its transcript. The bubbles show while any
+Claude or the command line draws on another account; Show Conversations in
+Menu Bar turns them off.</p>
+
+<h2>An account for the next conversation</h2>
+
+<p>A Claude that draws on other accounts, and the command line, can have its
+next conversation start on an account you choose, for that conversation alone.
+Choose it at the top of the conversations or from the right-click menu on
+Graft's item. While it waits, the menu bar says Next with the account. The
+choice goes to the first request that begins a conversation, never to a side
+chat, a fork or a continued thread, and lapses after ten minutes or when the
+Mac sleeps.</p>
+
+<h2>Analytics</h2>
+
+<p>The Analytics page counts the tokens Claude Code has used, input, output,
+cache writes and cache reads, for today, the last week, the last month or all
+time, by account, by model or by day, beside what the same tokens would cost at
+Anthropic's API prices. Each answer is counted once across forks and resumed
+sessions, under the account that answered it. It reads the transcripts on your
+Mac when the page is shown, and the prices are a table in the app.</p>
+
+<h2>Pi</h2>
+
+<p>Where the Pi coding agent is installed, it has a page in the sidebar with
+the same list of accounts to draw on as the command line. This needs
+<code>@gotgenes/pi-anthropic-auth</code>, and the page says how to install it.
+Each Pi conversation stays with the account that answered it, Pi's
+conversations are listed under Pi in the menu bar's conversations, and if Graft
+stops, a running Pi session goes straight to Anthropic.</p>
+
+<h2>Dictation</h2>
+
+<p>Moving the pointer, scrolling or clicking no longer ends a dictation once
+you have started speaking. With History on, every recording is kept however it
+ended, except one thrown away with Escape or made while a password field had
+the keyboard. One cut short is still written down to its end, and one
+interrupted by a crash or a forced quit is added to the history at the next
+launch.</p>
+
+<h3>Also fixed</h3>
+
+<ul>
+<li>Shared chat files are kept when a mirror cannot be read or a profile stops
+sharing.</li>
+<li>A failed export of an artifact with several files keeps the previous
+export.</li>
+<li>Projects and Search Chats no longer show results from an account's previous
+organization after you switch organizations.</li>
+<li>If another process is still syncing chats, a shortcut opens Claude and
+leaves the next sync for later.</li>
+<li>If Graft cannot remove a profile, its shortcut stays in the list.</li>
+<li>A command line signed in over SSH, which keeps its login in a file rather
+than the keychain, is now told apart under Shared usage.</li>
+</ul>
+
+<h2>On Windows</h2>
+
+<p>This release is for the Mac. Windows stays on 2.2.0.</p>
 
 <h3>Upgrading from 1.0.x</h3>
 
