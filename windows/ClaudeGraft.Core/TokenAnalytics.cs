@@ -85,6 +85,18 @@ public static class TokenAnalytics
     public sealed record FileEntries(long Size, long Consumed, DateTime Modified, DateTime Created, List<TokenAnswer> Answers);
     public sealed record Cache(Dictionary<string, FileEntries> Files, Dictionary<string, string> Holders);
     public sealed record Row(TokenAnswer Answer, string Account);
+    public static SortedDictionary<DateOnly, Dictionary<string, decimal>> DailyCosts(IEnumerable<Row> rows, TimeZoneInfo zone)
+    {
+        var days = new SortedDictionary<DateOnly, Dictionary<string, decimal>>();
+        foreach (var row in rows)
+        {
+            var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(row.Answer.At, zone).DateTime);
+            if (!days.TryGetValue(date, out var accounts)) days[date] = accounts = new();
+            accounts[row.Account] = accounts.GetValueOrDefault(row.Account) + (row.Answer.ApiCost() ?? 0);
+        }
+        return days;
+    }
+
     private static readonly object Gate = new();
 
     public static List<Row> Read(IReadOnlyList<PoolSession> sessions)

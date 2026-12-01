@@ -1,4 +1,13 @@
 {
+  "From the cache: {0:P0}": "Из кэша: {0:P0}",
+  "Sessions: {0:N0}": "Сеансов: {0:N0}",
+  "API equivalent": "По ценам API",
+  "Cache reads": "Чтение из кэша",
+  "Cache writes": "Запись в кэш",
+  "Output": "Вывод",
+  "Input": "Ввод",
+  "No Claude Code use in this period.": "За этот период Claude Code не использовался.",
+  "API equivalent by day": "Стоимость по ценам API по дням",
   "Artifacts, projects and chats": "Артефакты, проекты и чаты",
   "The notification area": "Область уведомлений",
   "Accounts and sessions": "Аккаунты и сессии",
