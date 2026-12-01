@@ -69,7 +69,7 @@ public sealed class SharedUsage
     private readonly Dictionary<string, (Login Login, DateTimeOffset At)> _lastLogins = new();
     private (string Digest, BorrowerAccount? Account, DateTimeOffset At)? _piOwner;
     private volatile bool _askedCli, _askedPi;
-    private bool _stopping;
+    private volatile bool _stopping;
     private DateTimeOffset _lastSpawn = DateTimeOffset.MinValue;
     private readonly object _gate = new();
 
@@ -82,11 +82,8 @@ public sealed class SharedUsage
 
     public void Stop()
     {
-        lock (_gate)
-        {
-            _stopping = true;
-            CommandLineEnvironment.Settle(wanted: false, relayReady: false);
-        }
+        _stopping = true;
+        lock (_gate) CommandLineEnvironment.Settle(wanted: false, relayReady: false);
     }
 
     public sealed record Login(Lending State, IReadOnlyList<string> Identify, string? Token);
@@ -248,7 +245,7 @@ public sealed class SharedUsage
         _lastSpawn = DateTimeOffset.UtcNow;
         if (RelayKeeper.EnsureRunning(relaySource) == RelayKeeper.Step.Failed) return (null, L10n.Text("The relay could not be started."));
         // The first start makes the certificate, which takes a moment.
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < 60 && !_stopping; i++)
         {
             Thread.Sleep(250);
             if (RelayKeeper.Send(command, timeoutMs: 1000) is { } status) return (status, null);

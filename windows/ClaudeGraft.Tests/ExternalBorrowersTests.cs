@@ -20,7 +20,7 @@ public class ExternalBorrowersTests
             Assert.Contains("1e2", File.ReadAllText(file));
             Assert.Contains("\\u0061", File.ReadAllText(file));
             var ca = JsonSerializer.Serialize(UsagePool.CertificateFile);
-            File.WriteAllText(file, $$"""{"env":{"https_proxy":"http://mine:1","NODE_EXTRA_CA_CERTS":{{ca}}},"hooks":{}}""");
+            File.WriteAllText(file, """{"env":{"https_proxy":"http://mine:1","NODE_EXTRA_CA_CERTS":""" + ca + """},"hooks":{}}""");
             Assert.Equal(PoolEnvironment.ProxyName, CommandLineEnvironment.Settle(true, true, file).Conflict);
             Assert.Contains("http://mine:1", File.ReadAllText(file));
             Assert.DoesNotContain(PoolEnvironment.CertificateName, File.ReadAllText(file));

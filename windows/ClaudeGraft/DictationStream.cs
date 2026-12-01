@@ -38,15 +38,15 @@ internal sealed class DictationStream(string token, Uri address, Action<Dictatio
         using var socket = new ClientWebSocket();
         using var all = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
         var ct = all.Token;
-        socket.Options.SetRequestHeader("Authorization", "Bearer " + token.Trim());
-        socket.Options.CollectHttpResponseDetails = true;
         try
         {
+            socket.Options.SetRequestHeader("Authorization", "Bearer " + token.Trim());
+            socket.Options.CollectHttpResponseDetails = true;
             using var connect = CancellationTokenSource.CreateLinkedTokenSource(ct);
             connect.CancelAfter(TimeSpan.FromSeconds(8));
             await socket.ConnectAsync(address, Http, connect.Token).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is WebSocketException or HttpRequestException or OperationCanceledException)
+        catch (Exception e) when (e is WebSocketException or HttpRequestException or OperationCanceledException or ArgumentException)
         {
             if (_cancel.IsCancellationRequested) return null;
             return socket.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? Failure.Refused : Failure.Unreachable;

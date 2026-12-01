@@ -55,7 +55,7 @@ public static class CommandLineEnvironment
                 if (!change.Value.Holding && removed is { } at && !CodeProcess.StartedBefore(at)) removed = null;
                 var next = new Lease(change.Value.Holding, removed);
                 if (next != lease) SaveLease(next);
-                if (!next.Holding && next.RemovedAt is null) File.Delete(JournalFile);
+                if (!next.Holding && next.RemovedAt is null && File.Exists(JournalFile)) File.Delete(JournalFile);
                 if (!wanted) return new State(Route.Off);
                 if (change.Value.Conflict is { } name) return new State(Route.Conflict, name);
                 return new State(change.Value.Holding ? Route.On : Route.Waiting);
