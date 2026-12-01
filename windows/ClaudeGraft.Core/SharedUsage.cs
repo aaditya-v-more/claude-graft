@@ -72,10 +72,10 @@ public sealed class SharedUsage
         try
         {
             if (ClaudeCredentials.Tokens(profile) is not { } all) return new(Lending.SignedOut, [], null);
-            var current = all.Where(t => t.IsCurrent).ToList();
+            var current = ClaudeCredentials.InUse(all.Where(t => t.IsCurrent).ToList(), Graft.UsageOf(profile)?.Organization);
             var lent = current.Where(t => t.Scopes.Contains(LendingScope)).MaxBy(t => t.Expires)
                 ?? current.Where(t => t.Covers([ClaudeCredentials.InferenceScope])).MaxBy(t => t.Expires);
-            return new(lent is null ? Lending.Expired : Lending.Ready, all.Select(t => PoolRequest.Digest(t.Value)).ToList(), lent?.Value);
+            return new(lent is null ? Lending.Expired : Lending.Ready, ClaudeCredentials.InUse(all, Graft.UsageOf(profile)?.Organization).Select(t => PoolRequest.Digest(t.Value)).ToList(), lent?.Value);
         }
         catch (ClaudeCredentials.CredentialException e) when (e.Reason == ClaudeCredentials.Failure.NotSignedIn)
         {

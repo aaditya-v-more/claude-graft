@@ -68,6 +68,7 @@ public static class UsageMonitor
     /// disk sample it would otherwise fall back to.
     private sealed class ProfileState
     {
+        public string? Organization;
         public UsageApi.Reading? LastLive;
         public DateTimeOffset LiveAt;
         public bool Invalidated;         // a press changed the figure; refetch before trusting the cache
@@ -140,10 +141,18 @@ public static class UsageMonitor
     public static async Task<UsageEntry> ReadAsync(string profile, bool interactive = false, TimeSpan? freshFor = null)
     {
         if (Staging.For(profile)?.Usage is { } staged) return staged;
-        var reading = await LiveAsync(profile, interactive, freshFor ?? LiveTtl).ConfigureAwait(false);
+        var organization = Graft.UsageOf(profile)?.Organization;
+        ProfileState scope;
+        lock (Lock)
+        {
+            scope = State(profile);
+            if (organization != null && !string.Equals(scope.Organization, organization, StringComparison.OrdinalIgnoreCase))
+                States[profile] = scope = new ProfileState { Organization = organization };
+        }
+        var reading = await LiveAsync(profile, scope, interactive, freshFor ?? LiveTtl).ConfigureAwait(false);
         var (refusal, liveAt) = Standing(profile);
         var local = Graft.UsageOf(profile);
-        if (reading is null || PrefersLocal(liveAt, local?.Sampled))
+        if (reading is null || (local?.Organization != null && !string.Equals(local.Organization, scope.Organization, StringComparison.OrdinalIgnoreCase)) || PrefersLocal(liveAt, local?.Sampled))
         {
             var disk = AsCurrentFigure(local, DateTimeOffset.UtcNow);
             return new UsageEntry { Usage = disk, IsLive = false, UpdatedAt = disk?.Sampled, Refusal = refusal };
@@ -238,6 +247,7 @@ public static class UsageMonitor
             States[profile] = state = new ProfileState();
             if (LoadSaved().TryGetValue(Path.GetFullPath(profile), out var saved))
             {
+                state.Organization = saved.Organization;
                 state.LastLive = saved.Reading;
                 state.LiveAt = saved.At;
             }
@@ -252,7 +262,7 @@ public static class UsageMonitor
     /// Claude may not have written for weeks.
     public static string SavedPath => Path.Combine(GraftPaths.OwnData, "usage-cache.json");
 
-    public sealed record Saved(UsageApi.Reading Reading, DateTimeOffset At);
+    public sealed record Saved(UsageApi.Reading Reading, DateTimeOffset At, string? Organization = null);
 
     private static Dictionary<string, Saved> LoadSaved()
     {
@@ -265,19 +275,20 @@ public static class UsageMonitor
         try
         {
             var map = LoadSaved();
-            map[Path.GetFullPath(profile)] = new Saved(reading, at);
+            map[Path.GetFullPath(profile)] = new Saved(reading, at, State(profile).Organization);
             Directory.CreateDirectory(Path.GetDirectoryName(SavedPath)!);
             AtomicWrite.Bytes(SavedPath, JsonSerializer.SerializeToUtf8Bytes(map));
         }
         catch { }
     }
 
-    private static async Task<UsageApi.Reading?> LiveAsync(string profile, bool interactive, TimeSpan freshFor)
+    private static async Task<UsageApi.Reading?> LiveAsync(string profile, ProfileState scope, bool interactive, TimeSpan freshFor)
     {
         var now = DateTimeOffset.UtcNow;
         lock (Lock)
         {
             var state = State(profile);
+            if (state != scope) return null;
             var fetch = ShouldFetch(
                 interactive,
                 state.Invalidated,
@@ -304,7 +315,7 @@ public static class UsageMonitor
             if (ClaudeCredentials.GetToken(profile) is not ClaudeCredentials.Token t)
             {
                 Diagnostics.Note("usage.noToken", new Dictionary<string, object?> { ["profile"] = profile });
-                return Refused(profile, RefusalKind.NoLogin);
+                return Refused(profile, scope, RefusalKind.NoLogin);
             }
             token = t.Value;
         }
@@ -314,7 +325,7 @@ public static class UsageMonitor
             {
                 ["profile"] = profile, ["reason"] = e.Reason.ToString(),
             });
-            return Refused(profile, RefusalKind.NoLogin);
+            return Refused(profile, scope, RefusalKind.NoLogin);
         }
 
         FetchingChanged?.Invoke(profile, true);
@@ -324,6 +335,7 @@ public static class UsageMonitor
             lock (Lock)
             {
                 var state = State(profile);
+                if (state != scope) return null;
                 state.LastLive = reading;
                 state.LiveAt = DateTimeOffset.UtcNow;
                 state.Invalidated = false;
@@ -342,6 +354,7 @@ public static class UsageMonitor
             lock (Lock)
             {
                 var state = State(profile);
+                if (state != scope) return null;
                 state.LastRefusal = UsageRefusal.KindOf(e);
                 state.LastStatus = (e as UsageApi.Failure)?.StatusCode;
                 // A refused read shows the last figure as though it were current,
@@ -377,11 +390,12 @@ public static class UsageMonitor
         finally { FetchingChanged?.Invoke(profile, false); }
     }
 
-    private static UsageApi.Reading? Refused(string profile, RefusalKind kind)
+    private static UsageApi.Reading? Refused(string profile, ProfileState scope, RefusalKind kind)
     {
         lock (Lock)
         {
             var state = State(profile);
+            if (state != scope) return null;
             state.LastRefusal = kind;
             state.LastStatus = null;
             return state.LastLive;
