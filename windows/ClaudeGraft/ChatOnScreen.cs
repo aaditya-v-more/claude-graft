@@ -11,6 +11,12 @@ namespace ClaudeGraft;
 public static class ChatOnScreen
 {
     private static DispatcherQueue? _ui;
+    private static readonly ConversationTitles TranscriptTitles = new();
+    private static volatile Dictionary<string, string> _transcriptTitles = new();
+
+    public static void RefreshTranscriptTitles(IEnumerable<string> sessions) =>
+        _transcriptTitles = TranscriptTitles.Read(GraftPaths.ClaudeProjects, sessions);
+
     private static readonly ChatFocus Focus = new();
     private static readonly object Gate = new();
     private static readonly Dictionary<string, (DateTime Written, ChatFocus.Record? Record)> Parsed = new(StringComparer.OrdinalIgnoreCase);
@@ -70,7 +76,12 @@ public static class ChatOnScreen
     /// A conversation's record by the Claude Code session the relay sees.
     public static SharedChats.Record? RecordFor(string cliSession)
     {
-        lock (Gate) return _byCli.GetValueOrDefault(cliSession);
+        lock (Gate)
+        {
+            var record = _byCli.GetValueOrDefault(cliSession);
+            if (record?.Archived == true || !string.IsNullOrEmpty(record?.Title)) return record;
+            return _transcriptTitles.TryGetValue(cliSession, out var title) ? new SharedChats.Record(title, false) : record;
+        }
     }
 
     /// Where the conversation on screen in a profile stands, and when its last turn ended.

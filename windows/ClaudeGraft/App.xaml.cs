@@ -328,6 +328,7 @@ public partial class App : Application
             SharingResult = Sharing.Pass(claudes, profile => UsageMonitor.Peek(profile) is { Usage: { } u, UpdatedAt: { } at }
                 ? PoolLimits.FromPercent(u.FiveHour, u.FiveHourReset, u.Week, u.WeekReset, at) : null,
                 ClaudeProcesses.IsRunning);
+            ChatOnScreen.RefreshTranscriptTitles(SharingResult.Status?.Sessions.Select(s => s.Id) ?? []);
             if (SharingResult.Problem is string problem && problem != _lastSharingProblem)
                 Diagnostics.Note("pool.problem", new Dictionary<string, object?> { ["problem"] = problem });
             _lastSharingProblem = SharingResult.Problem;
