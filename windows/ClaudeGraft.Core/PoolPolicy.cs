@@ -158,6 +158,15 @@ public static class PoolPolicy
         return true;
     }
 
+    public static DateTimeOffset? FullUntil(PoolLimits limits, DateTimeOffset now)
+    {
+        var closed = new List<DateTimeOffset?>();
+        if (limits.RefusedUntil > now) closed.Add(limits.RefusedUntil);
+        if (limits.FiveHour >= FiveHourCeiling && (limits.FiveHourReset ?? DateTimeOffset.MaxValue) > now) closed.Add(limits.FiveHourReset);
+        if (limits.Week >= WeekCeiling && (limits.WeekReset ?? DateTimeOffset.MaxValue) > now) closed.Add(limits.WeekReset);
+        return closed.Contains(null) ? null : closed.Max();
+    }
+
     /// Best first. The sender is in wherever it ranked, or last when it has no
     /// room either. An account not yet heard from goes after every account with
     /// a known reset. prefer goes in front for as long as each still has room.

@@ -33,7 +33,7 @@ public static class SharingText
             case SharedUsage.Lending.Unreadable: return (L10n.Text("login unreadable"), true);
         }
         if (reported?.Limits is { } limits && !PoolPolicy.HasRoom(limits, now))
-            return ((limits.RefusedUntil ?? limits.FiveHourReset) is DateTimeOffset until
+            return (PoolPolicy.FullUntil(limits, now) is DateTimeOffset until
                 ? L10n.Format("full until {0:t}", until.ToLocalTime())
                 : L10n.Text("full"), false);
         return (reported is { Served: > 0 } ? L10n.Format("ready · answered {0}", reported.Served) : L10n.Text("ready"), false);

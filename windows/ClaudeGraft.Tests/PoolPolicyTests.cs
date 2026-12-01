@@ -16,6 +16,14 @@ public class PoolPolicyTests
     private static PoolLimits L(double five = 0.1, TimeSpan? fiveReset = null, double week = 0.1, TimeSpan? weekReset = null, TimeSpan? refused = null) =>
         new() { FiveHour = five, FiveHourReset = Now + fiveReset, Week = week, WeekReset = Now + weekReset, RefusedUntil = Now + refused, Observed = Now };
 
+    [Fact(DisplayName = "a full account shows the last blocking reset, and no time when a blocking reset is unknown")]
+    public void ShowsTheBlockingReset()
+    {
+        Assert.Equal(Now + Day, PoolPolicy.FullUntil(L(five: 1, fiveReset: Hour, week: 1, weekReset: Day), Now));
+        Assert.Null(PoolPolicy.FullUntil(L(five: 1, fiveReset: Hour, week: 1), Now));
+        Assert.Null(PoolPolicy.FullUntil(L(weekReset: Day), Now));
+    }
+
     private static List<string> Order(IReadOnlyList<PoolPolicy.Account> accounts, params string[] prefer) =>
         PoolPolicy.Order("own", accounts, prefer, Now);
 
