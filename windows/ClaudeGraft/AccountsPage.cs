@@ -69,6 +69,7 @@ public sealed class AccountsPage : Page
                 }
                 var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(key)).Select(kv => App.SharingName(kv.Key)).ToList();
                 if (borrowers.Count > 0) row.Children.Add(new TextBlock { Text = L10n.Format("Used by {0}", L10n.List(borrowers)), TextWrapping = TextWrapping.Wrap });
+                if (profile != null) AddSchedule(row, key, profile);
                 if (_mode.SelectedIndex == 1)
                 {
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -95,4 +96,41 @@ public sealed class AccountsPage : Page
         }
         finally { _drawing = false; }
     }
+    private void AddSchedule(StackPanel row, string key, string profile)
+    {
+        var shortcut = App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key);
+        void SetEnabled(bool enabled)
+        {
+            if (shortcut == null) { App.Settings.KeepMainWarm = enabled; App.Settings.Save(); }
+            else { shortcut.KeepWarm = enabled; App.Store.Update(shortcut); }
+        }
+        var toggle = new ToggleSwitch { Header = L10n.Text("Auto-start"), IsOn = shortcut?.KeepWarm ?? App.Settings.KeepMainWarm };
+        toggle.IsEnabled = shortcut == null || App.Store.LoadError is null;
+        toggle.Toggled += (_, _) => SetEnabled(toggle.IsOn);
+        row.Children.Add(toggle);
+        SessionSchedule? schedule;
+        try { schedule = SessionSchedule.For(profile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return; }
+        var times = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var picker = new TimePicker { ClockIdentifier = "24HourClock" };
+        AutomationProperties.SetName(picker, L10n.Text("Start time"));
+        times.Children.Add(picker);
+        void Change(int minute, bool add)
+        {
+            SessionSchedule.Set(profile, minute, add);
+            if (add) SetEnabled(true);
+            Draw();
+        }
+        var add = new Button { Content = L10n.Text("Add time"), IsEnabled = toggle.IsEnabled };
+        add.Click += (_, _) => Change((int)picker.Time.TotalMinutes, true);
+        times.Children.Add(add);
+        row.Children.Add(times);
+        foreach (var minute in schedule?.Minutes ?? [])
+        {
+            var remove = new Button { Content = L10n.Format("Remove {0}", TimeOnly.MinValue.AddMinutes(minute).ToShortTimeString()) };
+            remove.Click += (_, _) => Change(minute, false);
+            row.Children.Add(remove);
+        }
+    }
+
 }

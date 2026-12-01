@@ -265,7 +265,7 @@ public partial class App : Application
         // is up; every five minutes after, which the usage cache mostly answers
         // for free.
         _warmTimer = new Timer(
-            _ => _ = SweepWarmProfiles(), null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(5));
+            _ => _ = SweepWarmProfiles(), null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(1));
 
         // A minute in, so a login-time launch is not on the network before it is
         // up; hourly after, as the Mac checks. A check is at most eleven of

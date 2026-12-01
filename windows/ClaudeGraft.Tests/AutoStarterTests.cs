@@ -13,6 +13,16 @@ public class AutoStarterTests
         Usage = new Usage { FiveHour = fiveHour, Week = 0, Sampled = Now, FiveHourReset = reset },
     };
 
+    [Fact(DisplayName = "a scheduled time survives midnight but expires after half an hour and cannot precede the edit")]
+    public void ScheduledTimeAcrossMidnight()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 0, 10, 0, TimeSpan.Zero);
+        var schedule = new SessionSchedule([23 * 60 + 55], now.AddHours(-2));
+        Assert.True(schedule.Due(now, TimeZoneInfo.Utc));
+        Assert.False(schedule.Due(now.AddMinutes(16), TimeZoneInfo.Utc));
+        Assert.False((schedule with { Changed = now }).Due(now, TimeZoneInfo.Utc));
+    }
+
     [Fact(DisplayName = "a closed window on an opted-in profile past its cooldown is started")]
     public void StartsAClosedWindow()
     {

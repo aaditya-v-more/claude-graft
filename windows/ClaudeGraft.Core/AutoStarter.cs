@@ -48,8 +48,9 @@ public static class AutoStarter
         if (reading is not { IsLive: true, Usage: { } usage }) return false;
         // No five-hour limit, no window for a session to open.
         if (usage.FiveHour is null) return false;
-        var open = (usage.FiveHourReset is DateTimeOffset reset && reset > now) || usage.FiveHour > 0;
-        return !open;
+        if (usage.Week >= 100 && (usage.WeekReset ?? DateTimeOffset.MaxValue) > now) return false;
+        if (usage.FiveHourReset is DateTimeOffset reset) return reset <= now;
+        return usage.FiveHour == 0 || now - usage.Sampled >= TimeSpan.FromHours(5);
     }
 
     private static int _sweeping;
@@ -73,7 +74,9 @@ public static class AutoStarter
                 {
                     // A cheap pre-check off disk, so a profile still in its cooldown
                     // does not even cost a usage read.
-                    if (DateTimeOffset.UtcNow < CooldownUntil(profile)) continue;
+                    var now = DateTimeOffset.UtcNow;
+                    if (now < CooldownUntil(profile)) continue;
+                    if (SessionSchedule.For(profile) is { } schedule && !schedule.Due(now, TimeZoneInfo.Local)) continue;
 
                     var reading = await UsageMonitor.ReadAsync(profile).ConfigureAwait(false);
                     if (!ShouldStart(true, reading, DateTimeOffset.UtcNow, CooldownUntil(profile))) continue;
@@ -81,6 +84,8 @@ public static class AutoStarter
                     ArmCooldown(profile);
 
                     var problem = await SessionStarter.StartAsync(profile).ConfigureAwait(false);
+                    if (problem == null) ArmCooldown(profile, TimeSpan.FromHours(5));
+                    else if (problem == SessionStarter.Describe(401, null)) ArmCooldown(profile, TimeSpan.FromHours(1));
                     // The window this may have opened is what the stored reading
                     // predates, so the next read is made to refetch rather than
                     // trust it.
@@ -125,13 +130,13 @@ public static class AutoStarter
     /// Holds this profile off for the cooldown and writes it down at once, before
     /// the attempt, so a start that opens nothing — or a crash mid-start — still
     /// counts against the next pass rather than being retried immediately.
-    public static void ArmCooldown(string profile)
+    public static void ArmCooldown(string profile, TimeSpan? duration = null)
     {
         var key = Path.GetFullPath(profile);
         lock (Lock)
         {
             var map = Load();
-            map[key] = DateTimeOffset.UtcNow + Cooldown;
+            map[key] = DateTimeOffset.UtcNow + (duration ?? Cooldown);
             Save(map);
         }
     }

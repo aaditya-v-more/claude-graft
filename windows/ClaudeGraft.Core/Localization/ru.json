@@ -1,4 +1,7 @@
 {
+  "Auto-start": "Автозапуск",
+  "Add time": "Добавить время",
+  "Start time": "Время запуска",
   "Next: {0}": "Далее: {0}",
   "Start the next conversation in": "Начать следующий разговор в",
   "Next conversation in {0}: {1}": "Следующий разговор в {0}: {1}",
