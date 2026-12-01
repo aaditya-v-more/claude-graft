@@ -142,8 +142,8 @@ public class UsageDiskTests
         long Ms(TimeSpan ago) => (now - ago).ToUnixTimeMilliseconds();
         var json =
             "{\"samples\":[" +
-            "{\"t\":" + Ms(TimeSpan.FromHours(2)) + ",\"u\":{\"fh\":0,\"sd\":10}}," +
-            "{\"t\":" + Ms(TimeSpan.FromHours(1)) + ",\"u\":{\"fh\":20,\"sd\":12}}," +
+            "{\"t\":" + Ms(TimeSpan.FromHours(2)) + ",\"u\":{\"fh\":0,\"sd\":10},\"org\":\"o1\"}," +
+            "{\"t\":" + Ms(TimeSpan.FromHours(1)) + ",\"u\":{\"fh\":20,\"sd\":12},\"org\":\"o1\"}," +
             "{\"t\":" + Ms(TimeSpan.FromMinutes(5)) + ",\"u\":{\"fh\":55,\"sd\":15},\"org\":\"o1\"}" +
             "]}";
         File.WriteAllText(Path.Combine(profile, "plan-usage-history.json"), json);

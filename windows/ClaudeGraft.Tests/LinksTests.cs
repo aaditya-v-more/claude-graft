@@ -20,9 +20,12 @@ public class LinksTests
     public void SettingsLinks()
     {
         var xaml = File.ReadAllText(Path.Combine(WindowsRoot(), "ClaudeGraft", "SettingsPage.xaml"));
-        foreach (var url in new[] { Links.Site, Links.Releases, Links.NewIssue })
+        foreach (var url in new[] { Links.Site, Links.NewIssue })
             Assert.Contains($"NavigateUri=\"{url}\"", xaml);
         Assert.Contains("Click=\"Email_Click\"", xaml);
+        Assert.Contains("Click=\"WhatsNew_Click\"", xaml);
+        var manager = File.ReadAllText(Path.Combine(WindowsRoot(), "ClaudeGraft", "MainWindow.xaml.cs"));
+        Assert.Contains("NavigateUri = new Uri(Links.Releases)", manager);
         Assert.Contains("Links.Mail()", File.ReadAllText(Path.Combine(WindowsRoot(), "ClaudeGraft", "SettingsPage.xaml.cs")));
     }
 

@@ -87,7 +87,7 @@ public class SharedChatsTests
             new RelayStatus { Members = [new PoolMemberStatus { Id = "main", Limits = new PoolLimits { Week = 1, WeekReset = Now.AddDays(1), Observed = Now } }] },
             new Dictionary<string, ClaudeCodeEnvironment.State>(),
             new Dictionary<string, SharedUsage.Lending> { ["main"] = SharedUsage.Lending.Ready, ["x"] = SharedUsage.Lending.Expired }, null);
-        Assert.Equal("full", SharingText.Condition("main", result, false, Now));
+        Assert.Equal(L10n.Format("full until {0:t}", Now.AddDays(1).ToLocalTime()), SharingText.Condition("main", result, false, Now));
         Assert.StartsWith("login expired", SharingText.Condition("x", result, false, Now));
         Assert.StartsWith("same account", SharingText.Condition("main", result, true, Now));
     }
