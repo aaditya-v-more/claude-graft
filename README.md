@@ -107,13 +107,14 @@ command line's login only to recognise its requests. While Pi draws on other
 accounts, Graft puts one file in Pi's extensions folder that sends Pi's
 requests to Graft's relay, reads Pi's login only to recognise its requests
 and to ask Anthropic whose it is, and reads Pi's conversation files only for the
-names of the conversations it lists. Analytics reads Claude
-Code's transcripts on your Mac and keeps only their token counts, in Graft's
-cache, sending nothing. Dictation listens only while you hold or have double-tapped its
-key; what it hears goes to Anthropic to be written down, with the login of a
-Claude you are signed in to. Graft never keeps the sound, and keeps the words
-only if you turn on its history, which stays on your Mac and is deleted when you
-turn it off.
+names of the conversations it lists. Analytics reads Claude Code's transcripts
+on your Mac and sends nothing. Graft's cache keeps each answer's token counts,
+model and time, the transcript, conversation and program it came from and
+which account answered it, but never what was said. Dictation listens only
+while you hold or have double-tapped its key; what it hears goes to Anthropic
+to be written down, with the login of a Claude you are signed in to. Graft
+never keeps the sound, and keeps the words only if you turn on its history,
+which stays on your Mac and is deleted when you turn it off.
 
 <br>
 
