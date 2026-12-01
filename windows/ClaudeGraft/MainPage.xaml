@@ -297,6 +297,14 @@
                                             </Flyout>
                                         </Button.Flyout>
                                     </Button>
+                                    <Button Grid.Column="2" HorizontalAlignment="Left" Style="{StaticResource InfoGlyphButton}"
+                                            local:Localized.ToolTip="Claude plan terms" local:Localized.AutomationName="Claude plan terms"
+                                            AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('manager', Key, 'sharing.terms')}">
+                                        <FontIcon Glyph="&#xE7BA;" FontSize="14" />
+                                        <Button.Flyout><Flyout>
+                                            <TextBlock MaxWidth="360" TextWrapping="Wrap" local:Localized.Text="Anthropic's terms for Claude plans may not allow one person to combine subscriptions this way. Read them before adding an account." />
+                                        </Flyout></Button.Flyout>
+                                    </Button>
                                     <DropDownButton Grid.Column="3" Tag="{x:Bind}" Background="{ThemeResource SubtleFillColorTransparentBrush}" BorderThickness="0"
                                                     AutomationProperties.Name="{x:Bind AddLenderLabel, Mode=OneWay}"
                                                     AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('manager', Key, 'sharing')}">
