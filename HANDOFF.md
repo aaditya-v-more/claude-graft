@@ -1,11 +1,38 @@
-# Claude Graft 2.2.0 handoff
+# Claude Graft handoff
 
-**Goal:** clear the observed failures before tagging. Owner narrowed this round to failed checks only. Do not repeat passed journeys or turn an unrun case into a pass. Only the owner tags. Nothing has been tagged, staged or released.
+**State, 1 Dec:** 2.3.1 is released for the Mac; Windows stays on 2.2.0. It is
+main at `5387919`, the build the Air ran for a day as 2.3.0.5, plus the three
+review fixes, merged through
+[#71](https://github.com/aaditya-v-more/claude-graft/pull/71) and tagged
+`v2.3.1`. It is listed in `windows/mac-only.txt`, so every Windows link stays
+on v2.2.0's setup, and the cask points at 2.3.1. Nothing is in flight. The one
+uncommitted change in the main checkout, a paragraph on Smart App Control in
+`notes/updates-and-releases-guide/signing-and-versioning.md`, predates the
+release and was left as found.
 
-**Windows source `db9514c`:** built on `a4edb97` (includes [#25](https://github.com/aaditya-v-more/claude-graft/pull/25)). On the previous candidate, `2.2.0-dev.20261123132820`, all 36 manager fit checks and the six planned strip/quit combinations passed. Donate worked from a fresh hidden start and mixed three/four rows scrolled correctly. A later Russian `--quit` failed with `0xc0000602` in `Microsoft.UI.Input.dll`. The dump shows a destroy-window message re-entering non-client input during dispatcher shutdown, not a translation failure. The new code detaches the manager's title bar and closes the manager and flyout before exiting XAML. [Russian step 6](Tests/manual/windows-russian.md) passed twice on `2.2.0-dev.20261123141919` after the same UI preparation: original PIDs 7588 and 21876 each logged `app.quit` and exited 0; no matching Windows fault appeared, and plain Start reopened English on the first try each time. The failed-check round is complete; this is not a staged installer or updater result. Local evidence: `Tests/results/graft-db9514c-quit/`.
+**Checked before publishing:** resource use on the Air after 23 hours (Graft
+2.1% of a core and about 150 MB, the relay 0.6%, no crash or hang reports). On
+the Mac mini, from the tagged source: the suite 1981/1981, relay, sidebar 23/23,
+Pi 13/13, layout 4723/4723 in English and Russian, opening 31/31. Then the
+release build, Distribution Checks against the prerelease, and the mini
+updating itself from 2.3.0 through the staged feed, with every page, the
+dropdown and the conversations list working afterwards. The evidence is local,
+in `Tests/results/release-2.3.1/`; read `report.md` there first.
 
-**Mac source `a4edb97`** (identical Mac code): the first English layout run missed the Groups window and sheet from an external reader; one disposable Claude failed to regain foreground. The corresponding suites now pass: 1901/1901 in English and Russian, 31/31 opening. Evidence: `Tests/results/graft-a4edb97-air/interface/`. No repeat needed. Installed universal 2.2.0 retained both authorized web accounts across restart. The original 2.0.1 bundle was saved for comparison. The scratch Hello artifact's refreshed access setting reads **Only you**, despite Claude's Published badge. No link was opened or shared and no permission was changed.
+**Not checked:** a clean Mac (the disk image dragged in on a machine that never
+had Graft, and `brew install`), the Privacy & Security step for a downloaded
+image, a conversation sent through the relay on the mini, and anything on
+Windows.
 
-**Earlier results:** 1504 Mac core and 99 relay checks passed. Windows suite passed 611/611 after fixing the native-window test parent (`5e9a1ae`, tests only). Both systems completed real replies after a manual account move. Remaining unrun and partial checks, including Mac chat divergence and Windows populated web lists, are in `Tests/results/graft-a4edb97-coverage.md`. Windows before/after images are in `Tests/results/graft-a4edb97-win2/windows-layout-before-after.pdf`. Stop on a new real 429. No third identity authorized.
+**Windows:** nothing ships for it until its builds are signed. Since 24 Nov,
+Smart App Control on the Windows test PC enforces and refuses every unsigned
+build, and a person with it on would meet the same refusal. The Windows half of
+the review fixes is on main and waits for the next Windows release: a path that
+differs only in case keeps its data; a shortcut and its links stay when the data
+cannot be removed safely; stopping chat sharing keeps the source history; a
+failed export keeps the destination. Those lines go into
+`windows/release-notes/<version>.md` then, and `70bfe3a`'s message has them.
 
-**Release gates:** #25 was merged into GitHub main at `f0c749c`. Reconciling that merge did not change the tested source. Merge the remaining tested strip, layout and shutdown changes through normal review before tagging; #25 alone does not include them. #22, #17 and #12 stay out. The owner reviews appearance changes and the remaining coverage before tagging. Then stage actual downloads, run distribution checks and [clean install/update](Tests/manual/release-install.md) before publishing or changing the site's fallback. See [release procedure](notes/updates-and-releases.md). No app legal wording changed; earlier site privacy rewording was not substantive.
+**Open for the owner:** What's New is kept per major.minor, so 2.3.1 announces
+nothing. The five features could be announced in 2.4's What's New, which is an
+interface change and needs approval first.
