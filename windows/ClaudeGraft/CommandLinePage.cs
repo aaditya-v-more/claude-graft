@@ -6,10 +6,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace ClaudeGraft;
 
-public sealed class CommandLinePage() : ExternalBorrowerPage(UsageSharing.CliKey, "command-line") { }
-public sealed class PiPage() : ExternalBorrowerPage(UsageSharing.PiKey, "pi") { }
-
-public abstract class ExternalBorrowerPage : Page
+internal sealed class ExternalBorrowerView : UserControl
 {
     public static string Explanation => L10n.Text("Model requests can be answered by the accounts chosen here. Each conversation stays on its answering account while that account has room. A request answered by another account carries the conversation to that account.");
 
@@ -21,7 +18,7 @@ public abstract class ExternalBorrowerPage : Page
     private readonly TextBlock _order = new();
     private readonly StackPanel _lenders = new() { Spacing = 8 };
 
-    protected ExternalBorrowerPage(string key, string id)
+    public ExternalBorrowerView(string key, string id)
     {
         _key = key;
         _id = id;

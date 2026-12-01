@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace ClaudeGraft;
 
-public sealed class DictationPage : Page
+internal sealed class DictationPage : UserControl
 {
     private readonly DictationController _dictation = App.Instance.Dictation;
     private readonly ToggleSwitch _enabled = new() { Header = L10n.Text("Dictate into any app"), OffContent = L10n.Text("Off"), OnContent = L10n.Text("On") };

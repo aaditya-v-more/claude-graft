@@ -395,24 +395,43 @@ public sealed partial class MainWindow : Window
         RootFrame.Opacity = claudes ? 1 : 0;
         RootFrame.IsHitTestVisible = RootFrame.IsEnabled = claudes;
         AutomationProperties.SetAccessibilityView(RootFrame, claudes ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        SectionFrame.Visibility = claudes ? Visibility.Collapsed : Visibility.Visible;
-        // Navigated every time, to pages the Frame keeps, so each visit plays the opening
-        // transition and a page comes back as it was left; loading again refreshes it.
+        var view = CodeSection(tag);
+        SectionView.Content = view;
+        SectionView.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
+        SectionFrame.Visibility = claudes || view is not null ? Visibility.Collapsed : Visibility.Visible;
+        if (view is null) NavigateSection(tag, claudes);
+        _leftClaudes = !claudes;
+    }
+
+    // Frame.Navigate resolves a managed page through WinRT activation, whose
+    // type lookup can fault for code-only views.
+    private FrameworkElement? CodeSection(string? tag) => tag switch
+    {
+        "command-line" => Borrower(UsageSharing.CliKey, "command-line"),
+        "pi" => Borrower(UsageSharing.PiKey, "pi"),
+        "dictation" => new DictationPage(),
+        "accounts" => new AccountsPage(),
+        "guide" => new GuidePage(),
+        "analytics" => new AnalyticsPage(),
+        _ => null,
+    };
+
+    private ExternalBorrowerView Borrower(string key, string tag) => new(key, tag)
+    {
+        Manager = RootFrame.Content as MainPage,
+        ChangeOrder = () => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts")),
+    };
+
+    private void NavigateSection(string? tag, bool claudes)
+    {
         var section = tag switch
         {
-            "command-line" => typeof(CommandLinePage), "pi" => typeof(PiPage), "dictation" => typeof(DictationPage),
-            "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage), "analytics" => typeof(AnalyticsPage),
             "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage), "search" => typeof(SearchPage),
             "settings" => typeof(SettingsPage), _ => null,
         };
         if (section is not null)
         {
             SectionFrame.Navigate(section, null, new Microsoft.UI.Xaml.Media.Animation.EntranceNavigationTransitionInfo());
-            if (SectionFrame.Content is ExternalBorrowerPage borrower)
-            {
-                borrower.Manager = RootFrame.Content as MainPage;
-                borrower.ChangeOrder = () => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts"));
-            }
             SectionFrame.BackStack.Clear();
         }
         else if (claudes && !_rebuilding && _leftClaudes && RootFrame.Content is MainPage back)
@@ -423,7 +442,6 @@ public sealed partial class MainWindow : Window
             SectionFrame.Navigate(typeof(ClaudeHostPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
             SectionFrame.BackStack.Clear();
         }
-        _leftClaudes = !claudes;
     }
 
     private bool _leftClaudes;

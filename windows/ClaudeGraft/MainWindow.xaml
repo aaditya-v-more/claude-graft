@@ -144,6 +144,12 @@
             </NavigationView.FooterMenuItems>
             <Grid>
                 <Frame x:Name="RootFrame" />
+                <ContentControl x:Name="SectionView" Visibility="Collapsed"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <ContentControl.ContentTransitions>
+                        <TransitionCollection><EntranceThemeTransition /></TransitionCollection>
+                    </ContentControl.ContentTransitions>
+                </ContentControl>
                 <!-- The same transition the Claudes' frame names, so every page opens alike. -->
                 <Frame x:Name="SectionFrame" Visibility="Collapsed">
                     <Frame.ContentTransitions>
