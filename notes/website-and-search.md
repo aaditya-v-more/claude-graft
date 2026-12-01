@@ -46,6 +46,10 @@ instead of to the address the site names as its own.
   image are `en-dark-claude`: Claude's page as the window opens, with the pages
   in the sidebar. The suite once drew it beside the list of Claudes, and the 2.3
   site went out with a hero that hid Dictation and every other page.
+- Both looks of each window are taken in the suite's first, light pass. The
+  sample logins are checked part way through it, and every page drawn after
+  that says in orange that they failed and that the build has no relay; a
+  2.3.1 run had all of that in its dark pictures.
 
 ## What people search for
 
