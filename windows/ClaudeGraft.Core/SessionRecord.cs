@@ -39,7 +39,6 @@ public static class SessionRecord
             // Nothing the transcript holds can recover that, and an empty list is
             // what a session sees when none is configured.
             ["remoteMcpServersConfig"] = new JsonArray(),
-            ["chromePermissionMode"] = "skip_all_permission_checks",
             ["completedTurns"] = facts.Prompts,
             ["lastSpawnRootDetected"] = false,
             ["bridgeSessionIds"] = bridges,

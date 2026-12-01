@@ -4,6 +4,7 @@ namespace ClaudeGraft.Core;
 public enum ProfileError
 {
     MainProfile,
+    InvalidFolder,
     OutsideProfilesRoot,
     Running,
     InUse,
@@ -12,7 +13,7 @@ public enum ProfileError
 public sealed class ProfileException : Exception
 {
     public ProfileError Reason { get; }
-    public ProfileException(ProfileError reason) : base(Describe(reason)) => Reason = reason;
+    public ProfileException(ProfileError reason, string? detail = null) : base(detail ?? Describe(reason)) => Reason = reason;
 
     private static string Describe(ProfileError reason) => reason switch
     {
@@ -64,6 +65,16 @@ public static partial class Graft
             throw new ProfileException(ProfileError.OutsideProfilesRoot);
         if (Fs.SamePath(profile, GraftPaths.DefaultProfile))
             throw new ProfileException(ProfileError.MainProfile);
+        if (ValidateFolder(Path.GetFileName(profile)) is string problem)
+            throw new ProfileException(ProfileError.InvalidFolder, problem);
+        var resolved = WindowsPaths.Resolve(profile);
+        if (Fs.IsReparsePoint(profile) || Path.GetDirectoryName(resolved) is not string actualParent
+            || !Fs.SamePath(actualParent, WindowsPaths.Resolve(GraftPaths.ProfilesRoot)))
+            throw new ProfileException(ProfileError.OutsideProfilesRoot);
+        if (Fs.SamePath(resolved, WindowsPaths.Resolve(GraftPaths.DefaultProfile)))
+            throw new ProfileException(ProfileError.MainProfile);
+        if (Fs.SamePath(resolved, WindowsPaths.Resolve(GraftPaths.OwnData)))
+            throw new ProfileException(ProfileError.InvalidFolder, L10n.Text("That folder belongs to Claude Graft itself. Pick another name."));
         if ((isRunning ?? ClaudeProcesses.IsRunning)(profile))
             throw new ProfileException(ProfileError.Running);
         if (!Fs.IsDirectory(profile)) return;

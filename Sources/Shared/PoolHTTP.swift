@@ -176,15 +176,16 @@ struct ChunkedFraming {
 
     /// True once a whole line is in hand, its ending stripped.
     private mutating func takeLine(_ input: Data, _ index: inout Data.Index) throws -> Bool {
-        if let feed = input[index...].firstIndex(of: 0x0A) {
-            line.append(input[index..<feed])
+        let feed = input[index...].firstIndex(of: 0x0A)
+        let end = feed ?? input.endIndex
+        guard end - index <= 16384 - line.count else { throw Failure.malformed }
+        line.append(input[index..<end])
+        if let feed {
             index = feed + 1
             if line.last == 0x0D { line.removeLast() }
             return true
         }
-        line.append(input[index...])
         index = input.endIndex
-        guard line.count <= 16384 else { throw Failure.malformed }
         return false
     }
 }

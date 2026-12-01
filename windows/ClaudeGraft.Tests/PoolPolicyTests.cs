@@ -286,5 +286,7 @@ public class PoolHttpTests
         Assert.Equal("hello world", Encoding.ASCII.GetString(payload.ToArray()));
         Assert.Equal(wire.Length - 4, used);
         Assert.Throws<FormatException>(() => new ChunkedFraming().Consume("zz\r\n"u8, null));
+        var extensionLine = System.Text.Encoding.ASCII.GetBytes("0;" + new string('a', 16384) + "\r\n");
+        Assert.Throws<FormatException>(() => new ChunkedFraming().Consume(extensionLine, null));
     }
 }

@@ -655,7 +655,9 @@ struct ShortcutDetail: View {
                                           account: found.account)
             DispatchQueue.main.async {
                 copying = false
-                if !result.running.isEmpty {
+                if result.stateBusy {
+                    copiedNote = Graft.StateLockError.unavailable.localizedDescription
+                } else if !result.running.isEmpty {
                     copiedNote = L10n.format("Nothing copied — quit %@ first", names(result.running))
                 } else if result.copied == 0 {
                     copiedNote = L10n.text("Nothing was copied")

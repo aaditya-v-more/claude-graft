@@ -1538,8 +1538,26 @@ MainActor.assumeIsolated {
     try! Data(page.utf8).write(to: folder.appending(path: "index.html"))
     var results: [ArtifactExportFormat: Data] = [:]
     var failed: [ArtifactExportFormat: String] = [:]
+    let archive = folder.deletingLastPathComponent().appending(path: "\(folder.lastPathComponent).zip")
+    defer { try? fm.removeItem(at: archive) }
+    let original = Data("previous export".utf8)
+    try! original.write(to: archive)
     var finished = false
     Task { @MainActor in
+        do {
+            try await ArtifactExport.write(folder: folder.appending(path: "missing"), format: .html,
+                                           singleFile: false, to: archive)
+            check(false, "export: a missing source reports an error")
+        } catch {
+            check((try? Data(contentsOf: archive)) == original, "export: a failed archive keeps the previous file")
+        }
+        do {
+            try await ArtifactExport.write(folder: folder, format: .html, singleFile: false, to: archive)
+            let data = try Data(contentsOf: archive)
+            check(data.prefix(2) == Data("PK".utf8), "export: a finished archive replaces the previous file")
+        } catch {
+            check(false, "export: the archive could not be saved (\(error))")
+        }
         for format in [ArtifactExportFormat.markdown, .pdf, .word] {
             do {
                 results[format] = try await ArtifactRenderer.render(folder.appending(path: "index.html"),

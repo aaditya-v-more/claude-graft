@@ -15,9 +15,9 @@ const DOOR = `http://127.0.0.1:${PORT}/pi/`;
 const SHAPER = "anthropic-auth:status";
 // Shared by every copy of this module in the process: a /reload loads a new copy.
 const VALVE = Symbol.for("claude-graft.pi-valve");
-const HEARD = Symbol.for("claude-graft.pi-heard");
+const PROBE = Symbol.for("claude-graft.pi-probe");
 
-type Shared = typeof globalThis & { [VALVE]?: true; [HEARD]?: { at: number; takes: boolean } };
+type Shared = typeof globalThis & { [VALVE]?: true; [PROBE]?: Promise<boolean> };
 
 /**
  * Whether Graft's relay is running and takes Pi's requests. It is asked on its
@@ -46,14 +46,10 @@ function askRelay(): Promise<boolean> {
 	});
 }
 
-/** Asked again after five seconds, so a burst of requests asks once. */
+/** Concurrent requests can share a probe that's still in flight. */
 export async function relayTakesPi(): Promise<boolean> {
 	const shared = globalThis as Shared;
-	const last = shared[HEARD];
-	if (last && Date.now() - last.at < 5000) return last.takes;
-	const takes = await askRelay();
-	shared[HEARD] = { at: Date.now(), takes };
-	return takes;
+	return shared[PROBE] ??= askRelay().finally(() => { delete shared[PROBE]; });
 }
 
 /** The service's own address for a request sent to the relay. */

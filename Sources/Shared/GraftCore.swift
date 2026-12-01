@@ -1421,7 +1421,7 @@ enum Graft {
     static func fileMissingSessionRecords(filingInto profiles: [URL],
                                           now: Date = Date(),
                                           quietWindow: TimeInterval = 60) -> [SessionFacts] {
-        enterStateLock()
+        guard enterStateLock() else { return [] }
         defer { leaveStateLock() }
         var state = loadSessionRecordState()
         let contents = sessionStoreContents()
@@ -1935,16 +1935,13 @@ enum Graft {
     /// on the way to it: `launch` takes that one after this is let go, so
     /// nothing holds the two in opposite orders.
     @discardableResult
-    static func withStateLock<T>(_ work: () -> T) -> T {
-        enterStateLock()
+    static func withStateLock<T>(_ work: () -> T) -> T? {
+        guard enterStateLock() else { return nil }
         defer { leaveStateLock() }
         return work()
     }
 
-    /// How long a pass waits for another before going ahead without it.
-    /// A launcher stands in front of a window opening, and one that waited
-    /// forever on a pass that had hung would never open it; going ahead is
-    /// what every pass did before there was a lock.
+    /// A busy pass can postpone a sync, but it must not prevent a Claude from opening.
     static var stateLockPatience: TimeInterval = 20
 
     private static let stateLockLocal = NSRecursiveLock()
@@ -1953,33 +1950,49 @@ enum Graft {
 
     static var stateLockFile: URL { applicationSupport.appending(path: "ClaudeGraft/state.lock") }
 
-    static func enterStateLock() {
-        stateLockLocal.lock()
-        stateLockDepth += 1
+    enum StateLockError: LocalizedError {
+        case unavailable
+        var errorDescription: String? {
+            L10n.text("Graft could not lock the shared chat data. Try again in a moment.")
+        }
+    }
+
+    static func enterStateLock() -> Bool {
+        let deadline = Date().addingTimeInterval(stateLockPatience)
+        guard stateLockLocal.try() || stateLockLocal.lock(before: deadline) else {
+            Diagnostics.note("state-lock.busy")
+            return false
+        }
         // Only the outermost hold takes the file. flock belongs to the open
         // file, so a second descriptor from a nested hold would wait on the
         // first one forever.
-        guard stateLockDepth == 1 else { return }
+        if stateLockDepth > 0 {
+            stateLockDepth += 1
+            return true
+        }
         try? fm.createDirectory(at: stateLockFile.deletingLastPathComponent(),
                                 withIntermediateDirectories: true)
         let fd = Darwin.open(stateLockFile.path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else {
             Diagnostics.note("state-lock.unavailable", ["errno": Int(errno)])
-            return
+            stateLockLocal.unlock()
+            return false
         }
         // Tried at once first, so the usual case — nobody else in a pass —
         // costs one system call and no wait.
-        let deadline = Date().addingTimeInterval(stateLockPatience)
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             let failure = errno
             guard failure == EWOULDBLOCK || failure == EINTR, Date() < deadline else {
                 Diagnostics.note("state-lock.gave-up", ["errno": Int(failure)])
                 Darwin.close(fd)
-                return
+                stateLockLocal.unlock()
+                return false
             }
             usleep(20_000)
         }
         stateLockDescriptor = fd
+        stateLockDepth = 1
+        return true
     }
 
     static func leaveStateLock() {
@@ -2110,6 +2123,8 @@ enum Graft {
     /// everything in step.
     @discardableResult
     static func mirrorKnownPairs() -> Int {
+        guard enterStateLock() else { return 0 }
+        defer { leaveStateLock() }
         var moved = 0
         let keys = loadMirrorState().pairs.keys.sorted()
         // Pairs that share a folder pass a change along one pair at a time. A
@@ -2429,7 +2444,7 @@ enum Graft {
 
     private static func mirrorChatFoldersUnpooled(_ one: URL, _ other: URL) -> Int {
         guard !samePath(one, other) else { return 0 }
-        enterStateLock()
+        guard enterStateLock() else { return 0 }
         defer { leaveStateLock() }
         for folder in [one, other] where !exists(folder) {
             // Only the folder itself, never the path to it. A profile someone
@@ -2455,6 +2470,9 @@ enum Graft {
         let recordsAsLoaded = loadRecordBaselines(for: key)
         var records = recordsAsLoaded
         var moved = 0
+        let hereNames = Set(oneNames.filter(isMirrored))
+        let thereNames = Set(otherNames.filter(isMirrored))
+        let names = hereNames.union(thereNames)
 
         // A side holding none of the names the baseline describes, while the
         // other still holds them, has not had its sidebar cleared one chat at a
@@ -2468,10 +2486,12 @@ enum Graft {
         // the emptied side is filled again rather than the full one emptied.
         if !baseline.isEmpty {
             let described = Set(baseline.keys)
-            let hereHasNone = Set(oneNames.filter(isMirrored)).isDisjoint(with: described)
-            let thereHasNone = Set(otherNames.filter(isMirrored)).isDisjoint(with: described)
+            let hereHasNone = hereNames.isDisjoint(with: described)
+            let thereHasNone = thereNames.isDisjoint(with: described)
             if hereHasNone != thereHasNone { baseline = [:]; records = [:] }
         }
+        // Forget names gone from both folders before a split can add a new name.
+        baseline = baseline.filter { names.contains($0.key) }
 
         func read(_ folder: URL, _ name: String) -> (data: Data, digest: String)? {
             guard let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
@@ -2625,9 +2645,11 @@ enum Graft {
             if landed { settle(name, settled, known: nil) }
         }
 
-        let names = Set(oneNames.filter(isMirrored)).union(otherNames.filter(isMirrored))
         func mirrorName(_ name: String) {
             let here = read(one, name), there = read(other, name)
+            // A listed entry that failed to read is not a deletion.
+            guard here != nil || !hereNames.contains(name),
+                  there != nil || !thereNames.contains(name) else { return }
             // Fields taken from this baseline and no other.
             let known = records[name].flatMap { $0.digest == baseline[name] ? $0 : nil }
             if known == nil { records.removeValue(forKey: name) }
@@ -2689,12 +2711,8 @@ enum Graft {
         // Every record is read whole; a pool per name lets each go before the next.
         for name in names.sorted() { autoreleasepool { mirrorName(name) } }
 
-        // A name neither side holds any more is never visited by the loop
-        // above, so its entry sat in the baseline for good — growing the state
-        // file, and standing ready to read the name coming back on one side
-        // alone as a deletion to carry across.
-        state.pairs[key] = baseline.filter { names.contains($0.key) }
-        records = records.filter { names.contains($0.key) && baseline[$0.key] == $0.value.digest }
+        state.pairs[key] = baseline
+        records = records.filter { baseline[$0.key] == $0.value.digest }
         // The file holds every pair, and a pass that moved nothing rewrote all
         // of it, once for each pair, every time Graft squared up.
         if state.pairs[key] != stored { saveMirrorState(state) }
@@ -2883,6 +2901,8 @@ enum Graft {
     /// different accounts the link has to be made one level deeper: the
     /// destination's own <account>/<org> directory points at the source's.
     static func graft(from source: URL, into profile: URL) {
+        guard enterStateLock() else { return }
+        defer { leaveStateLock() }
         // A profile pointed at itself would stash every one of its own files
         // away and replace them with links to nothing.
         guard !samePath(source, profile) else { return }
@@ -3220,6 +3240,9 @@ enum Graft {
     /// on both sides too, and the byte test alone would hand this profile's
     /// own history to the one it borrowed from and keep nothing back.
     private static func handBack(_ mine: URL, to theirs: URL) -> Int {
+        let profilePath = profile(ofChatFolder: mine).resolvingSymlinksInPath().path + "/"
+        guard mine.resolvingSymlinksInPath().path.hasPrefix(profilePath),
+              !samePath(mine, theirs) else { return 0 }
         mirrorChatFolders(mine, theirs)
         let store = mine.deletingLastPathComponent().deletingLastPathComponent()
         let own = stashedCounterpart(of: mine, store: store)
@@ -3341,6 +3364,8 @@ enum Graft {
     /// for as long as the file said so. A profile that has been deleted is
     /// the other way in: there is nothing left to settle, only a pair to drop.
     static func forgetMirrors(of profile: URL) {
+        guard enterStateLock() else { return }
+        defer { leaveStateLock() }
         let stale = Set(mirrorPairs(under: profile))
         guard !stale.isEmpty else { return }
         Diagnostics.note("mirror.forget",
@@ -3349,8 +3374,6 @@ enum Graft {
     }
 
     private static func dropPairs(_ stale: Set<String>) {
-        enterStateLock()
-        defer { leaveStateLock() }
         var state = loadMirrorState()
         state.pairs = state.pairs.filter { !stale.contains($0.key) }
         saveMirrorState(state)
@@ -3377,6 +3400,8 @@ enum Graft {
     /// profile's mirror, and its own launch is what keeps it current; dropping
     /// it here reads as a first pass over there.
     static func forgetStalePairs(under store: URL, keeping live: [(mine: URL, theirs: URL)]) {
+        guard enterStateLock() else { return }
+        defer { leaveStateLock() }
         let kept = Set(live.map { pairKey($0.mine, $0.theirs) })
         let stale = Set(mirrorPairs(borrowedBy: store).filter { !kept.contains($0) })
         guard !stale.isEmpty else { return }
@@ -3413,6 +3438,8 @@ enum Graft {
     /// from and keep nothing back.
     @discardableResult
     static func unmirrorChatStores(_ profile: URL) -> Int {
+        guard enterStateLock() else { return 0 }
+        defer { leaveStateLock() }
         // The pairs this profile borrows through, never the ones it lends. A
         // lender picking up a borrower's pair reads its own folder as the
         // borrowed one, finds no stash to say what it owns, and hands its
@@ -3443,6 +3470,8 @@ enum Graft {
     /// Undo a graft: drop every symlink this profile holds so it falls back to
     /// its own storage. Real files it wrote itself are left alone.
     static func ungraft(_ profile: URL) {
+        guard enterStateLock() else { return }
+        defer { leaveStateLock() }
         Diagnostics.note("ungraft.begin", ["profile": profile.lastPathComponent])
         unmirrorChatStores(profile)
         for item in sharedItems {
@@ -3626,6 +3655,7 @@ enum Graft {
         /// copied while any of them is up, so anything here means nothing
         /// happened.
         var running: [URL] = []
+        var stateBusy = false
     }
 
     /// Every profile on the machine with a Claude on it, Claude's own included.
@@ -3664,6 +3694,8 @@ enum Graft {
     @discardableResult
     static func adoptChats(from source: URL, into profile: URL, account: String) -> Adoption {
         guard !samePath(source, profile) else { return Adoption() }
+        guard enterStateLock() else { return Adoption(stateBusy: true) }
+        defer { leaveStateLock() }
 
         // Every Claude on the machine, not merely the two either side of the
         // copy. An instance builds its sidebar as it starts and writes records
@@ -3769,6 +3801,8 @@ enum Graft {
     /// directly in Application Support, must not be Claude's own profile, and
     /// must not be in use. Losing one means losing a login and its chats.
     static func deleteProfile(_ url: URL) throws {
+        guard enterStateLock() else { throw StateLockError.unavailable }
+        defer { leaveStateLock() }
         let profile = url
         guard samePath(profile.deletingLastPathComponent(), applicationSupport),
               !profile.lastPathComponent.isEmpty
@@ -4010,14 +4044,16 @@ enum Graft {
     }
 
     @discardableResult
-    private static func launch(profile: URL, inBackground: Bool = false) -> Bool {
+    private static func launch(profile: URL, inBackground: Bool = false, synchronizeSidebar: Bool) -> Bool {
         SidebarSync.withLaunchLock {
             if isRunning(profile: profile) {
                 if inBackground { return true }
                 return processIdentifier(of: profile).map { reveal(pid: $0) } ?? false
             }
-            SidebarSync.synchronize(beforeOpening: profile)
-            SidebarSync.synchronizeProjectOrder(beforeOpening: profile)
+            if synchronizeSidebar {
+                SidebarSync.synchronize(beforeOpening: profile)
+                SidebarSync.synchronizeProjectOrder(beforeOpening: profile)
+            }
             PoolEnvironment.settle(beforeOpening: profile) {
                 PoolEnvironment.ensureRelay(PoolEnvironment.readJournal().relay)
             }
@@ -4036,7 +4072,7 @@ enum Graft {
     /// steps and not the third.
     @discardableResult
     static func squareUp(filingInto profiles: [URL],
-                         checkingRunning: Bool = true) -> [SessionFacts] {
+                         checkingRunning: Bool = true) -> [SessionFacts]? {
         withStateLock {
             mirrorKnownPairs()
             let filed = fileMissingSessionRecords(filingInto: profiles)
@@ -4075,17 +4111,16 @@ enum Graft {
             return shown
         }
         guard prepareUpdatePolicy(for: profile) else { return false }
-        squareUp(filingInto: [profile, mainProfile])
+        let prepared = squareUp(filingInto: [profile, mainProfile]) != nil
         // Filing can take long enough for Claude's own relaunch to arrive.
         if inBackground && isRunning(profile: profile) { return true }
-        return launch(profile: profile, inBackground: inBackground)
+        return launch(profile: profile, inBackground: inBackground, synchronizeSidebar: prepared)
     }
 
     /// What a generated shortcut does when clicked.
     static func run(_ config: GraftConfig) {
         Diagnostics.who = "launcher:" + URL(fileURLWithPath: config.profileDir).lastPathComponent
         let profile = URL(fileURLWithPath: config.profileDir)
-        try? fm.createDirectory(at: profile, withIntermediateDirectories: true)
         Diagnostics.note("launcher.run", [
             "profile": profile.lastPathComponent,
             "source": config.sourceDir ?? "",
@@ -4120,11 +4155,11 @@ enum Graft {
         // links changing and the mirror catching up with them; and let go
         // before `launch`, which takes the launch lock, so the two locks are
         // never held in both orders.
-        withStateLock {
+        let prepared: Void? = withStateLock {
             apply(config)
             squareUp(filingInto: filing, checkingRunning: false)
         }
-        launch(profile: profile)
+        launch(profile: profile, synchronizeSidebar: prepared != nil)
     }
 
     private static func prepareUpdatePolicy(for profile: URL) -> Bool {
@@ -4142,7 +4177,7 @@ enum Graft {
 
     /// Bring a profile's storage in line with its configuration.
     static func apply(_ config: GraftConfig) {
-        enterStateLock()
+        guard enterStateLock() else { return }
         defer { leaveStateLock() }
         let profile = URL(fileURLWithPath: config.profileDir)
         try? fm.createDirectory(at: profile, withIntermediateDirectories: true)

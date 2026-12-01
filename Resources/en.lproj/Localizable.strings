@@ -116,6 +116,7 @@
 "The Claude you installed, launched the ordinary way. Graft does not create or modify it — shortcuts borrow from it, and it can never be renamed, re-pointed or deleted from here." = "The Claude you installed, launched the ordinary way. Graft does not create or modify it — shortcuts borrow from it, and it can never be renamed, re-pointed or deleted from here.";
 "The menu bar item keeps reporting usage after this window is closed. Quit it from the menu bar itself." = "The menu bar item keeps reporting usage after this window is closed. Quit it from the menu bar itself.";
 "The name is what the installed shortcut app is called. The profile folder is where this account's login, chats and settings are kept, inside ~/Library/Application Support.\n\nNaming an existing folder adopts that profile instead of starting an empty one." = "The name is what the installed shortcut app is called. The profile folder is where this account's login, chats and settings are kept, inside ~/Library/Application Support.\n\nNaming an existing folder adopts that profile instead of starting an empty one.";
+"Enter a shortcut name that can be used as a filename." = "Enter a shortcut name that can be used as a filename.";
 "The profile folder must be a single folder name, not a path." = "The profile folder must be a single folder name, not a path.";
 "The profile folder needs a name." = "The profile folder needs a name.";
 "The profile folder was kept: another shortcut still uses it." = "The profile folder was kept: another shortcut still uses it.";
@@ -289,6 +290,7 @@
 "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again." = "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again.";
 "Nothing came back from the browser, so the sign-in was abandoned." = "Nothing came back from the browser, so the sign-in was abandoned.";
 "Graft could not listen for the browser's answer on this Mac." = "Graft could not listen for the browser's answer on this Mac.";
+"Graft could not lock the shared chat data. Try again in a moment." = "Graft could not lock the shared chat data. Try again in a moment.";
 "The sign-in was not completed: %@" = "The sign-in was not completed: %@";
 "The sign-in was not completed." = "The sign-in was not completed.";
 "Anthropic did not accept the sign-in: %@" = "Anthropic did not accept the sign-in: %@";

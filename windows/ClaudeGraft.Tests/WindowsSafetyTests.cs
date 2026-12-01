@@ -119,7 +119,7 @@ public sealed class WindowsSafetyTests : IDisposable
         File.WriteAllText(Path.Combine(target, "keep"), "keep");
         var link = GraftPaths.Profile("linked");
         Junction.Create(link, target);
-        try { Graft.DeleteProfile(link, _ => false); } catch (ProfileException) { }
+        Assert.Throws<ProfileException>(() => Graft.DeleteProfile(link, _ => false));
         Assert.Equal("keep", File.ReadAllText(Path.Combine(target, "keep")));
     }
 
@@ -132,6 +132,31 @@ public sealed class WindowsSafetyTests : IDisposable
         var store = new ShortcutStore();
         try { store.Save(); } catch { }
         Assert.Equal("{broken", File.ReadAllText(path));
+    }
+
+    [Theory(DisplayName = "a shortcut list with an unknown chat source or a null entry stays intact")]
+    [InlineData("""[{"name":"Work","folder":"Claude-Work","source":{"kind":92}}]""")]
+    [InlineData("""[{"name":"Work","folder":"Claude-Work","source":null}]""")]
+    [InlineData("[null]")]
+    public void InvalidShortcutState(string content)
+    {
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        var path = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        File.WriteAllText(path, content);
+        var store = new ShortcutStore();
+        Assert.NotNull(store.LoadError);
+        Assert.Empty(store.ChatStoreNeighbours(null));
+        Assert.Throws<UnreadableStateException>(store.Save);
+        Assert.Equal(content, File.ReadAllText(path));
+    }
+
+    [Fact(DisplayName = "a missing state file starts empty while a directory at its path refuses the pass")]
+    public void MissingAndUnreadableState()
+    {
+        var path = Path.Combine(GraftPaths.OwnData, "mirrored-chats.json");
+        Assert.Empty(MirrorState.Load(path).Pairs);
+        Directory.CreateDirectory(path);
+        Assert.Throws<UnreadableStateException>(() => MirrorState.Load(path));
     }
 
     [Fact(DisplayName = "the Claude Code copy inside a profile is not the desktop app")]

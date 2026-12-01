@@ -1046,7 +1046,8 @@ public sealed partial class MainPage : Page
             {
                 ["profile"] = shortcut.Folder, ["error"] = e.GetType().Name + ": " + e.Message,
             });
-            problem = L10n.Format("Something went wrong removing it: {0}", e.Message);
+            await Warn(L10n.Text("Delete Shortcut"), L10n.Format("Something went wrong removing it: {0}", e.Message));
+            return;
         }
         Installer.Uninstall(shortcut);
         Reload();

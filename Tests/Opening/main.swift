@@ -72,8 +72,13 @@ try fm.moveItem(at: original, to: renamed)
 check(Installer.installedBundle(for: second)?.standardizedFileURL == renamed.standardizedFileURL,
       "a renamed bundle is still found by the profile it opens")
 
-openProfile(first)
-check(until { pids(first.profileDir).count == 1 }, "the first selected profile launches its own Claude")
+do {
+    let held = Darwin.open(Graft.stateLockFile.path, O_RDWR)
+    guard held >= 0, flock(held, LOCK_EX | LOCK_NB) == 0 else { fatalError("could not hold the test state lock") }
+    defer { flock(held, LOCK_UN); close(held) }
+    openProfile(first)
+    check(until { pids(first.profileDir).count == 1 }, "the selected profile opens its own Claude while another pass holds the state lock")
+}
 openProfile(second)
 check(until { pids(second.profileDir).count == 1 }, "the renamed second shortcut launches while the first is running")
 check(launches(second.profileDir) == 1, "the selected shortcut actually reaches its launcher")

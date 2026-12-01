@@ -42,6 +42,8 @@ for localization in "$ROOT"/Resources/*.lproj; do
     ditto "$localization" "$APP/Contents/Resources/$(basename "$localization")"
 done
 codesign --force --sign - "$APP" >/dev/null
+result=0
 for language in en ru; do
-    "$APP/Contents/MacOS/LayoutChecks" -AppleLanguages "($language)"
+    "$APP/Contents/MacOS/LayoutChecks" -AppleLanguages "($language)" || result=$?
 done
+exit "$result"

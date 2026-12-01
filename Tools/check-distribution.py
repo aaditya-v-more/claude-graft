@@ -208,6 +208,9 @@ def check_windows(release, expect):
         return
     feed = json.loads(fetch(assets["releases.win.json"]))
     full = [entry for entry in feed["Assets"] if entry["Type"] == "Full"]
+    if not full:
+        fail(f"{tag}'s Windows feed contains no full package")
+        return
     newest = max(full, key=lambda entry: version_key(entry["Version"]))
     if expect and newest["Version"] != expect:
         fail(f"{tag}'s Windows feed offers {newest['Version']}, not {expect}")
@@ -254,7 +257,7 @@ def main():
         check_cask(fetch(cask_url).decode(), version)
         if version in (ROOT / "windows/mac-only.txt").read_text().split():
             # Listed there, the tag builds no Windows setup, and one here would be a stray.
-            stray = sorted(name for name in assets if name == "releases.win.json" or name.endswith(".exe"))
+            stray = sorted(name for name in assets if name == "releases.win.json" or name.endswith((".exe", ".nupkg")))
             (fail if stray else ok)(f"{args.tag} ships for the Mac alone and carries no Windows files")
         else:
             check_windows(release, version)
@@ -267,7 +270,7 @@ def main():
             fail(f"the appcast offers {mac} while the cask installs {cask}")
         release = published_windows_release()
         if release:
-            check_windows(release, None)
+            check_windows(release, release["tag_name"].removeprefix("v"))
         else:
             fail("no published release carries a Windows feed")
         check_pages_current(mac, release["tag_name"] if release else None)

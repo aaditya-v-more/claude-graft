@@ -73,7 +73,7 @@ public sealed class ShortcutStoreTests : IDisposable
     {
         var store = new ShortcutStore();
         var one = Shortcut.New("One", folder: "Claude-Shared", source: ShortcutSource.Own);
-        var two = Shortcut.New("Two", folder: "Claude-Shared", source: ShortcutSource.Own);
+        var two = Shortcut.New("Two", folder: "claude-shared", source: ShortcutSource.Own);
         store.Add(one);
         store.Add(two);
         Directory.CreateDirectory(one.ProfileDir);
@@ -81,6 +81,22 @@ public sealed class ShortcutStoreTests : IDisposable
         var problem = store.Delete(one.Id, deletingProfile: true);
         Assert.NotNull(problem);   // refused: two still uses the folder
         Assert.True(Directory.Exists(one.ProfileDir));
+        Assert.Null(store.Get(one.Id));
+        Assert.NotNull(new ShortcutStore().Get(two.Id));
+    }
+
+    [Fact(DisplayName = "a refused profile deletion keeps its shortcut and its borrowers")]
+    public void FailedDeleteKeepsShortcut()
+    {
+        var store = new ShortcutStore();
+        var invalid = Shortcut.New("Old shortcut", folder: "claudegraft");
+        var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(invalid.Id));
+        store.Add(invalid);
+        store.Add(borrower);
+        Assert.Throws<ProfileException>(() => store.Delete(invalid.Id, deletingProfile: true));
+        var reloaded = new ShortcutStore();
+        Assert.NotNull(reloaded.Get(invalid.Id));
+        Assert.Equal(invalid.Id, reloaded.Get(borrower.Id)!.Source.ShortcutId);
     }
 
     [Fact(DisplayName = "unique names start numbering at two")]

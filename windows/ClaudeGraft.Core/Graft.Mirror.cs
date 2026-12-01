@@ -137,6 +137,10 @@ public static partial class Graft
         var recordsAsLoaded = LoadRecordBaselines(key);
         var records = new Dictionary<string, RecordBaseline>(recordsAsLoaded);
         var moved = 0;
+        var listedHere = new HashSet<string>(oneNames.Where(IsMirrored));
+        var listedThere = new HashSet<string>(otherNames.Where(IsMirrored));
+        var names = new HashSet<string>(listedHere);
+        names.UnionWith(listedThere);
 
         // A side holding none of the names the baseline describes, while the
         // other still holds them, has not had its sidebar cleared one chat at a
@@ -214,6 +218,7 @@ public static partial class Graft
                 return true;
             }
             moved += 2;
+            names.Add(file);
             Settle(file, (carriedData, Digest(MirrorData(carriedData))), null);
             var landed = true;
             foreach (var f in new[] { one, other })
@@ -271,11 +276,7 @@ public static partial class Graft
             if (allLanded) Settle(name, settled, null);
         }
 
-        var listedHere = new HashSet<string>(oneNames.Where(IsMirrored));
-        var listedThere = new HashSet<string>(otherNames.Where(IsMirrored));
-        var names = new HashSet<string>(listedHere);
-        names.UnionWith(listedThere);
-        foreach (var name in names.OrderBy(n => n, StringComparer.Ordinal))
+        foreach (var name in names.OrderBy(n => n, StringComparer.Ordinal).ToList())
         {
             var here = Read(one, name);
             var there = Read(other, name);

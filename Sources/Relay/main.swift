@@ -287,7 +287,12 @@ final class Relay {
                 try await client.send(Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8))
                 await splice(client, far)
             } else if let url = URL(string: head.target), url.scheme == "http", let host = url.host {
-                guard let far = await reach((host, UInt16(url.port ?? 80))) else {
+                guard let port = UInt16(exactly: url.port ?? 80), port > 0 else {
+                    try? await client.send(HTTPMessage.failure(400, "Bad Request", "The relay could not read that address."))
+                    client.close()
+                    return
+                }
+                guard let far = await reach((host, port)) else {
                     try? await client.send(HTTPMessage.failure(502, "Bad Gateway", "The relay could not reach \(host)."))
                     client.close()
                     return

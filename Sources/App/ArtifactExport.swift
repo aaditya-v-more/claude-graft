@@ -56,13 +56,16 @@ enum ArtifactExport {
     /// thread, where an archive of many files held the whole window still.
     private static func zip(_ folder: URL, to destination: URL) async throws {
         try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: destination)
+            let staged = destination.deletingLastPathComponent().appending(path: ".graft-export-\(UUID().uuidString).zip")
+            defer { try? FileManager.default.removeItem(at: staged) }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            process.arguments = ["-c", "-k", "--norsrc", folder.path, destination.path]
+            process.arguments = ["-c", "-k", "--norsrc", folder.path, staged.path]
             do { try process.run() } catch { throw Failure.unwritable }
             process.waitUntilExit()
-            guard process.terminationStatus == 0 else { throw Failure.unwritable }
+            guard process.terminationStatus == 0, rename(staged.path, destination.path) == 0 else {
+                throw Failure.unwritable
+            }
         }.value
     }
 

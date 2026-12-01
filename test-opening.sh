@@ -10,6 +10,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BUILD/launcher"
 # it runs. No real histories, credentials or shortcut registrations are used.
 sed '/^Graft.run(config)$/i\
 Graft.applicationSupportOverride = URL(fileURLWithPath: config.profileDir).deletingLastPathComponent()\
+Graft.stateLockPatience = 0.2\
 Graft.claudeProjectsOverride = Graft.applicationSupport.appending(path: "empty-projects")\
 Graft.claudeConfigFileOverride = Graft.applicationSupport.appending(path: "empty-login.json")\
 ' "$ROOT/Sources/Launcher/main.swift" > "$BUILD/launcher/main.swift"

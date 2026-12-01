@@ -17,14 +17,13 @@ file, so a second descriptor would wait on the first for good. A launcher holds
 it across `apply` and `squareUp` together and lets it go before `launch`, which
 takes `SidebarSync.withLaunchLock`; nothing takes the state lock on the way into
 the launch lock's work, so the two are never held in opposite orders. The usual
-case costs one non-blocking `flock` and no wait. A pass that waits longer than
-`stateLockPatience` (twenty seconds) goes ahead without it and notes
-`state-lock.gave-up`, because a launcher that waited for good on a hung pass
-would never open its Claude, and going ahead is what every pass did before. The
-App's own callers on the main thread (saving a shortcut, deleting one) can now
-wait for a sweep in progress; that is the price of not losing its work.
+case costs one non-blocking `flock` and no wait. On Mac a pass waits up to
+`stateLockPatience` (twenty seconds) across both the local and file locks.
+If another pass still holds either lock, syncing waits for the next pass.
+The launcher opens Claude with its existing files. Saving or deleting a
+shortcut and copying chats report the failure so the person can retry.
 
-On Windows a pass that waits out `StateLock.Patience` runs nothing instead:
+On Windows a pass that waits out `StateLock.Patience` also skips its work:
 `StateLock.Run` throws `StateBusyException`, and `Launcher` notes
 `launch.state-busy` or `sweep.state-busy` and opens the window anyway with
 whatever is already shared. Going ahead was only safe against a pass that had

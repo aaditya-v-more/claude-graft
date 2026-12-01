@@ -1430,7 +1430,7 @@ html.js .reveal.in { opacity: 1; transform: none; }
         var area = document.createElement('textarea');
         area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
         document.body.appendChild(area); area.select();
-        try { document.execCommand('copy'); copied(button); } catch (e) {}
+        try { if (document.execCommand('copy')) copied(button); } catch (e) {}
         document.body.removeChild(area);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {

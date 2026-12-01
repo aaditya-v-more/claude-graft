@@ -123,6 +123,7 @@ final class ProjectCenter: ObservableObject {
             results = results.filter { $0.account != id }
         }
         codeLists[id] = nil
+        projectGenerations[id, default: 0] += 1
         projectStates[id] = nil
         if askedForProjects { Task { await loadProjects(id) } }
         if let searched { search(searched) }
@@ -226,7 +227,7 @@ final class ProjectCenter: ObservableObject {
             var lists: [UUID: [SearchHit]] = [:]
             await withTaskGroup(of: (UUID, Result<[SearchHit], Error>).self) { group in
                 for id in ids {
-                    group.addTask { (id, await self.searchOne(id, query)) }
+                    group.addTask { (id, await self.searchOne(id, query, generation: generation)) }
                 }
                 for await (id, outcome) in group {
                     // A newer search has started, and this one's answers would
@@ -251,7 +252,7 @@ final class ProjectCenter: ObservableObject {
         }
     }
 
-    private func searchOne(_ id: UUID, _ query: String) async -> Result<[SearchHit], Error> {
+    private func searchOne(_ id: UUID, _ query: String, generation: Int) async -> Result<[SearchHit], Error> {
         do {
             let org = try await accounts.organization(of: id)
             let session = accounts.session(id)
@@ -259,7 +260,7 @@ final class ProjectCenter: ObservableObject {
                                                 body: ClaudeAPI.searchBody(query: query))
             guard answer.status == 200, let chats = ClaudeAPI.chats(from: answer.data, account: id)
             else { throw ClaudeWebSession.Failure.unreadable }
-            let code = await codeSessions(id, org: org, session: session)
+            let code = await codeSessions(id, org: org, session: session, generation: generation)
             let local = await localSessions(readSince: code.read)
             let hits = ClaudeAPI.codeHits(query, account: id, accountUuid: accounts.account(id)?.accountUuid,
                                           organization: org, remote: code.sessions, complete: code.complete,
@@ -273,7 +274,7 @@ final class ProjectCenter: ObservableObject {
     /// An account with no Code sessions, or whose session list will not
     /// answer, still has its chats searched; only the chats' failure fails it.
     private func codeSessions(_ id: UUID, org: String,
-                              session: ClaudeWebSession) async
+                              session: ClaudeWebSession, generation: Int) async
         -> (sessions: [RemoteCodeSession], complete: Bool, read: Date) {
         if let kept = codeLists[id], Date().timeIntervalSince(kept.read) < Self.codeListLifetime {
             return (kept.sessions, kept.complete, kept.read)
@@ -299,7 +300,9 @@ final class ProjectCenter: ObservableObject {
         } catch {
             return (found, false, started)
         }
-        codeLists[id] = (started, found, complete)
+        if generation == searchGeneration, accounts.account(id)?.org == org {
+            codeLists[id] = (started, found, complete)
+        }
         return (found, complete, started)
     }
 

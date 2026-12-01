@@ -72,8 +72,10 @@ final class SessionRecords: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.inFlight = false
-                let titles = filed.map(\.title)
-                if self.recovered != titles { self.recovered = titles }
+                if let filed {
+                    let titles = filed.map(\.title)
+                    if self.recovered != titles { self.recovered = titles }
+                }
                 if self.askedAgain {
                     self.askedAgain = false
                     self.sweep(store)

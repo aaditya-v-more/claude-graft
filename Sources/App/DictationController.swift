@@ -516,6 +516,7 @@ final class DictationController: ObservableObject {
         let key = self.key
         let last = lastTyped
         let copies = settings?.dictationCopies == true
+        let target = recording.app ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         work.async { [weak self] in
             // The press that ended a hands-free recording may still be down.
             let patience = Date().addingTimeInterval(1)
@@ -523,7 +524,7 @@ final class DictationController: ObservableObject {
             let place = DictationTyping.place()
             let afterOwn = last.map { $0.app == place.app && Date().timeIntervalSince($0.at) < 45 } ?? false
             let text = DictationText.insertion(words, before: place.before, afterOwn: afterOwn)
-            let typed = !place.isPassword && DictationTyping.type(text)
+            let typed = !place.isPassword && DictationTyping.type(text, into: target)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if typed, copies { DictationTyping.copy(words) }

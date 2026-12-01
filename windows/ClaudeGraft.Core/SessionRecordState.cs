@@ -68,11 +68,21 @@ public sealed class SessionRecordState
 /// </summary>
 public static class AtomicWrite
 {
-    public static void Bytes(string path, byte[] data)
+    public static void Bytes(string path, byte[] data) =>
+        Replace(path, tmp => File.WriteAllBytes(tmp, data));
+
+    public static void Replace(string path, Action<string> write)
     {
-        var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllBytes(tmp, data);
-        // File.Move with overwrite is the atomic replace on the same volume.
-        File.Move(tmp, path, overwrite: true);
+        var tmp = Path.Combine(Path.GetDirectoryName(path) ?? "", ".graft-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            write(tmp);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
 }

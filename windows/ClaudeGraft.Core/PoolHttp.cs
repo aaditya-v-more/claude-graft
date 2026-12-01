@@ -153,13 +153,11 @@ public sealed class ChunkedFraming
                 continue;
             }
             var feed = input[index..].IndexOf((byte)'\n');
+            var length = feed < 0 ? input.Length - index : feed;
+            if (length > 16384 - _line.Count) throw new FormatException("chunk line too long");
+            foreach (var b in input.Slice(index, length)) _line.Add(b);
             if (feed < 0)
-            {
-                foreach (var b in input[index..]) _line.Add(b);
-                if (_line.Count > 16384) throw new FormatException("chunk line too long");
                 return input.Length;
-            }
-            foreach (var b in input.Slice(index, feed)) _line.Add(b);
             index += feed + 1;
             if (_line.Count > 0 && _line[^1] == '\r') _line.RemoveAt(_line.Count - 1);
             var text = Encoding.ASCII.GetString(_line.ToArray());

@@ -79,8 +79,9 @@ themselves, anything but the service or the door, is left alone.
 
 **A session keeps the address it started with,** so the add-on also wraps
 `fetch` once per process: a request bound for the door while the relay does not
-answer goes to the service directly, the answer kept for five seconds so a burst
-asks once. The wrappers of pi-anthropic-auth and pi-cold-compact compose with
+answer goes to the service directly. Concurrent requests share an outstanding
+probe. Each later request checks again because the relay may have quit. The
+wrappers of pi-anthropic-auth and pi-cold-compact compose with
 it in either order.
 
 **Quitting Graft leaves the add-on in,** unlike the command line's lines. A Pi

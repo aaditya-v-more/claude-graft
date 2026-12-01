@@ -30,30 +30,18 @@ public static class ArtifactExporter
 
     public static async Task Write(string folder, ArtifactExportFormat format, bool singleFile, string destination)
     {
-        byte[] data;
-        switch (format)
+        try
         {
-            case ArtifactExportFormat.Html when singleFile:
-                try { data = await File.ReadAllBytesAsync(Path.Combine(folder, "index.html")); }
-                catch (IOException) { throw new ExportFailure(Problem.Unwritable); }
-                break;
-            case ArtifactExportFormat.Html:
-                // Off the UI thread: an archive of many files held the window still.
-                await Task.Run(() =>
-                {
-                    try
-                    {
-                        File.Delete(destination);
-                        ZipFile.CreateFromDirectory(folder, destination);
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ExportFailure(Problem.Unwritable); }
-                });
+            if (format == ArtifactExportFormat.Html && !singleFile)
+            {
+                await Task.Run(() => AtomicWrite.Replace(destination, tmp => ZipFile.CreateFromDirectory(folder, tmp)));
                 return;
-            default:
-                data = await Render(folder, format);
-                break;
+            }
+            var data = format == ArtifactExportFormat.Html
+                ? await File.ReadAllBytesAsync(Path.Combine(folder, "index.html"))
+                : await Render(folder, format);
+            await Task.Run(() => AtomicWrite.Bytes(destination, data));
         }
-        try { await File.WriteAllBytesAsync(destination, data); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ExportFailure(Problem.Unwritable); }
     }
 

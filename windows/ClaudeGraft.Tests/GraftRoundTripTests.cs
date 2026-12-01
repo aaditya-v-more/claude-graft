@@ -106,4 +106,34 @@ public sealed class GraftRoundTripTests : IDisposable
         // ...and the merge is one-way: what came into the source stays there.
         Assert.True(HasChat(main, "AAAA", "ORG-A", "mine"));
     }
+
+    [Fact(DisplayName = "undoing an old pair through a linked account folder leaves the lender's chats intact")]
+    public void HandBackSkipsLinkedAccount()
+    {
+        var main = MakeProfile("Claude", "AAAA", "ORG", "shared");
+        var work = MakeProfile("Claude-Work", "BBBB", "ORG");
+        var source = OrgDir(main, "AAAA", "ORG");
+        var mine = OrgDir(work, "BBBB", "ORG");
+        Graft.MirrorChatFolders(mine, source);
+        var borrowerAccount = Path.GetDirectoryName(mine)!;
+        Directory.Delete(borrowerAccount, recursive: true);
+        Junction.Create(borrowerAccount, Path.GetDirectoryName(source)!);
+
+        Graft.UnmirrorChatStores(work);
+        Assert.True(HasChat(main, "AAAA", "ORG", "shared"));
+    }
+
+    [Fact(DisplayName = "undoing a pair after the lender's organization disappears keeps the remaining copies")]
+    public void HandBackSkipsMissingSource()
+    {
+        var main = MakeProfile("Claude", "AAAA", "ORG", "shared");
+        var work = MakeProfile("Claude-Work", "BBBB", "ORG");
+        var source = OrgDir(main, "AAAA", "ORG");
+        Graft.MirrorChatFolders(OrgDir(work, "BBBB", "ORG"), source);
+        Directory.Delete(source, recursive: true);
+
+        Graft.UnmirrorChatStores(work);
+        Assert.False(Directory.Exists(source));
+        Assert.True(HasChat(work, "BBBB", "ORG", "shared"));
+    }
 }
