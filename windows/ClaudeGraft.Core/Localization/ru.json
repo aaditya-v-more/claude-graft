@@ -1,4 +1,6 @@
 {
+  "Organization {0}": "Организация {0}",
+  "Organization": "Организация",
   // Russian for the Windows app. The key is the English on screen, as on the Mac;
   // a count's entry sits under its plural English and holds one|few|many.
 

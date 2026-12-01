@@ -37,6 +37,17 @@ public class ArtifactAPITests
         Assert.Equal("""{"title":"New \"name\""}""", ArtifactAPI.RetitleBody("New \"name\""));
     }
 
+    [Fact(DisplayName = "a second sign-in keeps the chosen chat organization while it is still offered")]
+    public void KeepsSelectedOrganization()
+    {
+        var identity = ArtifactAPI.IdentityFrom("""{"uuid":"a","email_address":"a@example.com","memberships":[{"organization":{"uuid":"home","capabilities":["chat"]}},{"organization":{"uuid":"work","name":"Work","capabilities":["chat"]}}]}""")!;
+        var store = Guid.NewGuid();
+        var (accounts, _) = ArtifactAccounts.SignedIn([new(store, identity.Email, "a", "work")], store, identity);
+        Assert.Equal("work", Assert.Single(accounts).Org);
+        Assert.Equal("Work", identity.Organizations![1].Name);
+        Assert.Equal("home", identity.Selected("gone"));
+    }
+
     [Fact(DisplayName = "an account in a team as well is asked about under the organization that chats")]
     public void Identity()
     {
@@ -45,7 +56,9 @@ public class ArtifactAPITests
               {"organization":{"uuid":"team-org","capabilities":["raven"]}},
               {"organization":{"uuid":"chat-org","capabilities":["chat","claude_pro"]}}]}
             """;
-        Assert.Equal(new ArtifactAPI.Identity("acc-1", "me@example.com", "chat-org"), ArtifactAPI.IdentityFrom(account));
+        var identity = Assert.IsType<ArtifactAPI.Identity>(ArtifactAPI.IdentityFrom(account));
+        Assert.Equal(("acc-1", "me@example.com", "chat-org"), (identity.AccountUuid, identity.Email, identity.Org));
+        Assert.Equal("chat-org", Assert.Single(identity.Organizations!).Id);
         Assert.Null(ArtifactAPI.IdentityFrom("""{"error":"unauthorized"}"""));
         Assert.Null(ArtifactAPI.IdentityFrom("<html>"));
     }

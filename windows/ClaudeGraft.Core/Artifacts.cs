@@ -11,7 +11,9 @@ namespace ClaudeGraft.Core;
 /// through Graft; this is what the account said about itself, so the list can
 /// name it before it is asked.
 /// </summary>
-public sealed record ArtifactAccount(Guid Id, string? Email, string? AccountUuid, string? Org);
+public sealed record ArtifactAccount(Guid Id, string? Email, string? AccountUuid, string? Org, IReadOnlyList<ArtifactOrganization>? Organizations = null);
+
+public sealed record ArtifactOrganization(string Id, string Name);
 
 public static class ArtifactAccounts
 {
@@ -22,7 +24,8 @@ public static class ArtifactAccounts
     public static (List<ArtifactAccount> Accounts, List<Guid> Retired) SignedIn(
         IReadOnlyList<ArtifactAccount> accounts, Guid store, ArtifactAPI.Identity identity)
     {
-        var record = new ArtifactAccount(store, identity.Email, identity.AccountUuid, identity.Org);
+        var earlier = accounts.FirstOrDefault(a => a.AccountUuid == identity.AccountUuid);
+        var record = new ArtifactAccount(store, identity.Email, identity.AccountUuid, identity.Selected(earlier?.Org), identity.Organizations);
         var retired = accounts.Where(a => a.AccountUuid == identity.AccountUuid && a.Id != store).Select(a => a.Id).ToList();
         var replaced = retired.Append(store).ToHashSet();
         var list = accounts.Where(a => !replaced.Contains(a.Id)).ToList();
@@ -263,7 +266,10 @@ public static class ArtifactAPI
 
     private static bool IsAccountPath(string path) => path == AccountPath || path.StartsWith(AccountPath + "?", StringComparison.Ordinal);
 
-    public sealed record Identity(string AccountUuid, string Email, string Org);
+    public sealed record Identity(string AccountUuid, string Email, string Org, IReadOnlyList<ArtifactOrganization>? Organizations = null)
+    {
+        public string Selected(string? chosen) => chosen is not null && Organizations?.Any(o => o.Id == chosen) == true ? chosen : Org;
+    }
 
     /// Artifacts live under the organization that can chat; an account in a
     /// team as well belongs to both, and the first listed is not reliably either.
@@ -272,9 +278,13 @@ public static class ArtifactAPI
         if (Parse(json) is not JsonObject o || Str(o, "uuid") is not { } uuid || Str(o, "email_address") is not { } email
             || o["memberships"] is not JsonArray memberships) return null;
         var organizations = memberships.Select(m => (m as JsonObject)?["organization"] as JsonObject).OfType<JsonObject>().ToList();
-        var chat = organizations.FirstOrDefault(org => org["capabilities"] is JsonArray caps && caps.Any(c => c is JsonValue v && v.TryGetValue<string>(out var s) && s == "chat"))
-            ?? organizations.FirstOrDefault();
-        return chat is not null && Str(chat, "uuid") is { } orgId ? new Identity(uuid, email, orgId) : null;
+        var chat = organizations.Where(org => org["capabilities"] is JsonArray caps &&
+            caps.Any(c => c is JsonValue v && v.TryGetValue<string>(out var s) && s == "chat")).ToList();
+        var offered = (chat.Count > 0 ? chat.AsEnumerable() : organizations.Take(1))
+            .Select((org, index) => Str(org, "uuid") is string id
+                ? new ArtifactOrganization(id, Str(org, "name") is { Length: > 0 } name ? name : L10n.Format("Organization {0}", index + 1))
+                : null).OfType<ArtifactOrganization>().ToList();
+        return offered.Count > 0 ? new Identity(uuid, email, offered[0].Id, offered) : null;
     }
 
     /// Null for anything that is not a list, such as a challenge page, which

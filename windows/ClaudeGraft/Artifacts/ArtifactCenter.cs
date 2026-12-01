@@ -145,18 +145,28 @@ public sealed class ArtifactCenter
     private void SignedIn(Guid id, ArtifactAPI.Identity identity)
     {
         _signIn = null;
-        var scopeChanged = Account(id) is { } before
-            && (before.AccountUuid != identity.AccountUuid || before.Org != identity.Org);
+        var before = Account(id);
         var (accounts, retired) = ArtifactAccounts.SignedIn(Accounts, id, identity);
         Accounts = accounts;
         SaveAccounts();
         foreach (var earlier in retired) Retire(earlier);
-        if (scopeChanged) _lists.Remove(id);
+        if (before is not null && (before.AccountUuid != identity.AccountUuid || before.Org != Account(id)?.Org)) _lists.Remove(id);
         Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
         if (retired.Count > 0) Status = L10n.Format("Signed in to {0} again", identity.Email);
         _sessions.GetValueOrDefault(id)?.Reset();
         LastSignIn = (id, DateTimeOffset.UtcNow);
         Changed?.Invoke();
+        _ = Load(id, again: true);
+    }
+
+    public void ChooseOrganization(Guid id, string org)
+    {
+        if (Account(id) is not { } account || account.Org == org || account.Organizations?.Any(o => o.Id == org) != true) return;
+        Accounts[Accounts.IndexOf(account)] = account with { Org = org };
+        SaveAccounts();
+        _lists.Remove(id);
+        Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
+        LastSignIn = (id, DateTimeOffset.UtcNow);
         _ = Load(id, again: true);
     }
 
@@ -467,13 +477,13 @@ public sealed class ArtifactCenter
     public async Task<string> OrganizationOf(Guid id)
     {
         var account = Account(id) ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.SignedOut);
-        if (account.Org is null || account.Email is null)
+        if (account.Org is null || account.Email is null || account.Organizations is null)
         {
             var identity = await Session(id).Identity();
             var current = Account(id) ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.SignedOut);
             if (!ReferenceEquals(account, current))
                 return current.Org ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
-            account = account with { Email = identity.Email, AccountUuid = identity.AccountUuid, Org = identity.Org };
+            account = account with { Email = identity.Email, AccountUuid = identity.AccountUuid, Org = identity.Selected(account.Org), Organizations = identity.Organizations };
             var index = Accounts.FindIndex(a => a.Id == id);
             if (index >= 0)
             {
