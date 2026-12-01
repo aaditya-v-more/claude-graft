@@ -56,6 +56,9 @@
                 <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" AutomationProperties.AutomationId="sidebar.accounts">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Tag="command-line" local:Localized.Content="Claude Code CLI" AutomationProperties.AutomationId="sidebar.command-line">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE756;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" AutomationProperties.AutomationId="sidebar.analytics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9EC;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>

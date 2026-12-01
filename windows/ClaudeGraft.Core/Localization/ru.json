@@ -1,4 +1,7 @@
 {
+  "Not signed in. Run claude in a terminal and sign in first.": "Вход не выполнен. Сначала запустите claude в терминале и войдите.",
+  "Change Order…": "Изменить порядок…",
+  "Claude Code CLI": "Claude Code CLI",
   "From the cache: {0:P0}": "Из кэша: {0:P0}",
   "Sessions: {0:N0}": "Сеансов: {0:N0}",
   "API equivalent": "По ценам API",

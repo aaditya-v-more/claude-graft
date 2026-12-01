@@ -113,6 +113,7 @@ public sealed partial class MainWindow : Window
         (string Title, string Subtitle) heading = tag switch
         {
             "accounts" => (L10n.Text("Accounts"), L10n.Text("Order of use")),
+            "command-line" => (L10n.Text("Claude Code CLI"), "Claude Graft"),
             "analytics" => (L10n.Text("Analytics"), L10n.Text("Claude Code tokens on this PC")),
             "artifacts" => (L10n.Text("Artifacts"), L10n.Text("Every account")),
             "projects" => (L10n.Text("Projects"), L10n.Text("Every account")),
@@ -393,10 +394,12 @@ public sealed partial class MainWindow : Window
         SectionFrame.Visibility = claudes ? Visibility.Collapsed : Visibility.Visible;
         // Navigated every time, to pages the Frame keeps, so each visit plays the opening
         // transition and a page comes back as it was left; loading again refreshes it.
-        var section = tag switch { "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage), "analytics" => typeof(AnalyticsPage), "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage), "search" => typeof(SearchPage), "settings" => typeof(SettingsPage), _ => null };
+        var section = tag switch { "command-line" => typeof(CommandLinePage), "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage), "analytics" => typeof(AnalyticsPage), "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage), "search" => typeof(SearchPage), "settings" => typeof(SettingsPage), _ => null };
         if (section is not null)
         {
             SectionFrame.Navigate(section, null, new Microsoft.UI.Xaml.Media.Animation.EntranceNavigationTransitionInfo());
+            if (SectionFrame.Content is CommandLinePage cli)
+                cli.ChangeOrder = () => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts"));
             SectionFrame.BackStack.Clear();
         }
         else if (claudes && !_rebuilding && _leftClaudes && RootFrame.Content is MainPage back)
