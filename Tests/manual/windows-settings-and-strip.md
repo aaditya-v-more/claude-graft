@@ -10,10 +10,11 @@ to quit Graft.
    Expect: a "Help and feedback" card with Help, What's New, Report a Problem
    and Email, laid out on one line inside the card at the default window size
    and when maximised.
-2. Press Help, then What's New, then Report a Problem.
-   Expect: the browser opens graft.aadityamore.com, the repository's releases
-   page and a new-issue page, in turn. If GitHub asks for sign-in, record the
-   requested URL and the redirect; do not sign into another account.
+2. Press Help, then What's New. Expect the site in the browser and the release
+   list in Graft. Choose All Release Notes to visit the repository's releases
+   page. Put the list away. A donation prompt appears at most once for this
+   release line. Open Report a Problem and expect a new-issue page. If GitHub
+   asks for sign-in, record the requested URL and leave the account as found.
 3. Press Email.
    Expect: the mail app (or the "choose an app" box if none is set) opens a
    message to aadityavmore@gmail.com, subject "Claude Graft <version>", whose
