@@ -19,6 +19,9 @@ namespace ClaudeGraft;
 /// </summary>
 public partial class App : Application
 {
+    private static readonly bool UsedBefore = File.Exists(Path.Combine(GraftPaths.OwnData, "settings.json"))
+        || File.Exists(Path.Combine(GraftPaths.OwnData, "shortcuts.json"));
+
     public static ShortcutStore Store { get; } = new();
 
     /// The app's preferences, applied by every window as it is built and again
@@ -252,7 +255,13 @@ public partial class App : Application
         // At sign-in a tray app comes up hidden by default — the notification-area
         // icon is the whole of it until asked for more. A launch a person starts
         // always opens the manager: hidden, it looked as if nothing had happened.
-        if (AutomaticLaunch.ShowsManager(Settings.StartHidden, Environment.GetCommandLineArgs())) ShowManager();
+        var news = WhatsNew.Load();
+        if (news.Due(Updater.Current, UsedBefore)) ShowWhatsNew();
+        else
+        {
+            if (news.Seen != WhatsNew.Line(Updater.Current)) (news with { Seen = WhatsNew.Line(Updater.Current) }).Save();
+            if (AutomaticLaunch.ShowsManager(Settings.StartHidden, Environment.GetCommandLineArgs())) ShowManager();
+        }
         System.Threading.Tasks.Task.Run(AutoStart.Refresh);
 
         // The one thing the app does off nobody's press: keep an opted-in
@@ -736,6 +745,8 @@ public partial class App : Application
         window.Closed += (_, _) => { if (_window == window) _window = null; };
         return window;
     }
+
+    internal void ShowWhatsNew() => OnUi(() => Manager().ShowWhatsNew());
 
     private void ShowManager() => OnUi(() =>
     {

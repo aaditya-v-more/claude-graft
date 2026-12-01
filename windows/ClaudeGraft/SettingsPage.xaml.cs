@@ -96,6 +96,8 @@ public sealed partial class SettingsPage : Page
         Changed(sender, e);
     }
 
+    private void WhatsNew_Click(object sender, RoutedEventArgs e) => App.Instance.ShowWhatsNew();
+
     private void AutoStart_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_loading) AutoStart.Set(AutoStartSwitch.IsOn);

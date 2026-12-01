@@ -420,6 +420,44 @@ public sealed partial class MainWindow : Window
     // Graft is one author's app carried to Windows by another; a tip can go to either.
     private void Donate_Click(object sender, RoutedEventArgs e) => ShowSupport();
 
+    private bool _showingNews;
+    internal async void ShowWhatsNew()
+    {
+        if (_showingNews) return;
+        _showingNews = true;
+        try
+        {
+            Show();
+            if (Content is FrameworkElement root && root.XamlRoot == null)
+            {
+                var loaded = new TaskCompletionSource();
+                root.Loaded += (_, _) => loaded.TrySetResult();
+                await loaded.Task;
+            }
+            var line = WhatsNew.Line(Updater.Current);
+            if (line != "2.3") { await Windows.System.Launcher.LaunchUriAsync(new Uri(Links.Releases)); return; }
+            var list = new StackPanel { Spacing = 8 };
+            foreach (var item in new[] { L10n.Text("A page for every account"), L10n.Text("Auto-start"),
+                L10n.Text("A conversation stays on its account"), L10n.Text("More than one organization") })
+                list.Children.Add(new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap });
+            list.Children.Add(new HyperlinkButton { Content = L10n.Text("All Release Notes"), NavigateUri = new Uri(Links.Releases) });
+            var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = L10n.Text("What’s New in Claude Graft"),
+                Content = list, PrimaryButtonText = L10n.Text("Continue"), SecondaryButtonText = L10n.Text("Donate") };
+            var result = await dialog.ShowAsync();
+            var news = WhatsNew.Load();
+            (news with { Seen = line, Asked = line }).Save();
+            if (result == ContentDialogResult.Secondary) ShowSupport();
+            else if (news.Asked != line)
+            {
+                var ask = new ContentDialog { XamlRoot = Content.XamlRoot, Title = L10n.Text("Support Claude Graft"),
+                    Content = L10n.Text("Graft is free. A tip on Ko-fi keeps it worked on."), PrimaryButtonText = L10n.Text("Donate"), CloseButtonText = L10n.Text("Not Now") };
+                if (await ask.ShowAsync() == ContentDialogResult.Primary) ShowSupport();
+            }
+        }
+        catch (System.Runtime.InteropServices.COMException) { }
+        finally { _showingNews = false; }
+    }
+
     public async void ShowSupport()
     {
         Show();

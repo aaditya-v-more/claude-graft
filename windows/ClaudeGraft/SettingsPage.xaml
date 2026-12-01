@@ -166,7 +166,7 @@
                                 <primitives:InfoBarPanel HorizontalAlignment="Left" Margin="0,6,0,0">
                                     <HyperlinkButton local:Localized.Content="Help" NavigateUri="https://graft.aadityamore.com/"
                                                      AutomationProperties.AutomationId="settings.help" />
-                                    <HyperlinkButton local:Localized.Content="What’s New" NavigateUri="https://github.com/aaditya-v-more/claude-graft/releases"
+                                    <HyperlinkButton local:Localized.Content="What’s New" Click="WhatsNew_Click"
                                                      AutomationProperties.AutomationId="settings.whatsNew" />
                                     <HyperlinkButton local:Localized.Content="Report a Problem" NavigateUri="https://github.com/aaditya-v-more/claude-graft/issues/new"
                                                      AutomationProperties.AutomationId="settings.reportProblem" />
