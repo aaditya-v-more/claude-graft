@@ -17,6 +17,24 @@ public sealed record ArtifactOrganization(string Id, string Name);
 
 public static class ArtifactAccounts
 {
+    public sealed record LocalClaude(string Name, string Account, string? Organization);
+
+    public static string? ClaudeName(ArtifactAccount account, IEnumerable<LocalClaude> claudes)
+    {
+        var matches = claudes.Where(c => c.Account == account.AccountUuid);
+        if (account.Organizations is not { Count: > 1 }) return matches.FirstOrDefault()?.Name;
+        return (matches.FirstOrDefault(c => string.Equals(c.Organization, account.Org, StringComparison.OrdinalIgnoreCase))
+            ?? matches.FirstOrDefault(c => c.Organization is null))?.Name;
+    }
+
+    public static ArtifactAPI.Identity Starting(ArtifactAPI.Identity identity, IEnumerable<LocalClaude> claudes)
+    {
+        foreach (var claude in claudes.Where(c => c.Account == identity.AccountUuid))
+            if (identity.Organizations?.FirstOrDefault(o => o.Id.Equals(claude.Organization, StringComparison.OrdinalIgnoreCase)) is { } organization)
+                return identity with { Org = organization.Id };
+        return identity;
+    }
+
     /// A second sign-in to a listed account is made because the first stopped
     /// working, and a sign-in is never read out of one store into another; so
     /// the record moves to the new store, keeping its place, and the stores it

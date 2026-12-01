@@ -46,6 +46,10 @@ public class ArtifactAPITests
         Assert.Equal("work", Assert.Single(accounts).Org);
         Assert.Equal("Work", identity.Organizations![1].Name);
         Assert.Equal("home", identity.Selected("gone"));
+        ArtifactAccounts.LocalClaude[] profiles = [new("Work Claude", "a", "WORK")];
+        Assert.Equal("work", ArtifactAccounts.Starting(identity, profiles).Org);
+        Assert.Equal("Work Claude", ArtifactAccounts.ClaudeName(accounts[0], profiles));
+        Assert.Null(ArtifactAccounts.ClaudeName(accounts[0] with { Org = "home" }, profiles));
     }
 
     [Fact(DisplayName = "an account in a team as well is asked about under the organization that chats")]
