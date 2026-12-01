@@ -11,12 +11,13 @@ public static class SharedChats
 
     public static List<Chat> Recent(IEnumerable<Chat> chats, Source source, DateTimeOffset now) =>
         chats.Where(chat => chat.LastAt >= now.AddDays(-1))
+            .OrderByDescending(chat => chat.LastAt).Take(50)
             .Where(chat => source == Source.All || source == (chat.Claude switch
             {
                 UsageSharing.CliKey => Source.Cli,
                 UsageSharing.PiKey => Source.Pi,
                 _ => Source.Desktop,
-            })).OrderByDescending(chat => chat.LastAt).Take(50).ToList();
+            })).ToList();
 
     public sealed record Chat
     {

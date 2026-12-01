@@ -739,7 +739,6 @@
   "Model requests can be answered by the accounts chosen here. Each conversation stays on its answering account while that account has room. A request answered by another account carries the conversation to that account.": "На запросы к модели могут отвечать выбранные здесь аккаунты. Каждый разговор остаётся на отвечающем аккаунте, пока у него есть запас. Если на запрос ответит другой аккаунт, разговор перейдёт к нему.",
   "New Pi sessions draw on the accounts you choose here. Sessions already running keep their current connection.": "Новые сессии Pi используют выбранные здесь аккаунты. Уже запущенные сессии сохраняют текущее подключение.",
   "Share Claude Code usage in terminals, editors, and apps that start Claude Code. Restart a session to pick up changes.": "Используйте общие лимиты Claude Code в терминалах, редакторах и приложениях, которые его запускают. Чтобы применить изменения, перезапустите сессию.",
-  "Add Account": "Добавить аккаунт",
   "Not signed in. Run Pi and use /login to sign in with Anthropic.": "Вход не выполнен. Запустите Pi и войдите в Anthropic командой /login.",
   "The login could not be read.": "Не удалось прочитать данные входа.",
   "Signed in as {0} · {1}": "Вход выполнен как {0} · {1}",
@@ -791,6 +790,5 @@
   "Dictation history": "История диктовки",
   "Clear History": "Очистить историю",
   "Copy": "Копировать",
-  "Remove": "Удалить",
   "No dictations yet.": "Пока нет записей диктовки."
 }

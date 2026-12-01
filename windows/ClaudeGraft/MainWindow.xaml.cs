@@ -430,7 +430,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowPi() => PiItem.Visibility = PiHarness.Installed
         || UsageSharing.Load().Lenders.GetValueOrDefault(UsageSharing.PiKey) is { Count: > 0 }
-        || Sections.SelectedItem == PiItem ? Visibility.Visible : Visibility.Collapsed;
+        || ReferenceEquals(Sections.SelectedItem, PiItem) ? Visibility.Visible : Visibility.Collapsed;
 
     // Graft is one author's app carried to Windows by another; a tip can go to either.
     private void Donate_Click(object sender, RoutedEventArgs e) => ShowSupport();

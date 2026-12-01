@@ -72,9 +72,9 @@
 
 ### Dictation — [notes/dictation.md](../../notes/dictation.md)
 
-- **Off until switched on, and the Mac alone.** Accessibility and the microphone are asked from the switch, never from a key press.
+- **Off until switched on.** The switch asks for Accessibility and microphone access on Mac and checks microphone access on Windows.
 - **What is said goes to `api.anthropic.com` alone,** with a borrowed `user:inference` login through `UsageAPI.session`; the login rides in a header, never the address. Nothing said is written to disk but by History, nor ever to the diagnostics log.
-- **Only keys that type nothing are offered** (`DictationKey.all`); a stored code outside them reads as Right Command.
+- **Only keys that type nothing are offered.** An unknown stored key reads as Right Command on Mac and Right Ctrl on Windows.
 - **The microphone opens with the press; nothing is sent or shown until it outlasts a tap or is doubled** (`DictationGesture`). Another key under the held one is a shortcut and discards the recording, and so does a click before the press outlasts a tap; after that the pointer ends nothing, and scrolls are not watched.
 - **A recording ends by itself** at ten minutes, after forty-five quiet seconds hands-free, and when the microphone goes (`DictationLimits`), typing what was heard; sleep, a locked screen and the switch going off discard it.
 - **With History on, what a recording heard is kept however it ended,** typed or not, except after Escape and when a password field had the keyboard while it ran (`metPassword`). One cut short is kept at once and still written down to its end (`putAway`), the corrected text replacing its entry in place; with History off it is dropped at once, and no sound leaves after the pill has gone. One under way is written to its own file every two seconds, which the next launch folds in (`DictationHistory`).
