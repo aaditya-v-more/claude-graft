@@ -452,7 +452,7 @@ public sealed partial class MainPage : Page
 
     private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.ImageSource?> PresetIcons = [];
 
-    private static Microsoft.UI.Xaml.Media.ImageSource? PresetIcon(string preset) =>
+    internal static Microsoft.UI.Xaml.Media.ImageSource? PresetIcon(string preset) =>
         PresetIcons.TryGetValue(preset, out var known) ? known
             : PresetIcons[preset] = ShortcutIcons.Preview(preset) is { } file
                 ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(file)) : null;

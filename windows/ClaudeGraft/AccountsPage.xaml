@@ -5,14 +5,50 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:ClaudeGraft"
     Background="Transparent">
-    <ScrollViewer>
-        <StackPanel Padding="16" Spacing="16">
-            <ComboBox x:Name="Mode" local:Localized.Header="Order of use" SelectionChanged="Mode_SelectionChanged"
-                      AutomationProperties.AutomationId="order.mode">
-                <ComboBoxItem local:Localized.Content="By weekly reset" />
-                <ComboBoxItem local:Localized.Content="My order" />
-            </ComboBox>
-            <StackPanel x:Name="Rows" Spacing="12" />
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="Padding" Value="16,4" />
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock local:Localized.Text="Order of use" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Style="{StaticResource InfoGlyphButton}"
+                        local:Localized.AutomationName="About Order of use" AutomationProperties.AutomationId="accounts.order.info"
+                        local:Localized.ToolTip="About Order of use">
+                    <FontIcon Glyph="&#xE946;" FontSize="14" />
+                    <Button.Flyout>
+                        <Flyout><TextBlock x:Name="OrderNote" MaxWidth="360" TextWrapping="Wrap" /></Flyout>
+                    </Button.Flyout>
+                </Button>
+                <ComboBox Grid.Column="3" x:Name="Mode" SelectionChanged="Mode_SelectionChanged"
+                          local:Localized.AutomationName="Order of use" AutomationProperties.AutomationId="order.mode">
+                    <ComboBoxItem local:Localized.Content="By weekly reset" />
+                    <ComboBoxItem local:Localized.Content="My order" />
+                </ComboBox>
+            </Grid>
+
+            <Border x:Name="OrderCard" Style="{StaticResource Card}">
+                <StackPanel x:Name="Rows" />
+            </Border>
+
+            <TextBlock x:Name="NoAccounts" local:Localized.Text="No accounts are signed in. Add one from a Claude's Shared usage."
+                       TextWrapping="Wrap" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                       AutomationProperties.AutomationId="accounts.none" />
+
+            <StackPanel x:Name="Sections" Spacing="12" />
         </StackPanel>
     </ScrollViewer>
 </Page>
