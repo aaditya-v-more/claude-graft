@@ -76,7 +76,9 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream)
         var session = head.Value("x-claude-code-session-id");
         var pinned = PoolRequest.MustStayWithSender(body, head.Value("content-encoding"));
         var continuing = PoolRequest.ContinuesThread(body);
-        var attempts = state.Plan(own, session, pinned, continuing || PoolRequest.CarriesBoundReasoning(body));
+        var begins = PoolRequest.StartsConversation(body);
+        var parents = session != null && state.NeedsParents(session) ? SessionLineage.Parents(session) : null;
+        var attempts = state.Plan(own, session, pinned, continuing || PoolRequest.CarriesBoundReasoning(body), begins: begins, parents: parents);
         var model = PoolRequest.Model(body);
         var cache = PoolPolicy.CacheLifetime(body);
 

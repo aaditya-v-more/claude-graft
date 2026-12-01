@@ -51,6 +51,44 @@ public sealed class PoolState
     private Dictionary<string, Conversation> _conversations = new();
     private readonly List<PoolRouting> _recent = new();
     private int _active;
+    private readonly Dictionary<string, NextAccount> _next = new();
+    private readonly Dictionary<string, (string Sender, string Account, DateTimeOffset Until)> _claimed = new();
+    private ulong _lastSleep;
+
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    private static extern uint CallNtPowerInformation(int level, IntPtr input, uint inputLength, out ulong output, uint outputLength);
+
+    private void ExpireChoices(DateTimeOffset now)
+    {
+        // SystemLastSleepTime changes even when a short sleep falls within the ten-minute choice.
+        if (OperatingSystem.IsWindows() && CallNtPowerInformation(15, IntPtr.Zero, 0, out var sleep, 8) == 0)
+        {
+            if (sleep != _lastSleep) _next.Clear();
+            _lastSleep = sleep;
+        }
+        foreach (var key in _next.Where(p => p.Value.Until <= now).Select(p => p.Key).ToList()) _next.Remove(key);
+        foreach (var key in _claimed.Where(p => p.Value.Until <= now).Select(p => p.Key).ToList()) _claimed.Remove(key);
+    }
+
+    public void ChooseNext(string sender, string? account, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            ExpireChoices(now);
+            _next.Remove(sender);
+            if (account != null && _configuration?.Members.FirstOrDefault(m => m.Id == sender) is { } member &&
+                member.BorrowsFrom is { Count: > 0 } lenders && (account == sender || lenders.Contains(account)))
+                _next[sender] = new(sender, account, now.AddMinutes(10));
+        }
+    }
+
+    public void ClearNext() { lock (_gate) _next.Clear(); }
+
+    public bool NeedsParents(string session)
+    {
+        lock (_gate) return !_conversations.ContainsKey(session);
+    }
+
 
     private string AccountKey(string id) => _configuration?.Members.FirstOrDefault(m => m.Id == id)?.AccountKey ?? id;
 
@@ -128,7 +166,7 @@ public sealed class PoolState
 
     /// bound is a request only the account that last answered can take as it
     /// stands: reasoning that account wrote, or a thread stored there.
-    public List<Attempt> Plan(string own, string? session, bool pinned, bool bound = false, DateTimeOffset? at = null)
+    public List<Attempt> Plan(string own, string? session, bool pinned, bool bound = false, DateTimeOffset? at = null, bool begins = false, IReadOnlyList<string>? parents = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
         var asSent = new List<Attempt> { new(own, null) };
@@ -158,7 +196,17 @@ public sealed class PoolState
                     prefer.Add(id);
                 // Reasoning outlives the cache, so a bound conversation stays
                 // until its account has no room, then stays wherever it went.
-                if (held?.ServedBy is string last)
+                var previous = held?.ServedBy ?? parents?.Select(id => _conversations.GetValueOrDefault(id)?.ServedBy).FirstOrDefault(id => id != null);
+                if (_next.Count > 0 || _claimed.Count > 0) ExpireChoices(now);
+                if (_claimed.TryGetValue(session, out var claim) && claim.Sender == own) prefer.Add(claim.Account);
+                else if (held == null && begins && !bound && parents is not { Count: > 0 } && configuration.Assignments?.ContainsKey(session) != true
+                    && _next.TryGetValue(own, out var next) && next.Until > now && Counted(next.Account) is string chosenNext)
+                {
+                    _next.Remove(own);
+                    _claimed[session] = (own, chosenNext, next.Until);
+                    prefer.Add(chosenNext);
+                }
+                if (previous is string last)
                 {
                     holder = Counted(last);
                     if (holder is not null) prefer.Add(holder);
@@ -234,6 +282,7 @@ public sealed class PoolState
                 if (_conversations.Count > 256)
                     _conversations = _conversations.Where(c => now - c.Value.LastAt < ConversationMemory).ToDictionary();
             }
+            if (session != null) _claimed.Remove(session);
             _recent.Add(new PoolRouting(now, own, member, status, passedOver, model, session));
             if (_recent.Count > 40) _recent.RemoveRange(0, _recent.Count - 40);
         }
@@ -278,6 +327,7 @@ public sealed class PoolState
                     StartedAt = c.Value.StartedAt,
                     PromptedAt = c.Value.PromptedAt,
                 }).ToList();
+            if (_next.Count > 0) ExpireChoices(now);
             return new RelayStatus
             {
                 Binary = binary,
@@ -289,6 +339,7 @@ public sealed class PoolState
                 Recent = _recent.ToList(),
                 Sessions = sessions,
                 OpenExchanges = InFlight,
+                Next = _next.Values.Where(n => n.Until > now).ToList(),
             };
         }
     }

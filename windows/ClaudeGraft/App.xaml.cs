@@ -546,7 +546,8 @@ public partial class App : Application
         if (!_frontUsage.ContainsKey(front)) { _frontUsage[front] = null; _ = RefreshFront(front); }
         var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
         var lenders = UsageSharing.Load().Lenders.GetValueOrDefault(key) ?? new List<string>();
-        var answering = lenders.Count == 0 ? null : AnsweringKey(front, shortcut) ?? key;
+        var next = SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == key && n.Until > DateTimeOffset.UtcNow);
+        var answering = lenders.Count == 0 ? null : next?.Account ?? AnsweringKey(front, shortcut) ?? key;
         var accounts = PoolAccounts.Load();
         var marks = new[] { key }.Concat(lenders.Where(l => l != key))
             .Select(k => new TaskbarStrip.Mark(ShortcutIcons.Preview(MainPage.PresetOf(k, accounts)), k == answering)).ToList();
@@ -560,7 +561,7 @@ public partial class App : Application
             _ => TaskbarStrip.Signal.None,
         };
         var name = Settings.FrontName ? shortcut?.Name ?? "Claude" : null;
-        _strip.Show(new TaskbarStrip.Face(Settings.FrontIcon ? marks : new List<TaskbarStrip.Mark>(), figure, ChatOnScreen.TitleFor(front), signal, name, front));
+        _strip.Show(new TaskbarStrip.Face(Settings.FrontIcon ? marks : new List<TaskbarStrip.Mark>(), figure, next == null ? ChatOnScreen.TitleFor(front) : L10n.Format("Next: {0}", SharingName(next.Account)), signal, name, front));
     }
 
     /// The tray says which Claude is in front and what its account has spent,
@@ -650,6 +651,12 @@ public partial class App : Application
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
 
+    internal static async Task ChooseNext(string sender, string? account)
+    {
+        await Task.Run(() => RelayKeeper.Send(new RelayRequest { ChooseNext = new(sender, account) }));
+        Instance.SyncSharingSoon();
+    }
+
     private void ShowMenu()
     {
         Store.Load();
@@ -673,6 +680,17 @@ public partial class App : Application
                 var row = ShortcutRow.ForShortcut(shortcut);
                 items.Add((L10n.Format("Open {0}", shortcut.Name), true, () => _ = OpenFromTray(row)));
             }
+        }
+        var front = FrontClaude.Profile;
+        var sender = front == null ? null : Fs.SamePath(front, GraftPaths.DefaultProfile) ? UsageSharing.MainKey :
+            Store.Shortcuts.FirstOrDefault(s => Fs.SamePath(s.ProfileDir, front))?.Id.ToString();
+        if (sender != null && UsageSharing.Load().Lenders.GetValueOrDefault(sender) is { Count: > 0 } lenders)
+        {
+            items.Add((TrayMenu.Separator, false, null));
+            items.Add((L10n.Text("Start the next conversation in"), false, null));
+            items.Add((L10n.Text("Automatic"), true, () => _ = ChooseNext(sender, null)));
+            foreach (var account in lenders.Prepend(sender).Distinct())
+                items.Add((SharingName(account), true, () => _ = ChooseNext(sender, account)));
         }
         items.Add((TrayMenu.Separator, false, null));
         // The Mac's wording: "Version X is available" installs it, otherwise the

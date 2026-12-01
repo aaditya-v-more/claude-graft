@@ -138,6 +138,8 @@ public sealed class Relay
             if (line is null) return;
             var command = JsonSerializer.Deserialize<RelayRequest>(line, RelayWire.Json) ?? new RelayRequest();
             if (command.Configure is { } configuration) _state.Configure(configuration);
+            if (command.ClearNext) _state.ClearNext();
+            if (command.ChooseNext is { } next) _state.ChooseNext(next.Sender, next.Account, DateTimeOffset.UtcNow);
             if (command.Quit == true) await StepAside();
             var reply = JsonSerializer.Serialize(Status(), RelayWire.Json) + "\n";
             await pipe.WriteAsync(Encoding.UTF8.GetBytes(reply), timeout.Token);

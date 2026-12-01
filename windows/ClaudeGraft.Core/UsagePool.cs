@@ -38,8 +38,13 @@ public static class UsagePool
         "ClaudeGraft.Relay." + (OperatingSystem.IsWindows() ? WindowsIdentity.GetCurrent().User?.Value : Environment.UserName);
 }
 
+public sealed record NextAccount(string Sender, string Account, DateTimeOffset Until);
+public sealed record NextSelection(string Sender, string? Account);
+
 public sealed record RelayRequest
 {
+    public NextSelection? ChooseNext { get; init; }
+    public bool ClearNext { get; init; }
     public PoolConfiguration? Configure { get; init; }
     /// Asks a relay built from a different binary to step aside: it stops
     /// listening at once and leaves when its last exchange finishes.
@@ -59,6 +64,7 @@ public sealed record RelayStatus
     public IReadOnlyList<PoolRouting> Recent { get; init; } = [];
     /// Most recent first, and only the last day's.
     public IReadOnlyList<PoolSession> Sessions { get; init; } = [];
+    public IReadOnlyList<NextAccount> Next { get; init; } = [];
     public int OpenExchanges { get; init; }
 }
 

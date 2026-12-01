@@ -113,6 +113,30 @@ public class PoolPolicyTests
         Assert.Equal("other", state.Plan("own", "chat", false, at: Now + Hour)[0].Member);
     }
 
+    [Fact(DisplayName = "the next account skips a fork, a continuation and expires after ten minutes")]
+    public void ChoosesOneNewConversation()
+    {
+        var state = new PoolState();
+        state.Configure(new() { Enabled = true, Members = [
+            new() { Id = "own", BorrowsFrom = ["other"] }, new() { Id = "other", Token = "test" }
+        ] }, Now);
+        state.ChooseNext("own", "other", Now);
+        Assert.Equal("own", state.Plan("own", "fork", false, at: Now, begins: true, parents: ["parent"])[0].Member);
+        Assert.Equal("own", state.Plan("own", "continued", false, bound: true, at: Now, begins: true)[0].Member);
+        Assert.Equal("other", state.Plan("own", "new", false, at: Now, begins: true)[0].Member);
+        Assert.Equal("own", state.Plan("own", "another", false, at: Now, begins: true)[0].Member);
+        state.ChooseNext("own", "other", Now);
+        Assert.Equal("own", state.Plan("own", "later", false, at: Now.AddMinutes(10), begins: true)[0].Member);
+    }
+
+    [Fact(DisplayName = "only a launch record for this session identifies its parent")]
+    public void FindsForkParent()
+    {
+        var line = """{"type":"derived-from","sessionId":"child","sessions":[{"via":"launch","started":"child","id":"parent"}]}""";
+        Assert.Equal(["parent"], SessionLineage.Parents("child", line));
+        Assert.Empty(SessionLineage.Parents("other", line));
+    }
+
     [Fact(DisplayName = "an hour of cache asked for holds a conversation an hour, otherwise five minutes")]
     public void CacheLifetime()
     {

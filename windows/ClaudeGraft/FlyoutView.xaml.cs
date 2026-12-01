@@ -144,7 +144,24 @@ public sealed partial class FlyoutView : UserControl
         var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
             frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front));
         ChatList.Children.Clear();
-        Conversations.Visibility = chats.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var (sender, lenders) in UsageSharing.Load().Lenders.Where(p => p.Value.Count > 0))
+        {
+            var waiting = App.SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == sender && n.Until > DateTimeOffset.Now);
+            var menu = new MenuFlyout();
+            void Choice(string label, string? account)
+            {
+                var item = new RadioMenuFlyoutItem { Text = label, IsChecked = waiting?.Account == account, GroupName = "next." + sender };
+                item.Click += async (_, _) => await App.ChooseNext(sender, account);
+                menu.Items.Add(item);
+            }
+            Choice(L10n.Text("Automatic"), null);
+            foreach (var key in lenders.Prepend(sender).Distinct()) Choice(NameOf(key), key);
+            var button = new DropDownButton { Content = L10n.Format("Next conversation in {0}: {1}", NameOf(sender),
+                waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account)), Flyout = menu };
+            AutomationProperties.SetAutomationId(button, "flyout.next." + sender);
+            ChatList.Children.Add(button);
+        }
+        Conversations.Visibility = chats.Count == 0 && ChatList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (chats.Count == 0) return;
         var inFront = chats[0].Claude == frontKey ? chats[0] : null;
         var others = chats.Where(c => c != inFront).Take(8).ToList();
