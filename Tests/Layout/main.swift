@@ -705,11 +705,18 @@ for page in pages {
             // The whole window, titlebar and all, as a person sees it: what a
             // snapshot of the content leaves out is exactly the sidebar
             // running up under the title and the title reading as one piece.
+            // Both looks in the first pass: by the second, the sample logins
+            // have been checked and their failures would be in the picture.
             if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"],
-               state == "current", size.width == 820 {
+               state == "current", size.width == 820, appearance == .aqua {
                 let language = Bundle.main.preferredLocalizations.first ?? "en"
-                capture(window, as: "\(language)-\(appearance == .aqua ? "light" : "dark")-\(page.name)",
-                        in: directory)
+                for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    window.appearance = NSAppearance(named: look)
+                    settle()
+                    capture(window, as: "\(language)-\(name)-\(page.name)", in: directory)
+                }
+                window.appearance = NSAppearance(named: appearance)
+                settle()
             }
 
             // A real sidebar: the split view's first item is a sidebar, and

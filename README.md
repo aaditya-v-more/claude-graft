@@ -26,7 +26,7 @@
 
 <br>
 
-<img src="docs/images/00-shared-usage.png" width="820" alt="Claude Graft's window as it opens, with its pages in the sidebar and a Claude drawing Claude Code usage from Claude 2 and another account">
+<img src="docs/images/00-shared-usage.png" width="820" alt="Claude Graft's window as it opens, with its pages in the sidebar, Claude Code CLI and Pi among them, and a Claude drawing Claude Code usage from Claude 2 and another account">
 
 </div>
 
@@ -93,7 +93,13 @@ and the words are typed wherever your cursor is.
 <p align="center">
   <img src="docs/images/03-dropdown.png" width="236" alt="The menu bar dropdown listed by Claude, with each account's five-hour, weekly and Fable usage">
   &nbsp;&nbsp;
-  <img src="docs/images/04-accounts.png" width="520" alt="The Accounts page, with the order accounts are used in and Auto-start beside each">
+  <img src="docs/images/04-accounts.png" width="520" alt="The Accounts page, with the order accounts are used in, Auto-start beside each, and an account used by two Claudes, Claude Code CLI and Pi">
+</p>
+
+<p align="center">
+  <img src="docs/images/14-conversations.png" width="334" alt="The conversations menu in the menu bar, listing the last day's conversations in Claude, Claude Code CLI and Pi with the account answering each">
+  &nbsp;&nbsp;
+  <img src="docs/images/15-command-line.png" width="421" alt="The Claude Code CLI page, with the accounts Claude Code draws on outside Claude and the order they are used in">
 </p>
 
 <p align="center"><sub>Shared usage needs macOS 15 on the Mac. Auto-start, dictation, Claude Code CLI, Pi and Analytics are on the Mac for now.</sub></p>
