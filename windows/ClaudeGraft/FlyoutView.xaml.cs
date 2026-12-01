@@ -137,6 +137,15 @@ public sealed partial class FlyoutView : UserControl
     /// The conversation on screen in the Claude in front comes first and alone;
     /// the rest wait behind a line saying how many, so they never push the
     /// figures off a short screen.
+    private void Conversations_Opening(object sender, object args)
+    {
+        DayList.Children.Clear();
+        var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor, null, null);
+        foreach (var chat in chats.OrderByDescending(c => c.LastAt))
+            DayList.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
+        if (chats.Count == 0) DayList.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
+    }
+
     private void ShowChats()
     {
         var front = FrontClaude.Profile;
@@ -144,6 +153,7 @@ public sealed partial class FlyoutView : UserControl
         var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
             frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front));
         ChatList.Children.Clear();
+        ConversationsButton.Visibility = App.Settings.ShowConversations ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (sender, lenders) in UsageSharing.Load().Lenders.Where(p => p.Value.Count > 0))
         {
             var waiting = App.SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == sender && n.Until > DateTimeOffset.Now);
@@ -162,7 +172,7 @@ public sealed partial class FlyoutView : UserControl
             ChatList.Children.Add(button);
         }
         Conversations.Visibility = chats.Count == 0 && ChatList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (chats.Count == 0) return;
+        if (chats.Count == 0 || App.Settings.ShowConversations) return;
         var inFront = chats[0].Claude == frontKey ? chats[0] : null;
         var others = chats.Where(c => c != inFront).Take(8).ToList();
         var showClaude = chats.Select(c => c.Claude).Distinct().Count() > 1;
@@ -201,7 +211,7 @@ public sealed partial class FlyoutView : UserControl
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock
         {
-            Text = title, TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = title, TextWrapping = TextWrapping.Wrap,
             FontWeight = emphasised ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         });
         string? detail = chat.PassedOver && chat.Assigned is string a ? L10n.Format("{0} had no room", NameOf(a))

@@ -46,6 +46,7 @@ public sealed partial class SettingsPage : Page
         StartHiddenSwitch.IsOn = current.StartHidden;
         HoldUpdatesSwitch.IsOn = current.HoldUpdates;
         TaskbarStripSwitch.IsOn = current.TaskbarStrip;
+        ConversationsSwitch.IsOn = current.ShowConversations;
         FrontIconSwitch.IsOn = current.FrontIcon;
         FrontNameSwitch.IsOn = current.FrontName;
         BadgesSwitch.IsOn = current.TaskbarBadges;
@@ -71,6 +72,7 @@ public sealed partial class SettingsPage : Page
             StartHidden = StartHiddenSwitch.IsOn,
             HoldUpdates = HoldUpdatesSwitch.IsOn,
             TaskbarStrip = TaskbarStripSwitch.IsOn,
+            ShowConversations = ConversationsSwitch.IsOn,
             FrontIcon = FrontIconSwitch.IsOn,
             FrontName = FrontNameSwitch.IsOn,
             TaskbarBadges = BadgesSwitch.IsOn,

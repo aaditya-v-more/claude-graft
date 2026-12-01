@@ -225,10 +225,15 @@
                  with the account answering it; filled in code. -->
             <StackPanel x:Name="Conversations" Visibility="Collapsed">
                 <StackPanel Padding="16,10,16,10" Spacing="6">
-                    <TextBlock Text="Claude Code" Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
-                               AutomationProperties.HeadingLevel="Level2"
-                               AutomationProperties.AutomationId="flyout.conversations" />
+                    <Button x:Name="ConversationsButton" local:Localized.Content="Conversations" AutomationProperties.AutomationId="flyout.conversations">
+                        <Button.Flyout>
+                            <Flyout Opening="Conversations_Opening">
+                                <ScrollViewer MaxHeight="420" Width="340" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="DayList" Spacing="6" />
+                                </ScrollViewer>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
                     <StackPanel x:Name="ChatList" Spacing="6" />
                 </StackPanel>
                 <Border Style="{StaticResource Rule}" />

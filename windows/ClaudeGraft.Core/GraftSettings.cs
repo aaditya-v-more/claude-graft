@@ -41,6 +41,8 @@ public sealed class GraftSettings
     /// The Claude in front, its usage and the conversation on screen, on the
     /// taskbar beside the notification area. Off unless turned on: the strip
     /// follows a taskbar Windows gives apps no place in.
+    [JsonPropertyName("showConversations")] public bool ShowConversations { get; set; } = true;
+
     [JsonPropertyName("taskbarStrip")] public bool TaskbarStrip { get; set; }
 
     /// What the strip says about the Claude in front, each switched apart as on

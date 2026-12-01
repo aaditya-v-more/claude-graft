@@ -88,6 +88,10 @@
                                                            local:Localized.AutomationName="Show usage on the taskbar" AutomationProperties.AutomationId="settings.taskbarStrip" /></Grid>
                         </StackPanel>
                     </local:SettingsCard>
+                    <local:SettingsCard local:Localized.Header="Show Conversations in the tray" Glyph="&#xE8F2;">
+                        <ToggleSwitch x:Name="ConversationsSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
+                                      local:Localized.AutomationName="Show Conversations in the tray" AutomationProperties.AutomationId="settings.conversations" />
+                    </local:SettingsCard>
                     <local:SettingsCard local:Localized.Header="Show the icon of the Claude in front" Glyph="&#xE8B9;"
                                         local:Localized.Description="On the taskbar, beside its usage"
                                         IsEnabled="{x:Bind TaskbarStripSwitch.IsOn, Mode=OneWay}">
