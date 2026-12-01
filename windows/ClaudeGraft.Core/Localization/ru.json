@@ -1,4 +1,7 @@
 {
+  "Pi": "Pi",
+  "CLI": "CLI",
+  "Desktop": "Desktop",
   "Not signed in. Run claude in a terminal and sign in first.": "Вход не выполнен. Сначала запустите claude в терминале и войдите.",
   "Change Order…": "Изменить порядок…",
   "Claude Code CLI": "Claude Code CLI",

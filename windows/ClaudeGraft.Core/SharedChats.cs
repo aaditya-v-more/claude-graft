@@ -7,6 +7,18 @@ namespace ClaudeGraft.Core;
 /// </summary>
 public static class SharedChats
 {
+    public enum Source { All, Desktop, Cli, Pi }
+
+    public static List<Chat> Recent(IEnumerable<Chat> chats, Source source, DateTimeOffset now) =>
+        chats.Where(chat => chat.LastAt >= now.AddDays(-1))
+            .OrderByDescending(chat => chat.LastAt).Take(50)
+            .Where(chat => source == Source.All || source == (chat.Claude switch
+            {
+                "cli" => Source.Cli,
+                "pi" => Source.Pi,
+                _ => Source.Desktop,
+            })).ToList();
+
     public sealed record Chat
     {
         /// Claude Code's session id, which the relay keys conversations by.

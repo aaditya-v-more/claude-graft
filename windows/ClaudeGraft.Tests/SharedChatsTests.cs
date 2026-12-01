@@ -8,6 +8,19 @@ public class SharedChatsTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
 
+    [Fact]
+    public void SourceFiltersOnlyIncludeTheFiftyMostRecentConversationsInTheLastDay()
+    {
+        SharedChats.Chat Chat(string id, string sender, int minutes) => new() { Id = id, Claude = sender, LastAt = Now.AddMinutes(minutes) };
+        var chats = Enumerable.Range(1, 49).Select(i => Chat(i.ToString(), "main", -i))
+            .Append(Chat("cli", "cli", 0)).Append(Chat("pi", "pi", -60)).Append(Chat("old", "cli", -1500)).ToList();
+        Assert.Equal(50, SharedChats.Recent(chats, SharedChats.Source.All, Now).Count);
+        Assert.Equal(49, SharedChats.Recent(chats, SharedChats.Source.Desktop, Now).Count);
+        Assert.Equal("cli", Assert.Single(SharedChats.Recent(chats, SharedChats.Source.Cli, Now)).Id);
+        Assert.Empty(SharedChats.Recent(chats, SharedChats.Source.Pi, Now));
+        Assert.Single(SharedChats.Recent(chats.Skip(1), SharedChats.Source.Pi, Now));
+    }
+
     private static UsageSharing Sharing(Dictionary<string, string>? assignments = null) => new()
     {
         Lenders = new() { ["two"] = ["main"] },

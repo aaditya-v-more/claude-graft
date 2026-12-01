@@ -137,13 +137,40 @@ public sealed partial class FlyoutView : UserControl
     /// The conversation on screen in the Claude in front comes first and alone;
     /// the rest wait behind a line saying how many, so they never push the
     /// figures off a short screen.
+    private SharedChats.Source _conversationSource;
+
     private void Conversations_Opening(object sender, object args)
     {
         DayList.Children.Clear();
         var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor, null, null);
-        foreach (var chat in chats.OrderByDescending(c => c.LastAt))
-            DayList.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
-        if (chats.Count == 0) DayList.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
+        var now = DateTimeOffset.UtcNow;
+        var picker = new ComboBox();
+        AutomationProperties.SetName(picker, L10n.Text("Conversations"));
+        AutomationProperties.SetAutomationId(picker, "conversations.source");
+        picker.Items.Add(L10n.Text("All"));
+        picker.Items.Add(L10n.Text("Desktop"));
+        picker.Items.Add(L10n.Text("CLI"));
+        if (SharedChats.Recent(chats, SharedChats.Source.Pi, now).Count > 0 ||
+            UsageSharing.Load().Lenders.GetValueOrDefault("pi") is { Count: > 0 })
+            picker.Items.Add(L10n.Text("Pi"));
+        if ((int)_conversationSource >= picker.Items.Count) _conversationSource = SharedChats.Source.All;
+        picker.SelectedIndex = (int)_conversationSource;
+        DayList.Children.Add(picker);
+        var rows = new StackPanel { Spacing = 6 };
+        DayList.Children.Add(rows);
+        void ShowSource()
+        {
+            rows.Children.Clear();
+            foreach (var chat in SharedChats.Recent(chats, _conversationSource, now))
+                rows.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
+            if (rows.Children.Count == 0) rows.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
+        }
+        picker.SelectionChanged += (_, _) =>
+        {
+            _conversationSource = (SharedChats.Source)picker.SelectedIndex;
+            ShowSource();
+        };
+        ShowSource();
     }
 
     private void ShowChats()
@@ -171,7 +198,7 @@ public sealed partial class FlyoutView : UserControl
             AutomationProperties.SetAutomationId(button, "flyout.next." + sender);
             ChatList.Children.Add(button);
         }
-        Conversations.Visibility = chats.Count == 0 && ChatList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Conversations.Visibility = !App.Settings.ShowConversations && chats.Count == 0 && ChatList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (chats.Count == 0 || App.Settings.ShowConversations) return;
         var inFront = chats[0].Claude == frontKey ? chats[0] : null;
         var others = chats.Where(c => c != inFront).Take(8).ToList();
