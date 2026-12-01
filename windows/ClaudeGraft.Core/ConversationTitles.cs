@@ -7,11 +7,14 @@ public sealed class ConversationTitles
     private readonly Dictionary<string, (string Path, long Size, DateTime Written, string? Title)> _files = new();
 
     // Called on the sharing worker. Publish a fresh snapshot for readers on the UI thread.
-    public Dictionary<string, string> Read(string projects, IEnumerable<string> sessions)
+    public Dictionary<string, string> Read(string projects, IEnumerable<string> sessions) => ReadPresent(projects, sessions).Titles;
+
+    public (Dictionary<string, string> Titles, HashSet<string> Present) ReadPresent(string projects, IEnumerable<string> sessions)
     {
         var ids = sessions.Where(id => Guid.TryParseExact(id, "D", out _)).ToHashSet();
         foreach (var stale in _files.Keys.Except(ids).ToArray()) _files.Remove(stale);
         var result = new Dictionary<string, string>();
+        var present = new HashSet<string>();
         string[]? folders = null;
         foreach (var id in ids)
         {
@@ -25,6 +28,7 @@ public sealed class ConversationTitles
                     path = folders.Select(folder => Path.Combine(folder, id + ".jsonl")).FirstOrDefault(File.Exists);
                 }
                 if (path is null) continue;
+                present.Add(id);
                 var file = new FileInfo(path);
                 if (path != cached.Path || file.Length != cached.Size || file.LastWriteTimeUtc != cached.Written)
                     _files[id] = cached = (path, file.Length, file.LastWriteTimeUtc, ReadTail(path));
@@ -33,7 +37,7 @@ public sealed class ConversationTitles
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        return result;
+        return (result, present);
     }
 
     private static string? ReadTail(string path)

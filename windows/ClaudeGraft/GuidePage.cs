@@ -27,10 +27,13 @@ public sealed class GuidePage : Page
             [L10n.Text("Open Artifacts and press Sign In…. The one sign-in serves Artifacts, Projects and Search Chats alike."),
              L10n.Text("Add Account… signs in to a second address. Each page then shows every account’s work in one list."),
              L10n.Text("Search Chats looks through the chats of all of them at once. Open takes you to the one you pick."),
-             L10n.Text("An address in several organizations chooses which one is shown, from its name at the top of the page.")]
+             L10n.Text("An address in several organizations chooses which one is shown, from its name at the top of the page.")],
+            [L10n.Text("Open Dictation in the sidebar and turn on Dictate into any app."),
+             DictationPage.HowTo(DictationKeys.Valid(App.Settings.DictationKey)),
+             L10n.Text("Dictation types what you said where the cursor is. Turn on History if you want to keep the words.")],
         ];
         var topics = new ComboBox { Header = L10n.Text("Guide"), ItemsSource = new[] {
-            L10n.Text("A Claude for every account"), L10n.Text("Shared usage"), L10n.Text("Accounts and sessions"), L10n.Text("The notification area"), L10n.Text("Artifacts, projects and chats") } };
+            L10n.Text("A Claude for every account"), L10n.Text("Shared usage"), L10n.Text("Accounts and sessions"), L10n.Text("The notification area"), L10n.Text("Artifacts, projects and chats"), L10n.Text("Dictation") } };
         AutomationProperties.SetAutomationId(topics, "guide.topic");
         var instructions = new StackPanel { Spacing = 12 };
         topics.SelectionChanged += (_, _) =>

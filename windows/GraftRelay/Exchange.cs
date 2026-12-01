@@ -9,7 +9,7 @@ namespace ClaudeGraft.Relay;
 /// request is read whole first, since it may go out more than once; an answer
 /// is never held, which is what keeps a streamed reply streaming.
 /// </summary>
-public sealed class Exchange(Wire client, PoolState state, Upstream upstream)
+public sealed class Exchange(Wire client, PoolState state, Upstream upstream, string? external = null, int? piPort = null)
 {
     private const int HeadLimit = 64 * 1024;
     /// Far beyond any conversation with a few images in it.
@@ -20,9 +20,13 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream)
     /// thread, for the diagnostics line that follows it.
     private string? _refusal;
 
-    public async Task Run()
+    public async Task Run((HttpHead Head, byte[] Raw)? first = null)
     {
-        try { while (await ServeOne()) { } }
+        try
+        {
+            if (first is null || await ServeOne(first))
+                while (await ServeOne()) { }
+        }
         catch (Exception e) when (e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException or FormatException or OperationCanceledException) { }
         _connection?.Close();
         client.Close();
@@ -38,9 +42,20 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream)
         client.Send(HttpMessage.Failure(status, reason, message)).ContinueWith(_ => { });
 
     /// False when the connection should close after this request.
-    private async Task<bool> ServeOne()
+    private async Task<bool> ServeOne((HttpHead Head, byte[] Raw)? first = null)
     {
-        if (await client.ReadHead(HeadLimit) is not var (head, raw)) return false;
+        if ((first ?? await client.ReadHead(HeadLimit)) is not var (head, raw)) return false;
+        string? piSession = null;
+        if (piPort is int port)
+        {
+            if (PiDoor.Open(head, port) is not { } door)
+            {
+                await Fail(404, "Not Found", "The relay could not read that Pi address.");
+                return false;
+            }
+            piSession = door.Session;
+            (head, raw) = head.AtService(door.Target);
+        }
         if (head.Line.Count != 3 || head.Method == "CONNECT" || head.RequestBody is not { } framing)
         {
             await Fail(400, "Bad Request", "The relay could not read that request.");
@@ -52,7 +67,7 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream)
             if (head.Tokens("expect").Contains("100-continue"))
                 await client.Send("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray());
 
-            var own = PoolRequest.Bearer(head.Fields) is string bearer ? state.MemberFor(bearer) : null;
+            var own = PoolRequest.Bearer(head.Fields) is string bearer ? state.MemberFor(bearer, external: external) : null;
             // Only a model request from a Claude the pool knows can change
             // accounts; rebuilding anything else would drop Upgrade, which is
             // all it takes to stop a socket opening.
@@ -66,18 +81,18 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream)
                 await Fail(413, "Payload Too Large", "That request is too large for the relay.");
                 return false;
             }
-            return await Route(head, body, own);
+            return await Route(head, body, own, piSession);
         }
         finally { state.Ended(); }
     }
 
-    private async Task<bool> Route(HttpHead head, byte[] body, string own)
+    private async Task<bool> Route(HttpHead head, byte[] body, string own, string? piSession)
     {
-        var session = head.Value("x-claude-code-session-id");
-        var pinned = PoolRequest.MustStayWithSender(body, head.Value("content-encoding"));
+        var session = piSession ?? head.Value("x-claude-code-session-id");
+        var pinned = PoolRequest.MustStayWithSender(body, head.Value("content-encoding")) || (piSession is not null && !PiDoor.Shaped(body));
         var continuing = PoolRequest.ContinuesThread(body);
         var begins = PoolRequest.StartsConversation(body);
-        var parents = session != null && state.NeedsParents(session) ? SessionLineage.Parents(session) : null;
+        var parents = piSession is null && session != null && state.NeedsParents(session) ? SessionLineage.Parents(session) : null;
         var attempts = state.Plan(own, session, pinned, continuing || PoolRequest.CarriesBoundReasoning(body), begins: begins, parents: parents);
         var model = PoolRequest.Model(body);
         var cache = PoolPolicy.CacheLifetime(body);

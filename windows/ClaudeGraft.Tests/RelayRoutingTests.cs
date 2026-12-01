@@ -385,6 +385,47 @@ public sealed class RelayRoutingTests : IDisposable
 
     private static string Route((int Status, HttpHead Head, byte[] Payload, List<string> Went) r) => r.Status + " " + string.Join(",", r.Went);
 
+    [Fact(DisplayName = "the Pi door forwards only valid loopback requests and keeps shaped conversations on their answering account")]
+    public async Task PiDoorCarriesConversation()
+    {
+        Account("tok-Pi", 6);
+        void ConfigureOrder(params string[] order) => Assert.NotNull(Control(new RelayRequest
+        {
+            Configure = new PoolConfiguration
+            {
+                Enabled = true, Order = order,
+                Members = [Member(UsageSharing.PiKey, "tok-Pi", lend: false, borrows: ["A", "B"]),
+                    Member("A", "tok-A"), Member("B", "tok-B")],
+            },
+        }));
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+        async Task<HttpStatusCode> AskPi(string id, string body, string? host = null, string suffix = "/v1/messages")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/pi/{id}{suffix}");
+            request.Headers.Host = host;
+            request.Headers.Authorization = new("Bearer", "tok-Pi");
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = await http.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        ConfigureOrder("B", "A");
+        const string shaped = """{"model":"claude-test","system":[{"type":"text","text":"x-anthropic-billing-header: fixture"}],"messages":[]}""";
+        Assert.Equal(HttpStatusCode.NotFound, await AskPi("bad.id", shaped));
+        Assert.Equal(HttpStatusCode.NotFound, await AskPi("valid", shaped, "foreign.test"));
+        Assert.Equal(0, _service.Count);
+        Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped));
+        ConfigureOrder("A", "B");
+        Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped));
+        Assert.Equal(HttpStatusCode.OK, await AskPi("two", shaped));
+        const string unshaped = """{"model":"claude-test","messages":[{"role":"user","content":"x-anthropic-billing-header: in user text"}]}""";
+        Assert.Equal(HttpStatusCode.OK, await AskPi("own", unshaped));
+        Assert.Equal(HttpStatusCode.OK, await AskPi("own", shaped, suffix: "/v1/messages/count_tokens"));
+        Assert.Equal(["tok-B", "tok-B", "tok-A", "tok-Pi", "tok-Pi"], _service.Since(0).Select(s => s.Token));
+        Assert.All(_service.Since(0), request => Assert.DoesNotContain("/pi/", request.Path));
+        Assert.Contains(Control()!.Sessions, s => s.From == UsageSharing.PiKey && s.Id == "one" && s.ServedBy == "B");
+    }
+
     [Fact(DisplayName = "an unconfigured relay passes a request through as sent, streamed back byte for byte")]
     public async Task Unconfigured()
     {

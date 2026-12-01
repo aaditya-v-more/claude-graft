@@ -59,8 +59,15 @@
                 <NavigationViewItem Tag="command-line" local:Localized.Content="Claude Code CLI" AutomationProperties.AutomationId="sidebar.command-line">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE756;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="PiItem" Tag="pi" Visibility="Collapsed"
+                                    local:Localized.Content="Pi" AutomationProperties.AutomationId="sidebar.pi">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE943;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" AutomationProperties.AutomationId="sidebar.analytics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9EC;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Tag="dictation" local:Localized.Content="Dictation" AutomationProperties.AutomationId="sidebar.dictation">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE720;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Tag="artifacts" local:Localized.AutomationName="Artifacts, every account"
                                     AutomationProperties.AutomationId="sidebar.artifacts">

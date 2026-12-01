@@ -44,6 +44,7 @@ public sealed class PoolState
     private readonly object _gate = new();
     private PoolConfiguration? _configuration;
     private Dictionary<string, string> _memberByDigest = new();
+    private Dictionary<string, HashSet<string>> _borrowerDigests = new();
     private Dictionary<string, string> _lendingDigest = new();
     private Dictionary<string, Runtime> _runtime = new();
     /// By account: two members on one account are one allowance.
@@ -99,11 +100,13 @@ public sealed class PoolState
         {
             _configuration = configuration;
             _memberByDigest = new();
+            _borrowerDigests = new();
             _lendingDigest = new();
             var kept = new Dictionary<string, Runtime>();
             foreach (var member in configuration.Members)
             {
-                foreach (var digest in member.Identify) _memberByDigest.TryAdd(digest, member.Id);
+                if (UsageSharing.IsExternal(member.Id)) _borrowerDigests[member.Id] = member.Identify.ToHashSet();
+                else foreach (var digest in member.Identify) _memberByDigest.TryAdd(digest, member.Id);
                 var state = _runtime.GetValueOrDefault(member.Id) ?? new Runtime();
                 if (member.Token is string token)
                 {
@@ -130,11 +133,14 @@ public sealed class PoolState
 
     /// Which member a token belongs to; any request carrying one counts as that
     /// Claude being connected.
-    public string? MemberFor(string bearer, DateTimeOffset? at = null)
+    public string? MemberFor(string bearer, DateTimeOffset? at = null, string? external = null)
     {
         lock (_gate)
         {
-            if (!_memberByDigest.TryGetValue(PoolRequest.Digest(bearer), out var id)) return null;
+            var digest = PoolRequest.Digest(bearer);
+            var id = external is null ? _memberByDigest.GetValueOrDefault(digest)
+                : _borrowerDigests.GetValueOrDefault(external)?.Contains(digest) == true ? external : null;
+            if (id is null) return null;
             (_runtime.TryGetValue(id, out var r) ? r : _runtime[id] = new Runtime()).LastSeen = at ?? DateTimeOffset.UtcNow;
             return id;
         }
@@ -147,19 +153,15 @@ public sealed class PoolState
     {
         canLend ??= m => m.Token is not null;
         var result = new List<PoolMember> { sender };
-        var place = new Dictionary<string, int> { [sender.AccountKey] = 0 };
         foreach (var id in sender.BorrowsFrom ?? [])
         {
             if (id == sender.Id || members.FirstOrDefault(m => m.Id == id) is not { } lender) continue;
-            if (place.TryGetValue(lender.AccountKey, out var index))
+            var index = result.FindIndex(m => m.SameAllowance(lender));
+            if (index >= 0)
             {
                 if (index > 0 && !canLend(result[index]) && canLend(lender)) result[index] = lender;
             }
-            else
-            {
-                place[lender.AccountKey] = result.Count;
-                result.Add(lender);
-            }
+            else result.Add(lender);
         }
         return result;
     }
@@ -184,8 +186,8 @@ public sealed class PoolState
             // name the relay did not count stands for the one it did.
             string? Counted(string id)
             {
-                var account = configuration.Members.FirstOrDefault(m => m.Id == id)?.AccountKey ?? id;
-                return candidates.FirstOrDefault(c => c.AccountKey == account)?.Id;
+                var account = configuration.Members.FirstOrDefault(m => m.Id == id);
+                return candidates.FirstOrDefault(c => c.Id == id || (account is not null && c.SameAllowance(account)))?.Id;
             }
             var prefer = new List<string>();
             string? holder = null;

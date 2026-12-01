@@ -18,8 +18,7 @@ public static class ChimeHook
     public const string Flag = "--signal";
     private static readonly string[] Events = ["Notification", "Stop"];
 
-    public static string SettingsFile =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "settings.json");
+    public static string SettingsFile => CommandLineEnvironment.SettingsFile;
 
     /// Where the launcher leaves each event for Graft to pick up.
     public static string SignalsDirectory => Path.Combine(GraftPaths.OwnData, "signals");
@@ -96,7 +95,10 @@ public static class ChimeHook
         return removed;
     }
 
-    private static bool Rewrite(string file, Action<JsonObject> change)
+    private static bool Rewrite(string file, Action<JsonObject> change) =>
+        SidebarSync.WithLaunchLock(() => RewriteLocked(file, change));
+
+    private static bool RewriteLocked(string file, Action<JsonObject> change)
     {
         string? before = null;
         JsonObject settings;

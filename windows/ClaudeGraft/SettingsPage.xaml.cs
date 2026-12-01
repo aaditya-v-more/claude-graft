@@ -80,6 +80,10 @@ public sealed partial class SettingsPage : Page
             // Set elsewhere, but a save must not drop them.
             KeepMainWarm = current.KeepMainWarm,
             SharingExplained = current.SharingExplained,
+            DictationEnabled = current.DictationEnabled,
+            DictationKey = current.DictationKey,
+            DictationCopies = current.DictationCopies,
+            DictationHistory = current.DictationHistory,
         });
     }
 

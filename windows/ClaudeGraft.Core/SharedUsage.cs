@@ -16,6 +16,9 @@ public sealed record UsageSharing
     public sealed record Assignment(string To, DateTimeOffset At);
 
     public const string MainKey = "main";
+    public const string CliKey = "cli";
+    public const string PiKey = "pi";
+    public static bool IsExternal(string key) => key is CliKey or PiKey;
     public static string File => Path.Combine(GraftPaths.OwnData, "usage-sharing.json");
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -48,7 +51,14 @@ public sealed class SharedUsage
     public enum Lending { Ready, SignedOut, Expired, Unreadable }
 
     public sealed record Result(RelayStatus? Status, IReadOnlyDictionary<string, ClaudeCodeEnvironment.State> Environment,
-        IReadOnlyDictionary<string, Lending> Lending, string? Problem);
+        IReadOnlyDictionary<string, Lending> Lending, string? Problem)
+    {
+        public CommandLineEnvironment.State? CommandLine { get; init; }
+        public PiHarness.Route Pi { get; init; }
+        public IReadOnlyDictionary<string, Borrower> Borrowers { get; init; } = new Dictionary<string, Borrower>();
+    }
+
+    public sealed record Borrower(Lending State, BorrowerAccount? Account);
 
     /// The scope Claude hands Claude Code carries, which makes it the token to
     /// lend: the service has already accepted it for exactly this.
@@ -57,8 +67,27 @@ public sealed class SharedUsage
     public static string RelaySource => Path.Combine(AppContext.BaseDirectory, "relay", RelayKeeper.ExeName);
 
     private readonly Dictionary<string, (Login Login, DateTimeOffset At)> _lastLogins = new();
+    private (string Digest, BorrowerAccount? Account, DateTimeOffset At)? _piOwner;
+    private volatile bool _askedCli, _askedPi;
+    private bool _stopping;
     private DateTimeOffset _lastSpawn = DateTimeOffset.MinValue;
     private readonly object _gate = new();
+
+    public bool HasExternalPage => _askedCli || _askedPi;
+    public void AskAbout(string key)
+    {
+        if (key == UsageSharing.CliKey) _askedCli = true;
+        else if (key == UsageSharing.PiKey) _askedPi = true;
+    }
+
+    public void Stop()
+    {
+        lock (_gate)
+        {
+            _stopping = true;
+            CommandLineEnvironment.Settle(wanted: false, relayReady: false);
+        }
+    }
 
     public sealed record Login(Lending State, IReadOnlyList<string> Identify, string? Token);
 
@@ -88,7 +117,8 @@ public sealed class SharedUsage
     public Result Pass(IReadOnlyList<(string Key, string Name, string Profile)> claudes, Func<string, PoolLimits?> limitsFor,
         Func<string, bool> running, string? relaySource = null)
     {
-        lock (_gate) return PassLocked(claudes, limitsFor, running, relaySource ?? RelaySource);
+        lock (_gate) return _stopping ? new(null, new Dictionary<string, ClaudeCodeEnvironment.State>(), new Dictionary<string, Lending>(), null)
+            : PassLocked(claudes, limitsFor, running, relaySource ?? RelaySource);
     }
 
     private Result PassLocked(IReadOnlyList<(string Key, string Name, string Profile)> claudes, Func<string, PoolLimits?> limitsFor,
@@ -115,7 +145,7 @@ public sealed class SharedUsage
                 lending[key] = token is null ? Lending.Unreadable : current ? Lending.Ready : Lending.Expired;
                 members.Add(new PoolMember
                 {
-                    Id = key, Name = account.Name, Account = account.AccountUuid,
+                    Id = key, Name = account.Name, Account = account.AccountUuid, Organization = account.OrganizationUuid,
                     Identify = token is null ? [] : [PoolRequest.Digest(token)], Token = current ? token : null,
                 });
                 continue;
@@ -131,17 +161,52 @@ public sealed class SharedUsage
             members.Add(new PoolMember
             {
                 Id = key, Name = claude.Name, Account = Graft.Account(claude.Profile),
+                Organization = Graft.UsageOf(claude.Profile)?.Organization,
                 Identify = login.Identify, Token = login.Token, Limits = limitsFor(claude.Profile),
                 BorrowsFrom = sharing.Lenders.GetValueOrDefault(key),
             });
         }
+        var borrowers = new Dictionary<string, Borrower>();
+        var cli = AddBorrower(UsageSharing.CliKey, _askedCli, BorrowerLogin.ReadCli, _ => BorrowerAccount.CommandLine(),
+            L10n.Text("Claude Code CLI"));
+        var pi = AddBorrower(UsageSharing.PiKey, _askedPi, () => BorrowerLogin.ReadPi(Path.Combine(PiHarness.AgentDirectory, "auth.json")),
+            read =>
+            {
+                if (read.Digest is not { } digest || read.Token is not { } token) return null;
+                if (_piOwner is not { } owner || owner.Digest != digest || (owner.Account is null && now - owner.At > TimeSpan.FromMinutes(10)))
+                    _piOwner = (digest, UsageApi.OwnerAsync(token).GetAwaiter().GetResult(), now);
+                return _piOwner?.Account;
+            }, L10n.Text("Pi"));
+
+        bool AddBorrower(string key, bool asked, Func<BorrowerLogin.Reading> read, Func<BorrowerLogin.Reading, BorrowerAccount?> identity, string name)
+        {
+            var lenders = sharing.Lenders.GetValueOrDefault(key)?.Where(id => byKey.ContainsKey(id) || accounts.ContainsKey(id)).ToList() ?? [];
+            var wanted = lenders.Count > 0;
+            if (!wanted && !asked) return false;
+            var reading = read();
+            var account = reading.State == Lending.SignedOut ? null : identity(reading);
+            if (reading.State == Lending.Unreadable && key == UsageSharing.PiKey) account = _piOwner?.Account;
+            var login = new Login(reading.State, reading.Digest is { } digest ? [digest] : [], null);
+            if (login.State != Lending.Unreadable) _lastLogins[key] = (login, now);
+            login = Steady(login, _lastLogins.TryGetValue(key, out var kept) ? kept : null, now);
+            borrowers[key] = new(reading.State, account);
+            if (!wanted) return false;
+            members.Add(new PoolMember
+            {
+                Id = key, Name = name, Identify = login.Identify, Account = account?.Id,
+                Organization = account?.Organization, BorrowsFrom = lenders,
+            });
+            return true;
+        }
+
         var configuration = new PoolConfiguration
         {
             Enabled = true, Members = members, Order = sharing.Order,
             Assignments = sharing.Assignments.ToDictionary(a => a.Key, a => a.Value.To),
         };
         var journal = PoolEnvironment.ReadJournal();
-        var wanted = members.Count > 0 || journal.Profiles.Count > 0;
+        if (!cli && CommandLineEnvironment.HasLease) CommandLineEnvironment.Settle(wanted: false, relayReady: false);
+        var wanted = members.Count > 0 || journal.Profiles.Count > 0 || CommandLineEnvironment.MayBeInUse();
         var (status, problem) = Deliver(configuration, wanted, relaySource);
 
         var environment = new Dictionary<string, ClaudeCodeEnvironment.State>();
@@ -159,7 +224,10 @@ public sealed class SharedUsage
             // A relay that was not needed until the lines went in.
             if (status is null && states.Values.Any(s => s.HoldsLines)) (status, problem) = Deliver(configuration, true, relaySource);
         }
-        return new Result(status, environment, lending, problem);
+        var commandLine = cli ? CommandLineEnvironment.Settle(wanted: true, relayReady: status?.Pi == true)
+            : new CommandLineEnvironment.State(CommandLineEnvironment.Route.Off);
+        var piRoute = pi || PiHarness.WasConfigured ? PiHarness.Settle(pi, status?.Pi == true) : PiHarness.Route.Off;
+        return new Result(status, environment, lending, problem) { CommandLine = commandLine, Pi = piRoute, Borrowers = borrowers };
     }
 
     /// Nobody to serve and no Claude pointed at it: a relay still running steps

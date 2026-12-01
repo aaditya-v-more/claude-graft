@@ -390,7 +390,7 @@ public sealed partial class MainPage : Page
     // MARK: - Shared usage
 
     /// Every Claude Graft knows, by sharing key, with its name.
-    private static List<(string Key, string Name)> SharingClaudes() =>
+    internal static List<(string Key, string Name)> SharingClaudes() =>
         App.Store.Shortcuts.ToList().Select(s => (s.Id.ToString(), s.Name)).Prepend((UsageSharing.MainKey, "Claude")).ToList();
 
     private static string NameOf(string key) => App.SharingName(key);
@@ -519,7 +519,7 @@ public sealed partial class MainPage : Page
         menu.Items.Add(new MenuFlyoutSeparator());
         var signIn = new MenuFlyoutItem { Text = L10n.Text("Sign in to another account…") };
         AutomationProperties.SetAutomationId(signIn, Spoken.Id("manager", row.Key, "sharing.signIn"));
-        signIn.Click += async (_, _) => await SignInToLend(row);
+        signIn.Click += async (_, _) => await SignInToLend(row.SharingKey, Graft.Account(row.ProfileDir));
         menu.Items.Add(signIn);
         var about = new MenuFlyoutItem { Text = L10n.Text("About shared usage…") };
         AutomationProperties.SetAutomationId(about, Spoken.Id("manager", row.Key, "sharing.about"));
@@ -530,16 +530,20 @@ public sealed partial class MainPage : Page
     private async void SharingLender_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleMenuFlyoutItem { Tag: (ShortcutRow row, string lender) } item) return;
-        var on = item.IsChecked;
+        await ChangeLender(row.SharingKey, lender, item.IsChecked);
+    }
+
+    internal async Task ChangeLender(string borrower, string lender, bool on)
+    {
         if (on && !App.Settings.SharingExplained)
         {
-            if (!await ExplainSharing(agree: true)) return;
+            if (!await ExplainSharing(agree: true, borrower)) return;
             App.Settings.SharingExplained = true;
             App.Settings.Save();
         }
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), row.SharingKey, lender, on);
+            var next = SharedChats.SetLender(UsageSharing.Load(), borrower, lender, on);
             next.Save();
             PoolAccounts.ForgetUnused(next);
         }
@@ -550,11 +554,11 @@ public sealed partial class MainPage : Page
 
     /// An account with no Claude here, signed in through the browser so this
     /// Claude can draw on it. Explained first, as adding a Claude is.
-    private async Task SignInToLend(ShortcutRow row)
+    internal async Task SignInToLend(string borrower, string? own, string? organization = null)
     {
         if (!App.Settings.SharingExplained)
         {
-            if (!await ExplainSharing(agree: true)) return;
+            if (!await ExplainSharing(agree: true, borrower)) return;
             App.Settings.SharingExplained = true;
             App.Settings.Save();
         }
@@ -564,15 +568,15 @@ public sealed partial class MainPage : Page
             Title = L10n.Text("Sign in to another account"),
             Content = new TextBlock
             {
-                Text = L10n.Text("Finish signing in in your browser. Choose the account this Claude should draw on; it cannot be the one this Claude already uses."),
+                Text = UsageSharing.IsExternal(borrower) ? L10n.Format("Finish signing in in your browser. Choose an account for {0} to draw on.", App.SharingName(borrower))
+                    : L10n.Text("Finish signing in in your browser. Choose the account this Claude should draw on; it cannot be the one this Claude already uses."),
                 TextWrapping = TextWrapping.Wrap,
             },
             CloseButtonText = L10n.Text("Cancel"),
         };
         PrepareDialog(waiting);
         waiting.Closed += (_, _) => cancel.Cancel();
-        var own = Graft.Account(row.ProfileDir);
-        var signIn = AccountSignIn.Run(own, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token);
+        var signIn = AccountSignIn.Run(own, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token, organization);
         var shown = waiting.ShowAsync().AsTask();
         PoolAccount? account = null;
         string? failure = null;
@@ -587,7 +591,7 @@ public sealed partial class MainPage : Page
         try
         {
             var stored = PoolAccounts.Add(account);
-            SharedChats.SetLender(UsageSharing.Load(), row.SharingKey, stored.Id, true).Save();
+            SharedChats.SetLender(UsageSharing.Load(), borrower, stored.Id, true).Save();
         }
         catch (IOException ex) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
         ShowSharing();
@@ -595,12 +599,13 @@ public sealed partial class MainPage : Page
     }
 
     /// Before the first account is added, explain where a shared request goes.
-    private async Task<bool> ExplainSharing(bool agree)
+    internal async Task<bool> ExplainSharing(bool agree, string? borrower = null)
     {
         var dialog = new ContentDialog
         {
             Title = L10n.Text("Shared usage"),
-            Content = new TextBlock { Text = SharingText.Explanation, TextWrapping = TextWrapping.Wrap },
+            Content = new TextBlock { Text = borrower is not null && UsageSharing.IsExternal(borrower)
+                ? ExternalBorrowerPage.Explanation : SharingText.Explanation, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = agree ? L10n.Text("Turn On") : "",
             CloseButtonText = agree ? L10n.Text("Cancel") : L10n.Text("OK"),
             DefaultButton = agree ? ContentDialogButton.Close : ContentDialogButton.None,

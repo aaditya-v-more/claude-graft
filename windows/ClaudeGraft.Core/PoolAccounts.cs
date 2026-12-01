@@ -16,6 +16,7 @@ public sealed record PoolAccount
 
     public required string Id { get; init; }
     public string? AccountUuid { get; init; }
+    public string? OrganizationUuid { get; init; }
     public string? Email { get; init; }
     public string? OrganizationName { get; init; }
     public IReadOnlyList<string> Scopes { get; init; } = [];
@@ -69,7 +70,8 @@ public static class PoolAccounts
     public static PoolAccount Add(PoolAccount account)
     {
         var accounts = Load();
-        var index = account.AccountUuid is null ? -1 : accounts.FindIndex(a => a.AccountUuid == account.AccountUuid);
+        var index = account.AccountUuid is null ? -1 : accounts.FindIndex(a => a.AccountUuid == account.AccountUuid
+            && (a.OrganizationUuid is null || account.OrganizationUuid is null || a.OrganizationUuid == account.OrganizationUuid));
         var stored = index >= 0 ? account with { Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset } : account;
         if (index >= 0) accounts[index] = stored;
         else accounts.Add(stored);

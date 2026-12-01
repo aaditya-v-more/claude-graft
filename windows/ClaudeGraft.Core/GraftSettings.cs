@@ -61,6 +61,11 @@ public sealed class GraftSettings
     /// Shared usage was explained, and agreed to, before the first account was added.
     [JsonPropertyName("sharingExplained")] public bool SharingExplained { get; set; }
 
+    [JsonPropertyName("dictationEnabled")] public bool DictationEnabled { get; set; }
+    [JsonPropertyName("dictationKey")] public int DictationKey { get; set; } = 0xA3;
+    [JsonPropertyName("dictationCopies")] public bool DictationCopies { get; set; }
+    [JsonPropertyName("dictationHistory")] public int DictationHistory { get; set; }
+
     private static string SettingsFile => Path.Combine(GraftPaths.OwnData, "settings.json");
 
     private static readonly JsonSerializerOptions Options = new()
