@@ -55,6 +55,7 @@ public static partial class Graft
             if (samples.Count == 0) return null;
             var newest = samples[^1];
 
+            samples.RemoveAll(s => s.org != newest.org);
             if (HasNoFiveHourLimit(samples))
                 return new Usage
                 {
@@ -68,7 +69,7 @@ public static partial class Graft
             // A limited account's sample without the figure is a gap, not an
             // empty window; read as zero it would also move the reset.
             var complete = samples.Where(s => s.fiveHour is not null).ToList();
-            var latest = complete.LastOrDefault(s => s.org == newest.org);
+            var latest = complete.LastOrDefault();
             if (latest.fiveHour is null) return null;
             return new Usage
             {
