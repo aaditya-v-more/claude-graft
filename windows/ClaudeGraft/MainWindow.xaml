@@ -124,6 +124,9 @@
                 </StackPanel>
             </NavigationView.PaneFooter>
             <NavigationView.FooterMenuItems>
+                <NavigationViewItem Tag="guide" local:Localized.Content="Guide" AutomationProperties.AutomationId="sidebar.guide">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE82D;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="SettingsItem" local:Localized.Content="Settings" Tag="settings"
                                     AutomationProperties.AutomationId="sidebar.settings">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
