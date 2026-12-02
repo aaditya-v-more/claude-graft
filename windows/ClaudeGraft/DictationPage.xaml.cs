@@ -111,7 +111,7 @@ public sealed partial class DictationPage : Page
     }
 
     /// A key as it looks on the keyboard, with the heavier lower edge a key has.
-    private static Border Cap(string legend) => new()
+    internal static Border Cap(string legend) => new()
     {
         MinWidth = 46, MinHeight = 40, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(8),
         BorderThickness = new Thickness(1, 1, 1, 2), VerticalAlignment = VerticalAlignment.Center,

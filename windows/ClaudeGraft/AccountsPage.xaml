@@ -15,7 +15,7 @@
         </Style>
     </Page.Resources>
 
-    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
         <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>

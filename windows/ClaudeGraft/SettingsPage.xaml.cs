@@ -12,7 +12,7 @@ namespace ClaudeGraft;
 /// </summary>
 public sealed partial class SettingsPage : Page
 {
-    private static string AboutLine => L10n.Text("Keeps reporting usage in the notification area after its window is closed; quit it from there");
+    private static string AboutLine => L10n.Text("Keeps reporting usage from the tray icon after its window is closed; quit it from there");
     private bool _loading;
     private Updater.Release? _update;
 

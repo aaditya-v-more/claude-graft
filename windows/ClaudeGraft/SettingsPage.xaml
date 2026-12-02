@@ -70,18 +70,18 @@
                                                            local:Localized.AutomationName="Start with Windows" AutomationProperties.AutomationId="settings.startWithWindows" /></Grid>
                         </StackPanel>
                     </local:SettingsCard>
-                    <local:SettingsCard local:Localized.Header="Start hidden" local:Localized.Description="At sign-in, open in the notification area with no window" Glyph="&#xED1A;">
+                    <local:SettingsCard local:Localized.Header="Start hidden" local:Localized.Description="At sign-in, open in the tray with no window" Glyph="&#xED1A;">
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <TextBlock Text="{x:Bind local:SettingsCard.OnOff(StartHiddenSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
                             <Grid Width="40"><ToggleSwitch x:Name="StartHiddenSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
-                                                           local:Localized.AutomationName="Start hidden in the notification area" AutomationProperties.AutomationId="settings.startHidden" /></Grid>
+                                                           local:Localized.AutomationName="Start hidden in the tray" AutomationProperties.AutomationId="settings.startHidden" /></Grid>
                         </StackPanel>
                     </local:SettingsCard>
                 </StackPanel>
 
                 <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, TaskbarChoice), Mode=OneWay}">
                     <local:SettingsCard local:Localized.Header="Show usage on the taskbar" Glyph="&#xE7C4;"
-                                        local:Localized.Description="The Claude in front, its usage and the conversation on screen, beside the notification area">
+                                        local:Localized.Description="The Claude in front, its usage and the conversation on screen, beside the tray icon">
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <TextBlock Text="{x:Bind local:SettingsCard.OnOff(TaskbarStripSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
                             <Grid Width="40"><ToggleSwitch x:Name="TaskbarStripSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
@@ -149,7 +149,7 @@
 
                 <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, AboutChoice), Mode=OneWay}">
                     <local:SettingsCard x:Name="AboutCard" Header="Claude Graft" Glyph="&#xE946;"
-                                        local:Localized.Description="Keeps reporting usage in the notification area after its window is closed; quit it from there">
+                                        local:Localized.Description="Keeps reporting usage from the tray icon after its window is closed; quit it from there">
                         <Button x:Name="CheckButton" local:Localized.Content="Check for Updates" Click="Check_Click"
                                 AutomationProperties.AutomationId="settings.checkUpdates" />
                     </local:SettingsCard>

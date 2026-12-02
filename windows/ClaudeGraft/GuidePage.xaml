@@ -5,29 +5,53 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:ClaudeGraft"
     Background="Transparent">
-    <ScrollViewer>
-        <StackPanel Padding="16" Spacing="16">
-            <ComboBox x:Name="Topics" local:Localized.Header="Guide" SelectionChanged="Topics_SelectionChanged"
-                      AutomationProperties.AutomationId="guide.topic">
-                <ComboBoxItem local:Localized.Content="A Claude for every account" />
-                <ComboBoxItem local:Localized.Content="Shared usage" />
-                <ComboBoxItem local:Localized.Content="Accounts and sessions" />
-                <ComboBoxItem local:Localized.Content="The notification area" />
-                <ComboBoxItem local:Localized.Content="Artifacts, projects and chats" />
-                <ComboBoxItem local:Localized.Content="Dictation" />
-            </ComboBox>
-            <ItemsControl x:Name="Instructions">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <StackPanel Spacing="12" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="x:String">
-                        <TextBlock Text="{x:Bind}" TextWrapping="Wrap" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="Padding" Value="16,4" />
+        </Style>
+        <!-- A capsule that takes its fill and edge from the code, so the chosen subject can show the accent. -->
+        <Style x:Key="ChipStyle" TargetType="ToggleButton">
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
+        <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
+            <Border Style="{StaticResource Card}" Padding="16,12">
+                <Grid x:Name="Topics" ColumnSpacing="6" RowSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                </Grid>
+            </Border>
+
+            <TextBlock x:Name="TopicTitle" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0"
+                       AutomationProperties.HeadingLevel="Level2" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel x:Name="Body" />
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>
