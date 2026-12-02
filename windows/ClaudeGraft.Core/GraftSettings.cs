@@ -41,6 +41,8 @@ public sealed class GraftSettings
     /// The Claude in front, its usage and the conversation on screen, on the
     /// taskbar beside the notification area. Off unless turned on: the strip
     /// follows a taskbar Windows gives apps no place in.
+    [JsonPropertyName("usageByAccount")] public bool UsageByAccount { get; set; } = true;
+
     [JsonPropertyName("showConversations")] public bool ShowConversations { get; set; } = true;
 
     [JsonPropertyName("taskbarStrip")] public bool TaskbarStrip { get; set; }
@@ -60,6 +62,11 @@ public sealed class GraftSettings
 
     /// Shared usage was explained, and agreed to, before the first account was added.
     [JsonPropertyName("sharingExplained")] public bool SharingExplained { get; set; }
+
+    [JsonPropertyName("dictationEnabled")] public bool DictationEnabled { get; set; }
+    [JsonPropertyName("dictationKey")] public int DictationKey { get; set; } = 0xA3;
+    [JsonPropertyName("dictationCopies")] public bool DictationCopies { get; set; }
+    [JsonPropertyName("dictationHistory")] public int DictationHistory { get; set; }
 
     private static string SettingsFile => Path.Combine(GraftPaths.OwnData, "settings.json");
 

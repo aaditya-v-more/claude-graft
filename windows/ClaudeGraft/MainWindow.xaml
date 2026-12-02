@@ -66,6 +66,10 @@
                                     AutomationProperties.AutomationId="sidebar.command-line">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE756;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="PiItem" Tag="pi" Visibility="Collapsed"
+                                    local:Localized.Content="Pi" local:Localized.ToolTip="Pi" AutomationProperties.AutomationId="sidebar.pi">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE943;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader x:Name="EveryAccountHeader" local:Localized.Content="Every account" />
                 <NavigationViewItem Tag="artifacts" local:Localized.Content="Artifacts" local:Localized.ToolTip="Artifacts"
                                     AutomationProperties.AutomationId="sidebar.artifacts">
@@ -90,6 +94,10 @@
                 <NavigationViewItemHeader x:Name="GraftGap" Visibility="Collapsed" MinHeight="0" Padding="0" Margin="0"
                                           IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
                 <NavigationViewItemHeader x:Name="GraftHeader" local:Localized.Content="Claude Graft" />
+                <NavigationViewItem Tag="dictation" local:Localized.Content="Dictation" local:Localized.ToolTip="Claude's built-in dictation, in any app"
+                                    AutomationProperties.AutomationId="sidebar.dictation">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE720;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Tag="guide" local:Localized.Content="How to Use Graft" local:Localized.ToolTip="How to Use Graft"
                                     AutomationProperties.AutomationId="sidebar.guide">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE82D;" /></NavigationViewItem.Icon>
@@ -133,6 +141,12 @@
             </NavigationView.PaneFooter>
             <Grid>
                 <Frame x:Name="RootFrame" />
+                <ContentControl x:Name="SectionView" Visibility="Collapsed"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <ContentControl.ContentTransitions>
+                        <TransitionCollection><EntranceThemeTransition /></TransitionCollection>
+                    </ContentControl.ContentTransitions>
+                </ContentControl>
                 <!-- The same transition the Claudes' frame names, so every page opens alike. -->
                 <Frame x:Name="SectionFrame" Visibility="Collapsed">
                     <Frame.ContentTransitions>

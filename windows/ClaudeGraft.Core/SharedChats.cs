@@ -12,12 +12,14 @@ public static class SharedChats
     public static List<Chat> Recent(IEnumerable<Chat> chats, Source source, DateTimeOffset now) =>
         chats.Where(chat => chat.LastAt >= now.AddDays(-1))
             .OrderByDescending(chat => chat.LastAt).Take(50)
-            .Where(chat => source == Source.All || source == (chat.Claude switch
-            {
-                "cli" => Source.Cli,
-                "pi" => Source.Pi,
-                _ => Source.Desktop,
-            })).ToList();
+            .Where(chat => Includes(source, chat.Claude)).ToList();
+
+    public static bool Includes(Source source, string sender) => source == Source.All || source == (sender switch
+    {
+        UsageSharing.CliKey => Source.Cli,
+        UsageSharing.PiKey => Source.Pi,
+        _ => Source.Desktop,
+    });
 
     public sealed record Chat
     {
@@ -38,14 +40,15 @@ public static class SharedChats
     public sealed record Record(string? Title, bool Archived);
 
     public static List<Chat> Build(RelayStatus? status, UsageSharing sharing, Func<string, Record?> record,
-        string? frontClaude, string? onScreen)
+        string? frontClaude, string? onScreen, Func<PoolSession, Record?>? externalRecord = null)
     {
         if (status is null) return [];
         var chats = new List<Chat>();
         foreach (var session in status.Sessions)
         {
             if (sharing.Lenders.GetValueOrDefault(session.From) is not { Count: > 0 } lenders) continue;
-            var found = record(session.Id);
+            var found = UsageSharing.IsExternal(session.From) && externalRecord is not null ? externalRecord(session) : record(session.Id);
+            if (session.From == UsageSharing.CliKey && externalRecord is not null && found is null) continue;
             // Put away, it leaves the list as it leaves the sidebar.
             if (found?.Archived == true) continue;
             var assignment = sharing.Assignments.GetValueOrDefault(session.Id);

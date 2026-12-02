@@ -120,12 +120,8 @@ public static class TokenAnalytics
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { if (old != null) files[file] = old; }
                 }
 
-            var accounts = new Dictionary<string, string>();
-            foreach (var profile in new ShortcutStore().Shortcuts)
-                accounts[profile.Id.ToString()] = Graft.Account(profile.ProfileDir) ?? profile.Id.ToString();
-            accounts[UsageSharing.MainKey] = Graft.Account(GraftPaths.DefaultProfile) ?? UsageSharing.MainKey;
-            foreach (var account in PoolAccounts.Load())
-                accounts[account.Id] = account.AccountUuid ?? account.Id;
+            var accounts = AccountKeys();
+            var keyed = accounts.Values.ToHashSet();
             bool changed = files.Count != prior.Files.Count || files.Any(kv => !ReferenceEquals(prior.Files.GetValueOrDefault(kv.Key), kv.Value));
             foreach (var session in sessions)
                 if (session.ServedBy is string key && accounts.GetValueOrDefault(key, key) is string holder && prior.Holders.GetValueOrDefault(session.Id) != holder)
@@ -152,13 +148,29 @@ public static class TokenAnalytics
                     var parts = Path.GetRelativePath(store, record).Split(Path.DirectorySeparatorChar);
                     if (parts.Length != 3 || parts.Any(p => p.EndsWith(Graft.StashSuffix)) || GraftPaths.NonAccountStoreItems.Contains(parts[0])) continue;
                     var ids = Graft.SessionsOfRecord(record);
-                    if (ids.CliSessionId != null) records.TryAdd(ids.CliSessionId, parts[0]);
-                    foreach (var id in ids.Prior) records.TryAdd(id, parts[0]);
+                    var scoped = (parts[0] + "/" + parts[1]).ToLowerInvariant();
+                    var recorded = keyed.Contains(scoped) ? scoped : parts[0];
+                    if (ids.CliSessionId != null) records.TryAdd(ids.CliSessionId, recorded);
+                    foreach (var id in ids.Prior) records.TryAdd(id, recorded);
                 }
             }
-            var login = Graft.CommandLineLogin()?.Account;
+            var cli = BorrowerAccount.CommandLine();
+            var scopedLogin = cli is null ? null : (cli.Id + "/" + cli.Organization).ToLowerInvariant();
+            var login = scopedLogin is not null && keyed.Contains(scopedLogin) ? scopedLogin : Graft.CommandLineLogin()?.Account;
             return Unique(files.Values).Select(a => new Row(a, Attribute(a, prior.Holders, records, login))).ToList();
         }
+    }
+
+    /// What each Claude and saved account is counted under: its account, with the organization
+    /// once the same address is signed in to more than one.
+    public static Dictionary<string, string> AccountKeys()
+    {
+        var identities = new Dictionary<string, Allowance?>();
+        foreach (var profile in new ShortcutStore().Shortcuts)
+            identities[profile.Id.ToString()] = Allowance.ForProfile(profile.ProfileDir);
+        identities[UsageSharing.MainKey] = Allowance.ForProfile(GraftPaths.DefaultProfile);
+        foreach (var account in PoolAccounts.Load()) identities[account.Id] = Allowance.For(account.AccountUuid, account.OrganizationUuid);
+        return Allowance.Keys(identities);
     }
 
     /// Whose answer it was, by the first of these that knows: another provider's Claude, the holder

@@ -65,9 +65,11 @@ public sealed partial class MainWindow : Window
 
         ApplyAppearance();
         App.SettingsChanged += ApplyAppearance;
+        App.SharingChanged += ShowPi;
         // The window only hides, so this outlives every close, but drop the
         // handler if it is ever truly closed rather than leak onto a dead window.
-        Closed += (_, _) => App.SettingsChanged -= ApplyAppearance;
+        Closed += (_, _) => { App.SettingsChanged -= ApplyAppearance; App.SharingChanged -= ShowPi; };
+        ShowPi();
 
         var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         // Tall enough for two cards without scrolling, but never past a small or
@@ -114,8 +116,10 @@ public sealed partial class MainWindow : Window
         (string Title, string Subtitle) heading = tag switch
         {
             "accounts" => (L10n.Text("Accounts"), L10n.Text("Order of use")),
-            "command-line" => (L10n.Text("Claude Code CLI"), "Claude Graft"),
+            "command-line" => (L10n.Text("Claude Code CLI"), L10n.Text("Shared usage")),
+            "pi" => (L10n.Text("Pi"), L10n.Text("Shared usage")),
             "analytics" => (L10n.Text("Analytics"), L10n.Text("Claude Code tokens on this PC")),
+            "dictation" => (L10n.Text("Dictation"), L10n.Text("Claude's built-in dictation, in any app")),
             "artifacts" => (L10n.Text("Artifacts"), L10n.Text("Every account")),
             "projects" => (L10n.Text("Projects"), L10n.Text("Every account")),
             "search" => (L10n.Text("Search Chats"), L10n.Text("Every account")),
@@ -493,15 +497,48 @@ public sealed partial class MainWindow : Window
         RootFrame.Opacity = claudes ? 1 : 0;
         RootFrame.IsHitTestVisible = RootFrame.IsEnabled = claudes;
         AutomationProperties.SetAccessibilityView(RootFrame, claudes ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        SectionFrame.Visibility = claudes ? Visibility.Collapsed : Visibility.Visible;
-        // Navigated every time, to pages the Frame keeps, so each visit plays the opening
-        // transition and a page comes back as it was left; loading again refreshes it.
-        var section = tag switch { "command-line" => typeof(CommandLinePage), "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage), "analytics" => typeof(AnalyticsPage), "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage), "search" => typeof(SearchPage), "settings" => typeof(SettingsPage), _ => null };
+        var view = CodeSection(tag);
+        SectionView.Content = view;
+        SectionView.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
+        SectionFrame.Visibility = claudes || view is not null ? Visibility.Collapsed : Visibility.Visible;
+        if (view is null) NavigateSection(tag, claudes);
+        _leftClaudes = !claudes;
+    }
+
+    // Frame.Navigate resolves a managed page through WinRT activation, whose
+    // type lookup can fault for code-only views.
+    private FrameworkElement? CodeSection(string? tag) => tag switch
+    {
+        "pi" => Borrower(UsageSharing.PiKey, "pi"),
+        "dictation" => new DictationPage(),
+        _ => null,
+    };
+
+    private void ShowAccounts() => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts"));
+
+    private ExternalBorrowerView Borrower(string key, string tag) => new(key, tag)
+    {
+        Manager = RootFrame.Content as MainPage,
+        ChangeOrder = ShowAccounts,
+    };
+
+    private void NavigateSection(string? tag, bool claudes)
+    {
+        var section = tag switch
+        {
+            "command-line" => typeof(CommandLinePage), "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage),
+            "analytics" => typeof(AnalyticsPage), "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage),
+            "search" => typeof(SearchPage),
+            "settings" => typeof(SettingsPage), _ => null,
+        };
         if (section is not null)
         {
             SectionFrame.Navigate(section, null, new Microsoft.UI.Xaml.Media.Animation.EntranceNavigationTransitionInfo());
             if (SectionFrame.Content is CommandLinePage cli)
-                cli.ChangeOrder = () => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts"));
+            {
+                cli.Manager = RootFrame.Content as MainPage;
+                cli.ChangeOrder = ShowAccounts;
+            }
             SectionFrame.BackStack.Clear();
         }
         else if (claudes && !_rebuilding && _leftClaudes && RootFrame.Content is MainPage back)
@@ -512,10 +549,20 @@ public sealed partial class MainWindow : Window
             SectionFrame.Navigate(typeof(ClaudeHostPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
             SectionFrame.BackStack.Clear();
         }
-        _leftClaudes = !claudes;
     }
 
     private bool _leftClaudes;
+
+    private void ShowPi()
+    {
+        var visible = PiHarness.Installed
+            || UsageSharing.Load().Lenders.GetValueOrDefault(UsageSharing.PiKey) is { Count: > 0 }
+            || ReferenceEquals(Sections.SelectedItem, PiItem) ? Visibility.Visible : Visibility.Collapsed;
+        if (PiItem.Visibility == visible) return;
+        PiItem.Visibility = visible;
+        // At the rail the row moves where Settings and the guide are pushed to.
+        if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
+    }
 
     // Graft is one author's app carried to Windows by another; a tip can go to either.
     private void Donate_Click(object sender, RoutedEventArgs e) => ShowSupport();

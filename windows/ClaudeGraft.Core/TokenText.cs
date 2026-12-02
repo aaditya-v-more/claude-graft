@@ -92,7 +92,7 @@ public sealed class TokenAccountNames(IReadOnlyList<TokenAccountNames.Claude> cl
         var id = account.Id!;
         var named = On(id).Select(c => c.Name).ToList();
         if (named.Count > 0) return string.Join(", ", named);
-        if (SignedIn(id) is { } signedIn) return signedIn.Name;
+        if (SignedIn(id) is { } signedIn) return signedIn.Title(accounts);
         return L10n.Format("Account {0}", id.Length > 8 ? id[..8] : id);
     }
 

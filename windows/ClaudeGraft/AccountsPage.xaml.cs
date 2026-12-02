@@ -296,16 +296,17 @@ public sealed partial class AccountsPage : Page
         var limits = _status?.GetValueOrDefault(account.Id)?.Limits;
         var section = new StackPanel { Spacing = 8 };
 
+        var title = account.Title(accounts);
         var header = Columns(-1, -1, 1, -1);
-        header.Children.Add(new TextBlock { Text = account.Name, Style = Resource("BodyStrongTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = title, Style = Resource("BodyStrongTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center });
         var info = At(new Button
         {
             Style = Resource("InfoGlyphButton"),
             Content = new FontIcon { Glyph = "", FontSize = 14 },
             Flyout = new Flyout { Content = new TextBlock { Text = AccountsText.AccountExplanation, MaxWidth = 360, TextWrapping = TextWrapping.Wrap } },
         }, 1);
-        ToolTipService.SetToolTip(info, L10n.Format("About {0}", account.Name));
-        AutomationProperties.SetName(info, L10n.Format("About {0}", account.Name));
+        ToolTipService.SetToolTip(info, L10n.Format("About {0}", title));
+        AutomationProperties.SetName(info, L10n.Format("About {0}", title));
         AutomationProperties.SetAutomationId(info, Spoken.Id("accounts", account.Id, "info"));
         header.Children.Add(info);
         if (limits != null)
@@ -328,7 +329,7 @@ public sealed partial class AccountsPage : Page
         if (sameAs != null) state = L10n.Format("Same account as {0}", App.SharingName(sameAs)) + " · " + state;
         var titleRow = Columns(-1, 1, -1);
         titleRow.Children.Add(Icon(MainPage.PresetOf(account.Id, accounts), 22));
-        titleRow.Children.Add(At(new TextBlock { Text = account.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }, 1));
+        titleRow.Children.Add(At(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }, 1));
         var stateText = At(Secondary(state), 2);
         if (SharingText.Troubled(account.Id, result, false, DateTimeOffset.UtcNow)) stateText.Foreground = Themed.Brush("SystemFillColorCautionBrush");
         AutomationProperties.SetAutomationId(stateText, Spoken.Id("accounts", account.Id, "state"));
@@ -350,21 +351,26 @@ public sealed partial class AccountsPage : Page
         }
 
         var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(account.Id)).Select(kv => App.SharingName(kv.Key)).ToList();
-        var footer = Columns(1, -1, -1);
+        var footer = Columns(1, -1, -1, -1);
         var details = new List<string>();
         if (borrowers.Count > 0) details.Add(L10n.Format("Used by {0}", L10n.List(borrowers)));
         details.Add(L10n.Format("Login lasts until {0}", account.Expires.ToLocalTime().ToString("d")));
         footer.Children.Add(Secondary(string.Join(" · ", details)));
         var again = At(new Button { Content = L10n.Text("Sign In Again"), IsEnabled = !_signingIn }, 1);
         ToolTipService.SetToolTip(again, L10n.Text("Replaces this account's login with a new one, for another year"));
-        AutomationProperties.SetName(again, L10n.Format("Sign in to {0} again", account.Name));
+        AutomationProperties.SetName(again, L10n.Format("Sign in to {0} again", title));
         AutomationProperties.SetAutomationId(again, Spoken.Id("accounts", account.Id, "signInAgain"));
         again.Click += async (_, _) => await SignInAgain();
-        var remove = At(new Button { Content = L10n.Text("Remove…") }, 2);
-        AutomationProperties.SetName(remove, L10n.Format("Remove {0}", account.Name));
+        var rename = At(new Button { Content = L10n.Text("Rename") }, 2);
+        AutomationProperties.SetName(rename, L10n.Format("Rename {0}", title));
+        AutomationProperties.SetAutomationId(rename, Spoken.Id("accounts", account.Id, "rename"));
+        rename.Click += async (_, _) => await Rename(account, title);
+        var remove = At(new Button { Content = L10n.Text("Remove…") }, 3);
+        AutomationProperties.SetName(remove, L10n.Format("Remove {0}", title));
         AutomationProperties.SetAutomationId(remove, Spoken.Id("accounts", account.Id, "remove"));
-        remove.Click += async (_, _) => await Remove(account, borrowers);
+        remove.Click += async (_, _) => await Remove(account, title, borrowers);
         footer.Children.Add(again);
+        footer.Children.Add(rename);
         footer.Children.Add(remove);
         body.Children.Add(footer);
 
@@ -454,11 +460,11 @@ public sealed partial class AccountsPage : Page
         }
     }
 
-    private async Task Remove(PoolAccount account, IReadOnlyList<string> borrowers)
+    private async Task Remove(PoolAccount account, string title, IReadOnlyList<string> borrowers)
     {
         var dialog = new ContentDialog
         {
-            Title = L10n.Format("Remove “{0}”?", account.Name),
+            Title = L10n.Format("Remove “{0}”?", title),
             Content = new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
@@ -472,13 +478,35 @@ public sealed partial class AccountsPage : Page
         };
         Dialogs.Prepare(dialog, XamlRoot);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        try
+        try { PoolAccounts.Remove(account.Id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            var next = AccountOrder.Without(UsageSharing.Load(), account.Id);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            await Warn(L10n.Text("Shared usage was left as it was"), ex.Message);
+            return;
         }
-        catch (IOException ex) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
+        Draw();
+        App.Instance.SyncSharingSoon();
+    }
+
+    private async Task Rename(PoolAccount account, string title)
+    {
+        var name = new TextBox { Text = account.DisplayName ?? account.Name, Header = L10n.Text("Name") };
+        var dialog = new ContentDialog
+        {
+            Title = L10n.Format("Rename {0}", title),
+            Content = name,
+            PrimaryButtonText = L10n.Text("Save"),
+            CloseButtonText = L10n.Text("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        Dialogs.Prepare(dialog, XamlRoot);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try { PoolAccounts.Rename(account.Id, name.Text); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            await Warn(L10n.Text("Could not save the account change"), ex.Message);
+            return;
+        }
         Draw();
         App.Instance.SyncSharingSoon();
     }

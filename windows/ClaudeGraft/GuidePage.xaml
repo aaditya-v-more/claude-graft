@@ -14,6 +14,7 @@
                 <ComboBoxItem local:Localized.Content="Accounts and sessions" />
                 <ComboBoxItem local:Localized.Content="The notification area" />
                 <ComboBoxItem local:Localized.Content="Artifacts, projects and chats" />
+                <ComboBoxItem local:Localized.Content="Dictation" />
             </ComboBox>
             <ItemsControl x:Name="Instructions">
                 <ItemsControl.ItemsPanel>

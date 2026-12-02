@@ -29,7 +29,16 @@ strip, quit with `ClaudeGraft.exe --quit`, then run the Startup shortcut with
    Expect: below 75 the usual green; from 75 up to 90 the system caution
    colour; from 90 the system critical colour. The percentage beside a bar
    agrees with its colour. Record the figures seen.
-6. Remove only the disposable fixtures, restore the strip and Start hidden.
+6. With sharing already set up for the disposable profiles, switch between
+   By account and By Claude. Check that an allowance appears once in the
+   first view and under each Claude using it in the second. Reopen the flyout
+   and check the choice persists. Inspect the name tooltip, the account icon
+   and the five-hour, weekly and optional model meters in English and Russian.
+7. Turn on Show Conversations in the tray. Click the conversation bubbles in
+   the notification area (or its overflow) and check the list opens directly.
+   Click the main Graft icon and check the usage view opens. Turn the setting
+   off and check the bubbles disappear. Restore the original setting.
+8. Remove only the disposable fixtures, restore the strip and Start hidden.
    Check Windows' Application log over the run as in
    [the strip lifetime case](windows-strip-lifetime.md).
    Expect: no new Graft crash. Empty or signed-out rows do not establish the

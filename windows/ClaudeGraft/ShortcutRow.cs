@@ -21,6 +21,15 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     public string Folder { get; set; } = "";
 
     /// The main account cannot be renamed or re-sourced, so its Edit is hidden.
+    public ImageSource? FlyoutIcon => MainPage.PresetIcon(Shortcut?.IconPreset ?? IconPreset.Original);
+    public IReadOnlyList<FlyoutAccount> DrawnAccounts { get; private set; } = [];
+    internal void ShowAccounts(IReadOnlyList<FlyoutAccount> accounts)
+    {
+        if (DrawnAccounts.SequenceEqual(accounts)) return;
+        DrawnAccounts = accounts;
+        Notify(nameof(DrawnAccounts));
+    }
+
     public bool IsEditable => Shortcut is not null;
     public Visibility EditVisibility => IsEditable ? Visibility.Visible : Visibility.Collapsed;
 
@@ -193,6 +202,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
         {
             nameof(FiveHour), nameof(FiveHourBarVisibility), nameof(Week), nameof(Fable), nameof(FiveHourText), nameof(WeekText),
             nameof(FiveHourBrush), nameof(WeekBrush), nameof(FableBrush),
+            nameof(FiveHourPercent), nameof(WeekPercent), nameof(FablePercent),
             nameof(FableText), nameof(BarsOpacity), nameof(StartEnabled), nameof(StartTooltip), nameof(FiveHourLeft), nameof(WeekLeft), nameof(FableLeft),
         }) Notify(name);
         NotifyStatus();

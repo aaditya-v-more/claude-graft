@@ -100,10 +100,13 @@ public sealed partial class AnalyticsPage : Page
 
     private TokenAccountNames Names()
     {
-        var accounts = PoolAccounts.Load();
-        var claudes = new List<TokenAccountNames.Claude> { new(UsageSharing.MainKey, "Claude", Graft.Account(GraftPaths.DefaultProfile)) };
-        claudes.AddRange(App.Store.Shortcuts.Select(s => new TokenAccountNames.Claude(s.Id.ToString(), s.Name, Graft.Account(s.ProfileDir))));
-        return new TokenAccountNames(claudes, accounts, key => MainPage.PresetOf(key, accounts));
+        var keys = TokenAnalytics.AccountKeys();
+        // Answers are counted under an account's key, which names its organization where an address has several.
+        var saved = PoolAccounts.Load();
+        var accounts = saved.Select(a => a with { AccountUuid = keys.GetValueOrDefault(a.Id, a.Id) }).ToList();
+        var claudes = new List<TokenAccountNames.Claude> { new(UsageSharing.MainKey, "Claude", keys.GetValueOrDefault(UsageSharing.MainKey)) };
+        claudes.AddRange(App.Store.Shortcuts.Select(s => new TokenAccountNames.Claude(s.Id.ToString(), s.Name, keys.GetValueOrDefault(s.Id.ToString()))));
+        return new TokenAccountNames(claudes, accounts, key => MainPage.PresetOf(key, saved));
     }
 
     private void Draw()
