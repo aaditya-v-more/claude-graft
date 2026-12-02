@@ -1510,7 +1510,9 @@ final class UsagePoolController: ObservableObject {
             let commandLineState = Self.settleCommandLine(wanted: wantsCommandLine, relayReady: status != nil,
                                                           reading: commandLineReading)
             self.commandLineHeld = CommandLineEnvironment.read()?.holding ?? commandLineHeld
-            let piState = Self.settlePi(wanted: wantsPi, relayReady: status != nil, addOn: Self.piAddOn)
+            let piState = Self.settlePi(wanted: wantsPi, relayReady: status != nil,
+                                        otherBuild: status.map { $0.binary != Self.bundledDigest } ?? false,
+                                        addOn: Self.piAddOn)
 
             var environment: [String: ClaudeCodeEnvironment.State] = [:]
             if let key, wanted {
@@ -1661,8 +1663,9 @@ final class UsagePoolController: ObservableObject {
     static var piAddOn: URL? { Bundle.main.url(forResource: "claude-graft", withExtension: "ts") }
 
     /// The add-on goes in whether or not the relay answers yet, because it
-    /// asks the relay itself before Pi sends anything there.
-    static func settlePi(wanted: Bool, relayReady: Bool, addOn: URL?) -> PiState {
+    /// asks the relay itself before Pi sends anything there. Not beside a relay
+    /// from another build, though, which may not read what this one sends.
+    static func settlePi(wanted: Bool, relayReady: Bool, otherBuild: Bool, addOn: URL?) -> PiState {
         guard wanted else {
             PiHarness.removeAddOn()
             return .off
@@ -1671,12 +1674,24 @@ final class UsagePoolController: ObservableObject {
             PiHarness.removeAddOn()
             return .needsShaping
         }
+        if otherBuild {
+            return FileManager.default.fileExists(atPath: PiHarness.addOnFile.path) ? .on : .waiting
+        }
         guard let addOn, PiHarness.placeAddOn(from: addOn) != .failed else {
             // An older copy left in place would go on sharing while the page says it is not.
             PiHarness.removeAddOn()
             return .unwritable
         }
         return relayReady ? .on : .waiting
+    }
+
+    /// For a copy something else has spoiled: the pass that follows puts back
+    /// the one that goes with the relay running.
+    func reinstallPiAddOn() {
+        queue.async {
+            Diagnostics.note("pi add-on reinstalled", ["removed": PiHarness.removeAddOn()])
+            DispatchQueue.main.async { self.sync() }
+        }
     }
 
     /// The Pi page asks once it is shown: until then nothing of Pi's is read.

@@ -12,9 +12,13 @@ const PORT = 47823;
 const SOCKET = join(homedir(), "Library/Application Support/ClaudeGraft/pool/relay.sock");
 const SERVICE = "https://api.anthropic.com";
 const DOOR = `http://127.0.0.1:${PORT}/pi/`;
+// Pi keeps a conversation on the service as a thread, sending only what is new,
+// only at an address that names the service.
+const NAMED = "/api.anthropic.com";
 const SHAPER = "anthropic-auth:status";
 // Shared by every copy of this module in the process: a /reload loads a new copy.
-const VALVE = Symbol.for("claude-graft.pi-valve");
+// One that rewrites the door's address differently takes a new name, so it goes in front.
+const VALVE = Symbol.for("claude-graft.pi-valve.named");
 const PROBE = Symbol.for("claude-graft.pi-probe");
 
 type Shared = typeof globalThis & { [VALVE]?: true; [PROBE]?: Promise<boolean> };
@@ -54,7 +58,8 @@ export async function relayTakesPi(): Promise<boolean> {
 
 /** The service's own address for a request sent to the relay. */
 export function direct(url: string): string {
-	return SERVICE + url.slice(DOOR.length).replace(/^[^/]*/, "");
+	const path = url.slice(DOOR.length).replace(/^[^/]*/, "");
+	return SERVICE + (path.startsWith(NAMED + "/") ? path.slice(NAMED.length) : path);
 }
 
 /**
@@ -86,7 +91,7 @@ export default function (pi: ExtensionAPI) {
 		if (shaped && (await relayTakesPi())) {
 			// In the address rather than a header, which Pi would send to every
 			// provider; the relay reads it and takes it off.
-			pi.registerProvider("anthropic", { baseUrl: DOOR + ctx.sessionManager.getSessionId() });
+			pi.registerProvider("anthropic", { baseUrl: DOOR + ctx.sessionManager.getSessionId() + NAMED });
 		} else if (ours) {
 			pi.registerProvider("anthropic", { baseUrl: SERVICE });
 		}

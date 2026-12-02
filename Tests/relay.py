@@ -942,6 +942,9 @@ check(payload == b"".join(STREAM), "and its answer streams back byte for byte")
 pi_session = next((s for s in control({})["sessions"] if s["id"] == "pi-one"), None)
 check(pi_session is not None and pi_session["from"] == "P" and pi_session.get("servedBy") == "B",
       "the session in the address is the conversation the relay keeps where it was answered")
+response, payload, went = door("tok-P", session="pi-named", path="/api.anthropic.com/v1/messages?beta=true")
+check(response.status == 200 and [(w["token"], w["path"]) for w in went] == [("tok-B", "/v1/messages?beta=true")],
+      "an address naming the service after the session is lent the same, and reaches the service at its own path")
 
 kept = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
 answers = [door("tok-P", session="pi-two", conn=kept) for _ in range(2)]
@@ -966,6 +969,16 @@ check(response.status == 404 and went == [], "a session that is not an id goes n
 response, payload, went = door("tok-P", session=None, path="/v1/messages")
 check(response.status == 400 and went == [], "a plain request anywhere else is still refused")
 
+# The service refuses a model request over 128 MiB on its declared length and
+# hangs up on the body still coming, which the relay would see only as a reset.
+oversized = b"x" * (128 * 1024 * 1024 + 1)
+refusals = [door(token, session="pi-big", body=oversized) for token in ("tok-P", "tok-stranger")]
+del oversized
+check(all(response.status == 413 and json.loads(payload)["error"]["type"] == "request_too_large" and went == []
+          for response, payload, went in refusals),
+      "a model request longer than the service takes gets the service's own refusal at once, whoever sent it, "
+      "and nothing goes out")
+
 # A Pi conversation stays with the account that answered it until that account
 # is full, then with the one it moved to until that is full too.
 ONGOING = SHAPED.replace(b'"messages":[]', b'"messages":[{"role":"user","content":"hi"},'
@@ -979,9 +992,18 @@ def pi_pool(first, observed, lenders=("J", "K")):
 pi_pool(["J", "K"], 200)
 response, payload, went = door("tok-P", session="pi-held")
 check([w["token"] for w in went] == ["tok-J"], "a Pi conversation begins on the first account in the order")
+# Its own conversation, since one marked as threaded moves only on threaded requests.
+response, payload, went = door("tok-P", session="pi-thread")
 pi_pool(["K", "J"], 210)
 response, payload, went = door("tok-P", session="pi-held", body=ONGOING)
 check([w["token"] for w in went] == ["tok-J"], "and stays there when the order changes")
+CONTINUED = (b'{"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.0.abc; '
+             b'cc_entrypoint=claude-desktop; cch=12345;"}],"model":"claude-test",'
+             b'"messages":[{"role":"user","content":"again"}],'
+             b'"thread":{"type":"continue","previous_message_id":"msg_1"}}')
+response, payload, went = door("tok-P", session="pi-thread", body=CONTINUED)
+check([w["token"] for w in went] == ["tok-J"],
+      "and so does a thread follow-up carrying only the new turn, which pi-anthropic-auth shapes like any other")
 response, payload, went = door("tok-P", session="pi-new")
 check([w["token"] for w in went] == ["tok-K"], "while a Pi conversation begun then goes by the new order")
 accounts["tok-J"]["reject"] = True

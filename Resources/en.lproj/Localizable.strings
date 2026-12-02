@@ -773,6 +773,10 @@
 "New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running." = "New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running.";
 "Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again." = "Another account can answer Pi only through @gotgenes/pi-anthropic-auth, which sends Pi's requests the way Anthropic takes them from a subscription login. Install it in Pi, then check again.";
 "Check Again" = "Check Again";
+"Reinstall Add-on" = "Reinstall Add-on";
+"Take claude-graft.ts out of ~/.pi/agent/extensions and put this Graft's copy back" = "Take claude-graft.ts out of ~/.pi/agent/extensions and put this Graft's copy back";
+"Add-on" = "Add-on";
+"Pi loads claude-graft.ts as it starts or on /reload; a Pi already running keeps the copy it loaded." = "Pi loads claude-graft.ts as it starts or on /reload; a Pi already running keeps the copy it loaded.";
 "Copy the install command" = "Copy the install command";
 "Pi is not installed on this Mac." = "Pi is not installed on this Mac.";
 "Reading Pi's login…" = "Reading Pi's login…";

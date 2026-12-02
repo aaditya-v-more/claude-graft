@@ -7657,25 +7657,39 @@ do {
     check(addOnText.contains("const PORT = \(UsagePool.port);")
             && addOnText.contains("\"Library/Application Support/\(Graft.graftFolderName)/pool/relay.sock\""),
           "the add-on asks for the relay at the port and socket the relay keeps")
+    check(addOnText.contains("const NAMED = \"\(PiDoor.named)\";"),
+          "and names the service after the session the way the relay's door reads it")
     piPackages(["git:github.com/aaditya-v-more/pi-cold-compact"])
-    check(UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: addOn) == .needsShaping
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: false, addOn: addOn) == .needsShaping
             && !fm.fileExists(atPath: PiHarness.addOnFile.path),
           "without pi-anthropic-auth nothing goes in Pi's folder, and the page says what is missing")
     piPackages(["git:github.com/aaditya-v-more/pi-cold-compact", "npm:@gotgenes/pi-anthropic-auth"])
-    check(UsagePoolController.settlePi(wanted: true, relayReady: false, addOn: addOn) == .waiting
+    check(UsagePoolController.settlePi(wanted: true, relayReady: false, otherBuild: false, addOn: addOn) == .waiting
             && (try? Data(contentsOf: PiHarness.addOnFile)) == (try? Data(contentsOf: addOn)),
           "with it, the add-on goes in before the relay answers, since it asks the relay itself")
     check(PiHarness.placeAddOn(from: addOn) == .unchanged
-            && UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: addOn) == .on,
+            && UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: false, addOn: addOn) == .on,
           "an add-on already in place is left as it is, so a Pi starting never finds half of one")
     check((try? fm.contentsOfDirectory(atPath: PiHarness.addOnFile.deletingLastPathComponent().path))
             == [PiHarness.addOnName],
           "and nothing else is left in Pi's extensions folder")
-    check(UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: nil) == .unwritable
+    let earlierAddOn = Data("// an earlier build's add-on\n".utf8)
+    try! earlierAddOn.write(to: PiHarness.addOnFile)
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: true, addOn: addOn) == .on
+            && (try? Data(contentsOf: PiHarness.addOnFile)) == earlierAddOn,
+          "beside a relay from another build, kept while the keychain is shut, the add-on there is left as it is")
+    PiHarness.removeAddOn()
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: true, addOn: addOn) == .waiting
+            && !fm.fileExists(atPath: PiHarness.addOnFile.path),
+          "and none goes in where there was none, so Pi goes to the service until that relay is replaced")
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: false, addOn: addOn) == .on
+            && (try? Data(contentsOf: PiHarness.addOnFile)) == (try? Data(contentsOf: addOn)),
+          "once the relay is this build's, the add-on taken out to be reinstalled goes back in")
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: false, addOn: nil) == .unwritable
             && !fm.fileExists(atPath: PiHarness.addOnFile.path),
           "a Graft that has lost its copy of the add-on takes Pi's out and says it is not shared")
-    _ = UsagePoolController.settlePi(wanted: true, relayReady: true, addOn: addOn)
-    check(UsagePoolController.settlePi(wanted: false, relayReady: true, addOn: addOn) == .off
+    _ = UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: false, addOn: addOn)
+    check(UsagePoolController.settlePi(wanted: false, relayReady: true, otherBuild: false, addOn: addOn) == .off
             && !fm.fileExists(atPath: PiHarness.addOnFile.path),
           "and once Pi draws on nobody, the add-on is taken out again")
 
@@ -7765,6 +7779,11 @@ do {
             && PiDoor.open(target: "/pi/9f1c-42/v1/messages?beta=true", host: "LOCALHOST:\(piPort)", port: piPort)?
             .target == "/v1/messages?beta=true",
           "a request at Pi's door names its session, then the path the service is sent")
+    check(PiDoor.open(target: "/pi/9f1c-42/api.anthropic.com/v1/messages?beta=true", host: "127.0.0.1:\(piPort)",
+                      port: piPort)?.target == "/v1/messages?beta=true"
+            && PiDoor.open(target: "/pi/9f1c-42/pages.example/v1/messages", host: "127.0.0.1:\(piPort)",
+                           port: piPort)?.target == "/pages.example/v1/messages",
+          "the service's name after the session comes off with it, and any other name is left for the service to refuse")
     check(PiDoor.open(target: "/pi/s/v1/messages", host: "rebound.example:\(piPort)", port: piPort) == nil
             && PiDoor.open(target: "/pi/s/v1/messages", host: nil, port: piPort) == nil
             && PiDoor.open(target: "/pi/s/v1/messages", host: "127.0.0.1:1", port: piPort) == nil,
