@@ -23,6 +23,7 @@ public sealed class StandInService : IDisposable
         public DateTimeOffset WeekReset;
         public bool Reject;
         public int? Refuse;
+        public string? CreditsFor;
     }
 
     public sealed record Seen(string Method, string Path, string Token, byte[] Body, string? Session,
@@ -121,6 +122,15 @@ public sealed class StandInService : IDisposable
         {
             var payload = Encoding.UTF8.GetBytes($"{{\"token\": \"{token}\", \"path\": \"{head.Target}\"}}");
             await s.WriteAsync((byte[])[.. Head(200, "OK", ("Content-Type", "application/json"), ("Content-Length", payload.Length.ToString())), .. payload]);
+            return true;
+        }
+        if (account.CreditsFor != null && PoolRequest.Model(body) == account.CreditsFor)
+        {
+            var payload = """{"error":{"details":{"error_code":"credits_required"}}}"""u8.ToArray();
+            await s.WriteAsync(Head(429, "Too Many Requests", ("Transfer-Encoding", "chunked")));
+            await s.WriteAsync(Chunk(payload[..20]));
+            await s.WriteAsync(Chunk(payload[20..]));
+            await s.WriteAsync("0\r\n\r\n"u8.ToArray());
             return true;
         }
         if (account.Refuse is int refuse)
@@ -697,6 +707,36 @@ public sealed class RelayRoutingTests : IDisposable
         Configure(true, [Member("P", "tok-P", limits: Pushed(TimeSpan.FromMinutes(30))), Member("Q", "tok-Q", borrows: ["P", "R"], limits: Pushed(TimeSpan.FromDays(1))), Member("R", "tok-R", limits: Pushed(TimeSpan.FromDays(5)))]);
         var q = await Ask(conn, "tok-Q", session: "s62");
         Assert.Equal("200 tok-P,tok-Q", Route(q));
+    }
+
+    [Fact(DisplayName = "a lender requiring credits returns the original model to its sender and remains available for other families")]
+    public async Task CreditsApplyOnlyToTheLendingAccountAndFamily()
+    {
+        using var conn = await Connection();
+        const string fable = """{"messages":[],"model": "claude-fable-5"}""";
+        var lender = Account("tok-L", 1);
+        var home = Account("tok-H", 5);
+        Account("tok-M", 2);
+        lender.CreditsFor = "claude-fable-5";
+        Configure(true, [Member("L", "tok-L", limits: Pushed(TimeSpan.FromDays(1))),
+            Member("M", "tok-M", limits: Pushed(TimeSpan.FromDays(2))),
+            Member("H", "tok-H", borrows: ["L", "M"], limits: Pushed(TimeSpan.FromDays(5)))]);
+        var before = _service.Count;
+        var result = await Ask(conn, "tok-H", fable, extra: ("Accept-Encoding", "gzip"));
+        Assert.Equal("200 tok-L,tok-H", Route(result));
+        Assert.All(_service.Since(before), r => Assert.Equal(fable, Encoding.UTF8.GetString(r.Body)));
+        Assert.Equal("identity", _service.Since(before)[0].Accept);
+        Assert.Null(Control()!.Members.Single(m => m.Id == "L").Limits?.RefusedUntil);
+        Assert.Equal(["tok-L"], (await Ask(conn, "tok-H", Plain, session: "other-family")).Went);
+        // A second version of the family skips the same lender, even in a fresh conversation.
+        Assert.Equal(["tok-M"], (await Ask(conn, "tok-H", fable.Replace("fable-5", "fable-6"), session: "same-family")).Went);
+
+        home.CreditsFor = "claude-fable-5";
+        Configure(true, [Member("H", "tok-H", borrows: ["M"], limits: Pushed(TimeSpan.FromHours(1))),
+            Member("M", "tok-M", limits: Pushed(TimeSpan.FromDays(5)))]);
+        result = await Ask(conn, "tok-H", fable, session: "home-refusal");
+        Assert.Equal("429 tok-H", Route(result));
+        Assert.Equal("""{"error":{"details":{"error_code":"credits_required"}}}""", Encoding.UTF8.GetString(result.Payload));
     }
 
     [Fact(DisplayName = "an account under two names is counted once, follows its conversations, and lends under its second name when the first cannot")]

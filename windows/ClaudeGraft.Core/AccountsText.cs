@@ -13,4 +13,6 @@ public static class AccountsText
 
     public static string TimesNote => L10n.Text(
         "With times set, a five-hour window is opened at each of them if none is open then, and at no other time. A time this PC sleeps through is acted on for half an hour after it. Adding one turns Auto-start on.");
+
+    public static string AccountStartNote => L10n.Text("Automatic starts for a signed-in account use Claude Code on this PC.");
 }

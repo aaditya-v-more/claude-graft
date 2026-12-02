@@ -24,6 +24,8 @@ public sealed record PoolAccount
     public DateTimeOffset Expires { get; init; }
     public DateTimeOffset Added { get; init; }
     public required string Sealed { get; init; }
+    public bool KeepWarm { get; init; }
+    public SessionSchedule? Schedule { get; init; }
     /// The colour it wears beside its name, handed out once; null until given one.
     public string? IconPreset { get; init; }
 
@@ -76,6 +78,7 @@ public static class PoolAccounts
         var stored = index >= 0 ? account with
         {
             Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset, DisplayName = accounts[index].DisplayName,
+            KeepWarm = accounts[index].KeepWarm, Schedule = accounts[index].Schedule,
             OrganizationUuid = account.OrganizationUuid ?? accounts[index].OrganizationUuid,
             OrganizationName = account.OrganizationName ?? accounts[index].OrganizationName,
         } : accounts.Any(a => a.Id == account.Id) ? account with { Id = PoolAccount.Prefix + Guid.NewGuid() } : account;
@@ -86,13 +89,24 @@ public static class PoolAccounts
     }
 
     public static void Rename(string id, string name)
+        => Update(id, a => a with { DisplayName = string.IsNullOrWhiteSpace(name) ? null : name.Trim() });
+
+    internal static void Update(string id, Func<PoolAccount, PoolAccount> change)
     {
         var accounts = Load();
         var index = accounts.FindIndex(a => a.Id == id);
         if (index < 0) return;
-        accounts[index] = accounts[index] with { DisplayName = string.IsNullOrWhiteSpace(name) ? null : name.Trim() };
+        var changed = change(accounts[index]);
+        if (changed == accounts[index]) return;
+        accounts[index] = changed;
         Save(accounts);
     }
+
+    public static void SetKeepWarm(string id, bool enabled) => Update(id, a => a with
+    {
+        KeepWarm = enabled,
+        Schedule = enabled && !a.KeepWarm && a.Schedule != null ? a.Schedule with { Changed = DateTimeOffset.Now } : a.Schedule,
+    });
 
     public static void Remove(string id)
     {

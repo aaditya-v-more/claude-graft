@@ -68,6 +68,34 @@ public sealed class Wire : IAsyncDisposable
 
     public byte[] TakeAll() => Take(Buffered);
 
+    // A refusal may still belong to the sender. Leave its original framing in the buffer.
+    public async Task<byte[]?> PeekBody(HttpBody framing, int limit)
+    {
+        if (framing is HttpBody.Length length)
+        {
+            if (length.Count > limit) return null;
+            while (Buffered < length.Count)
+                if (!await Fill()) return null;
+            return Buffer[..(int)length.Count].ToArray();
+        }
+        if (framing is HttpBody.UntilClose)
+        {
+            while (Buffered <= limit && await Fill()) { }
+            return Buffered <= limit ? Buffer.ToArray() : null;
+        }
+        if (framing is not HttpBody.Chunked) return null;
+        var chunks = new ChunkedFraming();
+        var payload = new List<byte>();
+        var seen = 0;
+        while (seen < limit)
+        {
+            if (seen == Buffered && !await Fill()) return null;
+            seen += chunks.Consume(Buffer[seen..Math.Min(Buffered, limit)], payload);
+            if (chunks.IsDone) return payload.ToArray();
+        }
+        return null;
+    }
+
     /// Null on a clean end before a byte of a new head.
     public async Task<(HttpHead Head, byte[] Raw)?> ReadHead(int limit)
     {

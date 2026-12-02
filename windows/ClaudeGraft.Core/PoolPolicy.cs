@@ -89,14 +89,17 @@ public sealed record PoolMemberStatus
 public sealed record PoolLimits
 {
     public double FiveHour { get; init; }
+    public bool? HasFiveHour { get; init; }
     public DateTimeOffset? FiveHourReset { get; init; }
     public double Week { get; init; }
     public DateTimeOffset? WeekReset { get; init; }
     /// Set when the service said no outright, until the time it named.
     public DateTimeOffset? RefusedUntil { get; init; }
     public DateTimeOffset Observed { get; init; }
+    public sealed record Window(double Used, DateTimeOffset? Reset);
+    public IReadOnlyDictionary<string, Window>? Models { get; init; }
 
-    private const string Prefix = "anthropic-ratelimit-unified-";
+    internal const string Prefix = "anthropic-ratelimit-unified-";
 
     /// Every answer from /v1/messages carries the account's unified limits;
     /// null when one carried none, which is any that never reached the model.
@@ -114,10 +117,12 @@ public sealed record PoolLimits
         return new PoolLimits
         {
             FiveHour = five ?? 0,
+            HasFiveHour = five != null || Value(Prefix + "5h-reset") != null,
             FiveHourReset = When(Prefix + "5h-reset"),
             Week = week ?? 0,
             WeekReset = When(Prefix + "7d-reset"),
-            RefusedUntil = status == "rejected" ? When(Prefix + "reset") ?? now.AddSeconds(60) : null,
+            RefusedUntil = status == "rejected" && !PoolPolicy.CountsOneModel(Value(Prefix + "representative-claim"))
+                ? When(Prefix + "reset") ?? now.AddSeconds(60) : null,
             Observed = now,
         };
     }
@@ -125,7 +130,13 @@ public sealed record PoolLimits
     /// A reading from the usage endpoint, in percentages. An account with no
     /// five-hour window can never be full on one.
     public static PoolLimits FromPercent(int? fiveHour, DateTimeOffset? fiveHourReset, int week, DateTimeOffset? weekReset, DateTimeOffset observed) =>
-        new() { FiveHour = (fiveHour ?? 0) / 100.0, FiveHourReset = fiveHourReset, Week = week / 100.0, WeekReset = weekReset, Observed = observed };
+        new() { FiveHour = (fiveHour ?? 0) / 100.0, HasFiveHour = fiveHour != null, FiveHourReset = fiveHourReset, Week = week / 100.0, WeekReset = weekReset, Observed = observed };
+
+    public static PoolLimits FromUsage(Usage usage, DateTimeOffset observed) =>
+        FromPercent(usage.FiveHour, usage.FiveHourReset, usage.Week, usage.WeekReset, observed) with
+        {
+            Models = usage.Fable is int fable ? new Dictionary<string, Window> { ["fable"] = new(fable / 100.0, usage.FableReset) } : null,
+        };
 }
 
 /// <summary>
@@ -157,12 +168,16 @@ public static class PoolPolicy
         return r;
     }
 
-    public static bool HasRoom(PoolLimits? limits, DateTimeOffset now)
+    internal static bool CountsOneModel(string? claim) => claim?.StartsWith("seven_day_", StringComparison.Ordinal) == true;
+
+    public static bool HasRoom(PoolLimits? limits, DateTimeOffset now, string? family = null)
     {
         if (limits is null) return true;
         if (limits.RefusedUntil > now) return false;
         if (limits.FiveHour >= FiveHourCeiling && (limits.FiveHourReset ?? DateTimeOffset.MaxValue) > now) return false;
         if (limits.Week >= WeekCeiling && (limits.WeekReset ?? DateTimeOffset.MaxValue) > now) return false;
+        if (family != null && limits.Models?.GetValueOrDefault(family) is { } window
+            && window.Used >= WeekCeiling && (window.Reset ?? DateTimeOffset.MaxValue) > now) return false;
         return true;
     }
 
@@ -178,9 +193,9 @@ public static class PoolPolicy
     /// Best first. The sender is in wherever it ranked, or last when it has no
     /// room either. An account not yet heard from goes after every account with
     /// a known reset. prefer goes in front for as long as each still has room.
-    public static List<string> Order(string own, IReadOnlyList<Account> accounts, IReadOnlyList<string>? prefer, DateTimeOffset now)
+    public static List<string> Order(string own, IReadOnlyList<Account> accounts, IReadOnlyList<string>? prefer, DateTimeOffset now, string? family = null)
     {
-        var open = accounts.Where(a => a.Usable && HasRoom(a.Limits, now)).ToList();
+        var open = accounts.Where(a => a.Usable && HasRoom(a.Limits, now, family)).ToList();
         open.Sort((a, b) =>
         {
             var ra = NextWeekReset(a.Limits?.WeekReset, now);
@@ -209,6 +224,7 @@ public static class PoolPolicy
         public sealed record Deliver : Outcome;
         /// No room; try the next account.
         public sealed record Exhausted(DateTimeOffset Until) : Outcome;
+        public sealed record ModelExhausted(DateTimeOffset Until) : Outcome;
         /// A borrowed token was refused; not offered again until it changes.
         public sealed record LoginRefused : Outcome;
         /// The borrowed account cannot serve this request: a model or feature
@@ -223,10 +239,15 @@ public static class PoolPolicy
         switch (status)
         {
             case 429:
-                var limits = PoolLimits.Parse(headers, now);
-                var retry = headers.FirstOrDefault(h => h.Name.Equals("retry-after", StringComparison.OrdinalIgnoreCase)).Value;
-                var seconds = double.TryParse(retry, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) ? r : 60;
-                return new Outcome.Exhausted(limits?.RefusedUntil ?? now.AddSeconds(seconds));
+                string? Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+                var rejected = Value(PoolLimits.Prefix + "status") == "rejected";
+                var until = now.AddMinutes(1);
+                if (rejected && long.TryParse(Value(PoolLimits.Prefix + "reset"), out var epoch) && epoch is >= 0 and <= 253402300799)
+                    until = DateTimeOffset.FromUnixTimeSeconds(epoch);
+                else if (!rejected && System.Net.Http.Headers.RetryConditionHeaderValue.TryParse(Value("retry-after"), out var wait))
+                    until = wait.Date ?? now.Add(wait.Delta ?? TimeSpan.FromMinutes(1));
+                return CountsOneModel(Value(PoolLimits.Prefix + "representative-claim"))
+                    ? new Outcome.ModelExhausted(until) : new Outcome.Exhausted(until);
             case 401:
                 return borrowed ? new Outcome.LoginRefused() : new Outcome.Deliver();
             case 400 or 403 or 404:
@@ -307,17 +328,39 @@ public static class PoolRequest
         return last >= 0 && body.AsSpan(last).IndexOf("\"type\":\"tool_result\""u8) < 0;
     }
 
-    /// The first "model": is the request's own; a wrong guess mislabels one
-    /// line on screen and decides nothing.
     public static string? Model(byte[] body)
     {
-        var key = "\"model\":\""u8;
-        var at = body.AsSpan().IndexOf(key);
-        if (at < 0) return null;
-        var start = at + key.Length;
-        var window = body.AsSpan(start, Math.Min(120, body.Length - start));
-        var end = window.IndexOf((byte)'"');
-        return end < 0 ? null : Encoding.UTF8.GetString(window[..end]);
+        var reader = new Utf8JsonReader(body);
+        try
+        {
+            while (reader.Read())
+                if (reader.CurrentDepth == 1 && reader.TokenType == JsonTokenType.PropertyName && reader.ValueTextEquals("model"u8))
+                    return reader.Read() && reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+        }
+        catch (JsonException) { }
+        return null;
+    }
+
+    public static string? Family(string? model) => string.IsNullOrWhiteSpace(model) ? null :
+        model.ToLowerInvariant().Split('-', StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(part => part != "claude" && char.IsLetter(part[0])) ?? model.ToLowerInvariant();
+
+    public static bool WantsCredits(byte[] body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("error", out var error)
+                || error.ValueKind != JsonValueKind.Object) return false;
+            if (error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Object
+                && details.TryGetProperty("error_code", out var code) && code.ValueKind == JsonValueKind.String
+                && code.GetString() == "credits_required") return true;
+            if (!error.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.String) return false;
+            var reason = message.GetString()!;
+            return reason.Contains("usage credits are required", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("extra usage is required", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException) { return false; }
     }
 
     public static string? Bearer(IReadOnlyList<(string Name, string Value)> headers)

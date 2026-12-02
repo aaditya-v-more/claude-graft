@@ -61,6 +61,40 @@ public class PoolPolicyTests
         Assert.Equal(0.71, p.Week, 9);
     }
 
+    [Theory(DisplayName = "only the service's credit error code or credit requirement message identifies this refusal")]
+    [InlineData("""{"error":{"message":"Extra usage is required for this model"}}""", true)]
+    [InlineData("""{"error":{"message":"USAGE CREDITS ARE REQUIRED"}}""", true)]
+    [InlineData("""{"error":{"details":{"error_code":"credits_required"}}}""", true)]
+    [InlineData("""{"error":{"message":"service is busy","details":"credits_required"}}""", false)]
+    [InlineData("""{"other":{"message":"usage credits are required"}}""", false)]
+    [InlineData("""{"error":null}""", false)]
+    [InlineData("not JSON", false)]
+    public void ClassifiesCreditRefusals(string body, bool credits) => Assert.Equal(credits, PoolRequest.WantsCredits(B(body)));
+
+    [Fact(DisplayName = "a scoped limit lasts until its reset and a later success clears only that family's refusal")]
+    public void ModelWindowsAndRefusals()
+    {
+        var headers = new (string, string)[] { (P + "status", "rejected"), (P + "representative-claim", "seven_day_opus"), (P + "reset", Stamp(Hour)) };
+        Assert.Null(PoolLimits.Parse(headers, Now)!.RefusedUntil);
+        var scoped = Assert.IsType<PoolPolicy.Outcome.ModelExhausted>(PoolPolicy.OutcomeOf(429, headers, true, Now));
+        Assert.Equal(Now + Hour, scoped.Until);
+        var limits = PoolLimits.FromUsage(new Usage { FiveHour = 10, Week = 5, Fable = 100, FableReset = Now + Day, Sampled = Now }, Now);
+        var state = new PoolState();
+        state.Configure(new PoolConfiguration { Enabled = true, Order = ["loan"], Members = [
+            new() { Id = "home", BorrowsFrom = ["loan"] }, new() { Id = "loan", Token = "test", Limits = limits }] }, Now);
+        string? First(string family, DateTimeOffset now) => state.Plan("home", null, false, at: now, family: family)[0].Member;
+        state.Apply(scoped, "loan", Now, "opus");
+        state.Observe("loan", [(P + "5h-utilization", "0.2")], Now);
+        Assert.Equal("home", First("fable", Now));
+        Assert.Equal("home", First("opus", Now));
+        Assert.Equal("loan", First("sonnet", Now));
+        Assert.Equal("loan", First("opus", Now + Hour));
+        state.Served("loan", "home", null, 200, [], "claude-opus-5", PoolPolicy.ShortCache, at: Now);
+        Assert.Equal("loan", First("opus", Now));
+        Assert.Equal("home", First("fable", Now));
+        Assert.Equal("loan", First("fable", Now + Day));
+    }
+
     [Fact(DisplayName = "the account whose week resets soonest is asked first, its own included")]
     public void SoonestFirst() => Assert.Equal(["soon", "own", "later"], Order([Later, Own, Soon]));
 

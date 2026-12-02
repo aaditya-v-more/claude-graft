@@ -28,7 +28,8 @@ public static class SessionStarter
     /// who pressed the button, in the words the Mac dropdown uses.
     public static async Task<string?> StartAsync(string profile, string prompt = "hi")
     {
-        if (!Claim(profile)) return L10n.Text("A session is already being started for this account.");
+        var key = Graft.Account(profile) ?? Path.GetFullPath(profile);
+        if (!Claim(key)) return L10n.Text("A session is already being started for this account.");
         try
         {
             string token;
@@ -76,7 +77,7 @@ public static class SessionStarter
         }
         finally
         {
-            Release(profile);
+            Release(key);
         }
     }
 
@@ -113,13 +114,21 @@ public static class SessionStarter
     private static readonly object ClaimLock = new();
     private static readonly HashSet<string> Claimed = new(StringComparer.OrdinalIgnoreCase);
 
-    private static bool Claim(string profile)
+    internal static async Task<string?> StartAsync(PoolAccount account)
     {
-        lock (ClaimLock) return Claimed.Add(Path.GetFullPath(profile));
+        var key = account.AccountUuid ?? account.Id;
+        if (!Claim(key)) return L10n.Text("A session is already being started for this account.");
+        try { return await AccountSession.StartAsync(account.Id).ConfigureAwait(false); }
+        finally { Release(key); }
     }
 
-    private static void Release(string profile)
+    private static bool Claim(string key)
     {
-        lock (ClaimLock) Claimed.Remove(Path.GetFullPath(profile));
+        lock (ClaimLock) return Claimed.Add(key);
+    }
+
+    private static void Release(string key)
+    {
+        lock (ClaimLock) Claimed.Remove(key);
     }
 }

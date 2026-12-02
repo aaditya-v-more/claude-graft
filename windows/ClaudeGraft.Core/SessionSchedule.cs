@@ -14,23 +14,35 @@ public sealed record SessionSchedule(List<int> Minutes, DateTimeOffset Changed)
         catch (DirectoryNotFoundException) { return new(); }
     }
 
-    public static SessionSchedule? For(string profile)
+    public static SessionSchedule? For(string target)
     {
-        lock (Gate) return Load().GetValueOrDefault(Path.GetFullPath(profile).ToUpperInvariant());
+        if (PoolAccount.IsAccount(target)) return PoolAccounts.Load().FirstOrDefault(a => a.Id == target)?.Schedule;
+        lock (Gate) return Load().GetValueOrDefault(Path.GetFullPath(target).ToUpperInvariant());
     }
 
-    public static void Set(string profile, int minute, bool add)
+    public static void Set(string target, int minute, bool add)
     {
         if (minute is < 0 or >= 1440) return;
+        SessionSchedule? Edit(SessionSchedule? prior)
+        {
+            var times = prior?.Minutes.ToHashSet() ?? [];
+            if (!(add ? times.Add(minute) : times.Remove(minute))) return prior;
+            return times.Count == 0 ? null : new(times.Order().ToList(), add ? DateTimeOffset.Now : prior!.Changed);
+        }
+        if (PoolAccount.IsAccount(target))
+        {
+            PoolAccounts.Update(target, a => a with { KeepWarm = add || a.KeepWarm, Schedule = Edit(a.Schedule) });
+            return;
+        }
         lock (Gate)
         {
             var schedules = Load();
-            var key = Path.GetFullPath(profile).ToUpperInvariant();
+            var key = Path.GetFullPath(target).ToUpperInvariant();
             var prior = schedules.GetValueOrDefault(key);
-            var times = prior?.Minutes.ToHashSet() ?? [];
-            if (!(add ? times.Add(minute) : times.Remove(minute))) return;
-            if (times.Count == 0) schedules.Remove(key);
-            else schedules[key] = new(times.Order().ToList(), add ? DateTimeOffset.Now : prior!.Changed);
+            var edited = Edit(prior);
+            if (edited == prior) return;
+            if (edited == null) schedules.Remove(key);
+            else schedules[key] = edited;
             Directory.CreateDirectory(GraftPaths.OwnData);
             AtomicWrite.Bytes(FileName, JsonSerializer.SerializeToUtf8Bytes(schedules));
         }

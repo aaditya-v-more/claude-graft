@@ -153,7 +153,8 @@ public sealed partial class AccountsPage : Page
         row.Children.Add(week);
 
         if (_order.Count > 1) row.Children.Add(At(MoveButton(key, name, place), 4));
-        if (_profiles.TryGetValue(key, out var profile)) AddAutoStart(row, key, name, profile);
+        var account = accounts.FirstOrDefault(a => a.Id == key);
+        AddAutoStart(row, key, name, _profiles.GetValueOrDefault(key) ?? key, account);
         return row;
     }
 
@@ -194,24 +195,34 @@ public sealed partial class AccountsPage : Page
 
     private readonly Dictionary<string, ToggleSwitch> _toggles = new();
 
-    private void AddAutoStart(Grid row, string key, string name, string profile)
+    private void AddAutoStart(Grid row, string key, string name, string target, PoolAccount? account)
     {
         void SetEnabled(bool enabled)
         {
-            var shortcut = App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key);
-            if (shortcut == null) { App.Settings.KeepMainWarm = enabled; App.Settings.Save(); }
-            else { shortcut.KeepWarm = enabled; App.Store.Update(shortcut); }
+            if (PoolAccount.IsAccount(key)) PoolAccounts.SetKeepWarm(key, enabled);
+            else if (key == UsageSharing.MainKey) { App.Settings.KeepMainWarm = enabled; App.Settings.Save(); }
+            else if (App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key) is { } shortcut)
+            { shortcut.KeepWarm = enabled; App.Store.Update(shortcut); }
         }
         var current = App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key);
         // Kept across redraws: a new switch that starts on plays its slide from off.
         if (!_toggles.TryGetValue(key, out var toggle))
         {
             toggle = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0 };
-            toggle.Toggled += (_, _) => { if (!_drawing) SetEnabled(toggle.IsOn); };
+            toggle.Toggled += async (_, _) =>
+            {
+                if (_drawing) return;
+                try { SetEnabled(toggle.IsOn); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    Draw();
+                    await Warn(L10n.Text("Could not save the account change"), ex.Message);
+                }
+            };
             AutomationProperties.SetAutomationId(toggle, Spoken.Id("accounts", key, "autoStart"));
             _toggles[key] = toggle;
         }
-        var on = current?.KeepWarm ?? App.Settings.KeepMainWarm;
+        var on = account?.KeepWarm ?? current?.KeepWarm ?? App.Settings.KeepMainWarm;
         if (toggle.IsOn != on) toggle.IsOn = on;
         toggle.IsEnabled = current == null || App.Store.LoadError is null;
         AutomationProperties.SetName(toggle, Spoken.KeepWarm(name));
@@ -219,14 +230,14 @@ public sealed partial class AccountsPage : Page
         var label = At(Secondary(L10n.Text("Auto-start")), 5);
         AutomationProperties.SetAccessibilityView(label, AccessibilityView.Raw);
         row.Children.Add(label);
-        if (TimesButton(key, name, profile, toggle, SetEnabled) is { } clock) row.Children.Add(At(clock, 6));
+        if (TimesButton(key, name, target, toggle) is { } clock) row.Children.Add(At(clock, 6));
         row.Children.Add(At(toggle, 7));
     }
 
-    private Button? TimesButton(string key, string name, string profile, ToggleSwitch toggle, Action<bool> setEnabled)
+    private Button? TimesButton(string key, string name, string target, ToggleSwitch toggle)
     {
         SessionSchedule? schedule;
-        try { schedule = SessionSchedule.For(profile); }
+        try { schedule = SessionSchedule.For(target); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
         var timed = schedule?.Minutes.Count > 0;
         var content = new StackPanel { Spacing = 10, Width = 300 };
@@ -235,7 +246,7 @@ public sealed partial class AccountsPage : Page
         {
             content.Children.Clear();
             List<int> minutes;
-            try { minutes = SessionSchedule.For(profile)?.Minutes ?? []; }
+            try { minutes = SessionSchedule.For(target)?.Minutes ?? []; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { minutes = []; }
             content.Children.Add(new TextBlock { Text = L10n.Format("When {0} starts a session", name), Style = Resource("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap });
             if (minutes.Count == 0) content.Children.Add(Secondary(L10n.Text("Whenever the last one runs out"), caption: false));
@@ -262,17 +273,24 @@ public sealed partial class AccountsPage : Page
             content.Children.Add(adding);
             content.Children.Add(new TextBlock
             {
-                Text = AccountsText.TimesNote,
+                Text = PoolAccount.IsAccount(key) ? AccountsText.TimesNote + "\n\n" + AccountsText.AccountStartNote : AccountsText.TimesNote,
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Foreground = Themed.Brush("TextFillColorSecondaryBrush"),
             });
         }
         // Rebuilt in place: a redraw of the page would close the flyout under the pointer.
-        void Change(int minute, bool add)
+        async void Change(int minute, bool add)
         {
-            SessionSchedule.Set(profile, minute, add);
-            if (add) { setEnabled(true); toggle.IsOn = true; }
+            try { SessionSchedule.Set(target, minute, add); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                flyout.Hide();
+                await Warn(L10n.Text("Could not save the account change"), ex.Message);
+                return;
+            }
+            if (add) toggle.IsOn = true;
+            _stale = true;
             Build();
         }
         Build();
@@ -335,6 +353,12 @@ public sealed partial class AccountsPage : Page
         AutomationProperties.SetAutomationId(stateText, Spoken.Id("accounts", account.Id, "state"));
         titleRow.Children.Add(stateText);
         body.Children.Add(titleRow);
+        if (account.KeepWarm && AutoStarter.Problem(account.Id) is { } problem)
+        {
+            var issue = new TextBlock { Text = problem, TextWrapping = TextWrapping.Wrap, Foreground = Themed.Brush("SystemFillColorCautionBrush") };
+            AutomationProperties.SetAutomationId(issue, Spoken.Id("accounts", account.Id, "autoStartProblem"));
+            body.Children.Add(issue);
+        }
 
         if (limits != null)
         {
