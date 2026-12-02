@@ -70,6 +70,7 @@ public partial class App : Application
             && updated.StartHidden == Settings.StartHidden
             && updated.HoldUpdates == Settings.HoldUpdates
             && updated.ShowConversations == Settings.ShowConversations
+            && updated.FlyoutLayout == Settings.FlyoutLayout
             && updated.TaskbarStrip == Settings.TaskbarStrip
             && updated.FrontIcon == Settings.FrontIcon
             && updated.FrontName == Settings.FrontName
@@ -79,13 +80,18 @@ public partial class App : Application
         // Only a change of look redraws the windows; a redraw resets the backdrop, which flashes.
         var looks = updated.Theme != Settings.Theme || updated.Backdrop != Settings.Backdrop || updated.Palette != Settings.Palette;
         var chimeChanged = updated.Chime != Settings.Chime;
+        var layoutChanged = updated.FlyoutLayout != Settings.FlyoutLayout;
         Settings = updated;
         updated.Save();
         if (chimeChanged) _ = Task.Run(SyncChimeHook);
         if (looks) LooksChanged();
         (Current as App)?.ShowTray();
         (Current as App)?.UpdateConversationsTray();
+        if (layoutChanged) FlyoutLayoutChanged?.Invoke();
     }
+
+    // Apart from SettingsChanged, which re-applies the backdrop and so flashes the flyout.
+    public static event Action? FlyoutLayoutChanged;
 
     private static void SyncChimeHook()
     {

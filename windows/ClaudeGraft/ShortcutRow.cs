@@ -176,8 +176,8 @@ public sealed class ShortcutRow : INotifyPropertyChanged
         foreach (var name in new[]
         {
             nameof(FiveHour), nameof(FiveHourBarVisibility), nameof(Week), nameof(FiveHourText), nameof(WeekText),
-            nameof(FiveHourBrush), nameof(WeekBrush), nameof(FableBrush),
-            nameof(Fable), nameof(FableText), nameof(FableVisibility), nameof(FiveHourPercent), nameof(FiveHourLeft), nameof(WeekPercent), nameof(WeekLeft), nameof(FablePercent), nameof(FableLeft), nameof(FiveHourNoLimitVisibility),
+            nameof(FiveHourBrush), nameof(WeekBrush), nameof(FableBrush), nameof(FiveHourFigureBrush), nameof(WeekFigureBrush), nameof(FableFigureBrush),
+            nameof(Fable), nameof(FableText), nameof(FableVisibility), nameof(FiveHourColumn), nameof(FableColumn), nameof(FiveHourPercent), nameof(FiveHourLeft), nameof(WeekPercent), nameof(WeekLeft), nameof(FablePercent), nameof(FableLeft), nameof(FiveHourNoLimitVisibility),
             nameof(FiveHourResets), nameof(WeekResets), nameof(FableResets), nameof(FiveHourResetsVisibility), nameof(WeekResetsVisibility), nameof(FableResetsVisibility),
             nameof(BarsVisibility), nameof(NoUsageVisibility), nameof(BarsOpacity),
         }) Notify(name);
@@ -201,7 +201,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
         foreach (var name in new[]
         {
             nameof(FiveHour), nameof(FiveHourBarVisibility), nameof(Week), nameof(Fable), nameof(FiveHourText), nameof(WeekText),
-            nameof(FiveHourBrush), nameof(WeekBrush), nameof(FableBrush),
+            nameof(FiveHourBrush), nameof(WeekBrush), nameof(FableBrush), nameof(FiveHourFigureBrush), nameof(WeekFigureBrush), nameof(FableFigureBrush),
             nameof(FiveHourPercent), nameof(WeekPercent), nameof(FablePercent),
             nameof(FableText), nameof(BarsOpacity), nameof(StartEnabled), nameof(StartTooltip), nameof(FiveHourLeft), nameof(WeekLeft), nameof(FableLeft),
         }) Notify(name);
@@ -269,9 +269,41 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     public string FableText => Line(L10n.Text("Fable"), Fable, Current?.FableReset);
     public Visibility FableVisibility => _usage?.Usage?.Fable is not null ? Visibility.Visible : Visibility.Collapsed;
 
+    // Side by side, each meter present takes an equal share and an absent one none.
+    public GridLength FiveHourColumn => ColumnFor(FiveHourBarVisibility);
+    public GridLength FableColumn => ColumnFor(FableVisibility);
+    private static GridLength ColumnFor(Visibility shown) => shown == Visibility.Visible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+
+    public Visibility ComfortableVisibility => App.Settings.FlyoutLayout == FlyoutLayout.Comfortable ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CompactVisibility => App.Settings.FlyoutLayout == FlyoutLayout.Compact ? Visibility.Visible : Visibility.Collapsed;
+    internal void LayoutSettingChanged()
+    {
+        Notify(nameof(ComfortableVisibility));
+        Notify(nameof(CompactVisibility));
+    }
+
     public Brush FiveHourBrush => MeterBrush(FiveHour);
     public Brush WeekBrush => MeterBrush(Week);
     public Brush FableBrush => MeterBrush(Fable);
+
+    // The figure keeps the text colour until its bar leaves green, as the Mac's does.
+    public Brush FiveHourFigureBrush => FigureBrush(FiveHour);
+    public Brush WeekFigureBrush => FigureBrush(Week);
+    public Brush FableFigureBrush => FigureBrush(Fable);
+
+    private static Brush FigureBrush(int percent) =>
+        UsageLevels.For(percent) == UsageLevel.Normal ? Themed.Brush("TextFillColorPrimaryBrush") : MeterBrush(percent);
+
+    private Visibility _flyoutRule = Visibility.Visible;
+    /// The hairline under a flyout row, left off the last so the footer's rule is the only one there.
+    public Visibility FlyoutRule => _flyoutRule;
+    internal void ShowFlyoutRule(bool shown)
+    {
+        var next = shown ? Visibility.Visible : Visibility.Collapsed;
+        if (next == _flyoutRule) return;
+        _flyoutRule = next;
+        Notify(nameof(FlyoutRule));
+    }
 
     private static Brush MeterBrush(int percent) => Themed.Brush(UsageLevels.For(percent) switch
     {

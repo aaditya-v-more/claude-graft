@@ -6,6 +6,9 @@ namespace ClaudeGraft.Core;
 /// How the app should look. System follows Windows; the other two pin it.
 public enum AppTheme { System, Light, Dark }
 
+/// How the tray flyout draws an account's meters: each on a row of its own, or side by side.
+public enum FlyoutLayout { Comfortable, Compact }
+
 /// The window's backdrop. Mica is the default a modern Windows app wears; the
 /// rest are there for taste and for machines where a translucent one costs too
 /// much. None is an opaque themed surface with no transparency at all.
@@ -42,6 +45,8 @@ public sealed class GraftSettings
     /// taskbar beside the notification area. Off unless turned on: the strip
     /// follows a taskbar Windows gives apps no place in.
     [JsonPropertyName("usageByAccount")] public bool UsageByAccount { get; set; } = true;
+
+    [JsonPropertyName("flyoutLayout")] public FlyoutLayout FlyoutLayout { get; set; } = FlyoutLayout.Comfortable;
 
     [JsonPropertyName("showConversations")] public bool ShowConversations { get; set; } = true;
 

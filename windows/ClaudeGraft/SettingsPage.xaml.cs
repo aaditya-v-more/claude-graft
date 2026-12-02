@@ -47,6 +47,7 @@ public sealed partial class SettingsPage : Page
         HoldUpdatesSwitch.IsOn = current.HoldUpdates;
         TaskbarStripSwitch.IsOn = current.TaskbarStrip;
         ConversationsSwitch.IsOn = current.ShowConversations;
+        FlyoutLayoutBox.SelectedIndex = (int)current.FlyoutLayout;
         FrontIconSwitch.IsOn = current.FrontIcon;
         FrontNameSwitch.IsOn = current.FrontName;
         BadgesSwitch.IsOn = current.TaskbarBadges;
@@ -73,6 +74,7 @@ public sealed partial class SettingsPage : Page
             HoldUpdates = HoldUpdatesSwitch.IsOn,
             TaskbarStrip = TaskbarStripSwitch.IsOn,
             ShowConversations = ConversationsSwitch.IsOn,
+            FlyoutLayout = (FlyoutLayout)Math.Max(0, FlyoutLayoutBox.SelectedIndex),
             FrontIcon = FrontIconSwitch.IsOn,
             FrontName = FrontNameSwitch.IsOn,
             TaskbarBadges = BadgesSwitch.IsOn,

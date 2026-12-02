@@ -70,6 +70,12 @@ public sealed partial class FlyoutView : UserControl
             UpdateRefreshButton();
         };
         _clock.Start();
+        App.FlyoutLayoutChanged += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            foreach (var row in Rows) row.LayoutSettingChanged();
+            ShowChats();
+            LayoutChanged?.Invoke();
+        });
         App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); ShowChats(); LayoutChanged?.Invoke(); };
         App.RecoveredChanged += () => { ShowRecovered(); LayoutChanged?.Invoke(); };
         ChatOnScreen.Changed += ShowChats;
@@ -144,13 +150,22 @@ public sealed partial class FlyoutView : UserControl
     {
         DirectScroller.Visibility = direct ? Visibility.Visible : Visibility.Collapsed;
         UsagePanel.Visibility = direct ? Visibility.Collapsed : Visibility.Visible;
-        if (direct) PopulateConversations(DirectList);
+        if (direct) PopulateConversations(DirectList, withNext: true);
         else DirectList.Children.Clear();
     }
 
-    private void Conversations_Opening(object sender, object args) => PopulateConversations(DayList);
+    private void Conversations_Click(object sender, RoutedEventArgs e)
+    {
+        var open = DayPanel.Visibility != Visibility.Visible;
+        DayPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        ConversationsChevron.Glyph = open ? "" : "";
+        if (open) PopulateConversations(DayList, withNext: false);
+        else DayList.Children.Clear();
+        LayoutChanged?.Invoke();
+    }
 
-    private void PopulateConversations(StackPanel list)
+    // The next-conversation rows already sit in the flyout's own section, so only the direct view repeats them.
+    private void PopulateConversations(StackPanel list, bool withNext)
     {
         App.Instance.SyncSharingSoon();
         list.Children.Clear();
@@ -175,7 +190,7 @@ public sealed partial class FlyoutView : UserControl
         {
             rows.Children.Clear();
             var currentSharing = UsageSharing.Load();
-            AddNextChoices(rows, currentSharing, _conversationSource);
+            if (withNext) AddNextChoices(rows, currentSharing, _conversationSource);
             var current = SharedChats.Build(App.SharingResult?.Status, currentSharing, ChatOnScreen.RecordFor,
                 null, null, ChatOnScreen.ExternalRecord);
             var recent = SharedChats.Recent(current, _conversationSource, DateTimeOffset.UtcNow);
@@ -193,6 +208,15 @@ public sealed partial class FlyoutView : UserControl
         ShowSource();
     }
 
+    /// The Mac's borderless menu: only the value shows, and the row it sits in says what it is for.
+    private static DropDownButton QuietDropDown(string value, MenuFlyout menu) => new()
+    {
+        Content = value, Flyout = menu, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        Padding = new Thickness(8, 3, 8, 3), MinHeight = 0, CornerRadius = new CornerRadius(5),
+    };
+
     private static void AddNextChoices(StackPanel target, UsageSharing sharing, SharedChats.Source source)
     {
         foreach (var (sender, lenders) in sharing.Lenders.Where(p => p.Value.Count > 0))
@@ -208,10 +232,25 @@ public sealed partial class FlyoutView : UserControl
             }
             Choice(L10n.Text("Automatic"), null);
             foreach (var key in lenders.Prepend(sender).Distinct()) Choice(NameOf(key), key);
-            var button = new DropDownButton { Content = L10n.Format("Next conversation in {0}: {1}", NameOf(sender),
-                waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account)), Flyout = menu };
+            if (target.Children.OfType<TextBlock>().All(t => !Equals(t.Tag, "next")))
+                target.Children.Add(new TextBlock
+                {
+                    Text = L10n.Text("Next conversation"), Tag = "next",
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = Themed.Brush("TextFillColorSecondaryBrush"),
+                });
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var asked = L10n.Format("Next conversation in {0}", NameOf(sender));
+            row.Children.Add(new TextBlock { Text = NameOf(sender), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            var button = QuietDropDown(waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account), menu);
+            Grid.SetColumn(button, 1);
+            row.Children.Add(button);
+            AutomationProperties.SetName(button, asked);
+            AutomationProperties.SetItemStatus(button, waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account));
             AutomationProperties.SetAutomationId(button, "flyout.next." + sender);
-            target.Children.Add(button);
+            target.Children.Add(row);
         }
     }
 
@@ -223,6 +262,7 @@ public sealed partial class FlyoutView : UserControl
             frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front), ChatOnScreen.ExternalRecord);
         ChatList.Children.Clear();
         ConversationsButton.Visibility = App.Settings.ShowConversations ? Visibility.Visible : Visibility.Collapsed;
+        if (!App.Settings.ShowConversations) DayPanel.Visibility = Visibility.Collapsed;
         AddNextChoices(ChatList, UsageSharing.Load(), SharedChats.Source.All);
         Conversations.Visibility = !App.Settings.ShowConversations && chats.Count == 0 && ChatList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (chats.Count == 0 || App.Settings.ShowConversations) return;
@@ -288,7 +328,7 @@ public sealed partial class FlyoutView : UserControl
         }
         Add(chat.ServedBy is string served && chat.Assigned is null ? L10n.Format("Automatic · now {0}", NameOf(served)) : L10n.Text("Automatic"), null);
         foreach (var choice in chat.Choices) Add(NameOf(choice), choice);
-        var button = new DropDownButton { Content = label, Flyout = menu, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var button = QuietDropDown(label, menu);
         // Several reading "Claude 2" would not say which conversation each moves.
         AutomationProperties.SetName(button, L10n.Format("Account answering “{0}”", title));
         AutomationProperties.SetAutomationId(button, $"flyout.conversation.{chat.Id}.account");

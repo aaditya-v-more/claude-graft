@@ -60,9 +60,16 @@ public sealed partial class FlyoutView
             Listed.Clear();
             foreach (var row in visible) Listed.Add(row);
         }
+        for (var i = 0; i < Listed.Count; i++) Listed[i].ShowFlyoutRule(i < Listed.Count - 1);
         var alone = saved.Where(a => represented.Add(keys[a.Id])).Select(a => Describe(a.Id)).ToList();
         ExtraAccounts.ItemsSource = alone;
-        if (alone.Count > 0) ProfileScroller.Visibility = Visibility.Visible;
+        if (alone.Count > 0)
+        {
+            ProfileScroller.Visibility = Visibility.Visible;
+            if (Listed.Count > 0) Listed[^1].ShowFlyoutRule(true);
+        }
+        NoProfiles.Visibility = ProfileScroller.Visibility == Visibility.Visible && Listed.Count == 0 && alone.Count == 0
+            ? Visibility.Visible : Visibility.Collapsed;
 
         FlyoutAccount Describe(string key)
         {
