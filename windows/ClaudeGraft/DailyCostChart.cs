@@ -36,18 +36,45 @@ internal static class DailyCostChart
         AutomationProperties.SetAutomationId(root, "analytics.days");
 
         var plot = new Canvas { MinHeight = 80 };
+        // A layer of its own, so a plot too small to draw can be hidden without a child-by-child pass.
+        var layer = new Canvas();
+        plot.Children.Add(layer);
         var key = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Left };
         Grid.SetRow(key, 1);
         root.Children.Add(plot);
         root.Children.Add(key);
 
-        double keyedAt = -1;
-        root.SizeChanged += (_, e) =>
+        var wrapKey = Legend(key, legend);
+        var scene = report.Days.Count == 0 ? null : Scene(layer, report, names, BrushOf);
+
+        // The pane animates its width, so this resizes every frame: everything is built above, and a frame only places it.
+        var frame = new Frame(() =>
         {
-            if (e.NewSize.Width != keyedAt) { keyedAt = e.NewSize.Width; Key(key, legend, e.NewSize.Width); }
-        };
-        plot.SizeChanged += (_, e) => Draw(plot, e.NewSize, report, names, BrushOf);
+            wrapKey(root.ActualWidth);
+            scene?.Place(new Windows.Foundation.Size(plot.ActualWidth, plot.ActualHeight));
+        });
+        root.SizeChanged += (_, _) => frame.Queue();
+        plot.SizeChanged += (_, _) => frame.Queue();
         return root;
+    }
+
+    private sealed class Frame(Action run)
+    {
+        private bool _queued;
+
+        public void Queue()
+        {
+            if (_queued) return;
+            _queued = true;
+            CompositionTarget.Rendering += OnRendering;
+        }
+
+        private void OnRendering(object? sender, object e)
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            _queued = false;
+            run();
+        }
     }
 
     private static TextBlock Label(string text, bool right = false) => new()
@@ -67,26 +94,42 @@ internal static class DailyCostChart
     }
 
     // Wrapped by hand: WinUI has no wrapping panel, and the legend runs to as many lines as the width needs.
-    private static void Key(StackPanel key, List<(string Name, Brush Brush)> legend, double width)
+    private static Action<double> Legend(StackPanel key, List<(string Name, Brush Brush)> legend)
     {
-        key.Children.Clear();
-        StackPanel? line = null;
-        var used = 0.0;
-        foreach (var (name, brush) in legend)
+        var items = legend.Select(l =>
         {
             var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            item.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = brush, VerticalAlignment = VerticalAlignment.Center });
-            item.Children.Add(Label(name));
-            var size = Measured(item).Width + 14;
-            if (line is null || used + size > width && line.Children.Count > 0)
+            item.Children.Add(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = l.Brush, VerticalAlignment = VerticalAlignment.Center });
+            item.Children.Add(Label(l.Name));
+            return (Item: item, Size: Measured(item).Width + 14);
+        }).ToList();
+        var shape = new List<int>();
+        var lines = new List<StackPanel>();
+        return width =>
+        {
+            var counts = new List<int>();
+            var used = 0.0;
+            foreach (var (_, size) in items)
             {
-                line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-                key.Children.Add(line);
-                used = 0;
+                if (counts.Count == 0 || used + size > width) { counts.Add(0); used = 0; }
+                counts[^1]++;
+                used += size;
             }
-            line.Children.Add(item);
-            used += size;
-        }
+            if (counts.SequenceEqual(shape)) return;
+            shape = counts;
+            foreach (var old in lines) old.Children.Clear();
+            key.Children.Clear();
+            lines.Clear();
+            var at = 0;
+            foreach (var count in counts)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+                foreach (var (item, _) in items.Skip(at).Take(count)) line.Children.Add(item);
+                at += count;
+                lines.Add(line);
+                key.Children.Add(line);
+            }
+        };
     }
 
     private static double Step(double most)
@@ -97,10 +140,63 @@ internal static class DailyCostChart
         return scale * (mantissa <= 1 ? 1 : mantissa <= 2 ? 2 : mantissa <= 5 ? 5 : 10);
     }
 
-    private static void Draw(Canvas plot, Windows.Foundation.Size size, TokenReport report, TokenAccountNames names, Func<TokenAccount, Brush> brushOf)
+    private sealed class PlotScene
     {
-        plot.Children.Clear();
-        if (report.Days.Count == 0 || size.Width < 1 || size.Height < 1) return;
+        public required Canvas Layer;
+        public required double Top;
+        public required double Left;
+        public required double LabelHeight;
+        public required int Span;
+        public required double Sample;
+        public required List<double> Ticks;
+        public required List<Rectangle> Rules;
+        public required List<TextBlock> TickLabels;
+        public required List<(int Offset, double Wide, TextBlock Label)> Dates;
+        public required List<(Rectangle Rect, int Offset, double Cost, double Before)> Bars;
+
+        private Windows.Foundation.Size _placed;
+
+        public void Place(Windows.Foundation.Size size)
+        {
+            if (size == _placed) return;
+            _placed = size;
+            var width = size.Width - Left;
+            var height = size.Height - LabelHeight - 6;
+            if (size.Width < 1 || size.Height < 1 || width < 20 || height < 20) { Layer.Visibility = Visibility.Collapsed; return; }
+            Layer.Visibility = Visibility.Visible;
+
+            for (var i = 0; i < Ticks.Count; i++)
+            {
+                var y = height - Ticks[i] / Top * height;
+                Rules[i].Width = width;
+                Canvas.SetTop(Rules[i], Math.Min(y, height - 1));
+                Canvas.SetTop(TickLabels[i], Math.Clamp(y - LabelHeight / 2, 0, height - LabelHeight / 2));
+            }
+
+            var slot = width / Span;
+            var bar = Math.Clamp(slot * 0.7, 1, 64);
+            var every = 1;
+            while (slot * every < Sample) every++;
+            foreach (var (rect, offset, cost, before) in Bars)
+            {
+                rect.Width = bar;
+                rect.Height = Math.Max(0, cost / Top * height);
+                Canvas.SetLeft(rect, Left + (offset + 0.5) * slot - bar / 2);
+                Canvas.SetTop(rect, height - before / Top * height - rect.Height);
+            }
+            foreach (var (offset, wide, label) in Dates)
+            {
+                var shown = offset % every == 0;
+                label.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+                if (!shown) continue;
+                Canvas.SetLeft(label, Math.Clamp(Left + (offset + 0.5) * slot - wide / 2, Left, Math.Max(Left, size.Width - wide)));
+                Canvas.SetTop(label, height + 6);
+            }
+        }
+    }
+
+    private static PlotScene Scene(Canvas layer, TokenReport report, TokenAccountNames names, Func<TokenAccount, Brush> brushOf)
+    {
         var days = report.Days.GroupBy(d => d.Day).OrderBy(g => g.Key).ToList();
         var first = days[0].Key.DayNumber;
         var span = days[^1].Key.DayNumber - first + 1;
@@ -112,53 +208,46 @@ internal static class DailyCostChart
         var tickLabels = ticks.Select(t => Label(TokenText.Dollars((decimal)t), right: true)).ToList();
         var axisWidth = tickLabels.Max(l => Measured(l).Width);
         var labelHeight = Measured(tickLabels[0]).Height;
-        var left = axisWidth + 8;
-        var width = size.Width - left;
-        var height = size.Height - labelHeight - 6;
-        if (width < 20 || height < 20) return;
 
         var rule = Themed.Brush("DividerStrokeColorDefaultBrush");
+        var rules = new List<Rectangle>();
         for (var i = 0; i < ticks.Count; i++)
         {
-            var y = height - ticks[i] / top * height;
-            var line = new Rectangle { Width = width, Height = 1, Fill = rule, IsHitTestVisible = false };
-            Canvas.SetLeft(line, left);
-            Canvas.SetTop(line, Math.Min(y, height - 1));
-            plot.Children.Add(line);
-            var label = tickLabels[i];
-            label.Width = axisWidth;
-            Canvas.SetTop(label, Math.Clamp(y - labelHeight / 2, 0, height - labelHeight / 2));
-            plot.Children.Add(label);
+            var line = new Rectangle { Height = 1, Fill = rule, IsHitTestVisible = false };
+            Canvas.SetLeft(line, axisWidth + 8);
+            rules.Add(line);
+            layer.Children.Add(line);
+            tickLabels[i].Width = axisWidth;
+            layer.Children.Add(tickLabels[i]);
         }
 
-        var slot = width / span;
-        var bar = Math.Clamp(slot * 0.7, 1, 64);
-        var every = 1;
-        var sample = Measured(Label(TokenText.Day(days[0].Key))).Width + 10;
-        while (slot * every < sample) every++;
+        var bars = new List<(Rectangle, int, double, double)>();
+        var dates = new List<(int, double, TextBlock)>();
         foreach (var day in days)
         {
-            var centre = left + (day.Key.DayNumber - first + 0.5) * slot;
-            var floor = height;
+            var offset = day.Key.DayNumber - first;
+            var before = 0.0;
             foreach (var part in day)
             {
-                var segment = (double)part.Totals.Cost / top * height;
                 var description = $"{day.Key:d} · {names.Name(part.Account)} · {TokenText.Dollars(part.Totals.Cost)}";
-                var rect = new Rectangle { Width = bar, Height = Math.Max(0, segment), Fill = brushOf(part.Account) };
+                var rect = new Rectangle { Fill = brushOf(part.Account) };
                 AutomationProperties.SetName(rect, description);
                 ToolTipService.SetToolTip(rect, description);
-                Canvas.SetLeft(rect, centre - bar / 2);
-                Canvas.SetTop(rect, floor - rect.Height);
-                plot.Children.Add(rect);
-                floor -= segment;
+                layer.Children.Add(rect);
+                var cost = (double)part.Totals.Cost;
+                bars.Add((rect, offset, cost, before));
+                before += cost;
             }
-            if ((day.Key.DayNumber - first) % every != 0) continue;
             var date = Label(TokenText.Day(day.Key));
             var wide = Measured(date).Width;
             date.Width = wide;
-            Canvas.SetLeft(date, Math.Clamp(centre - wide / 2, left, Math.Max(left, size.Width - wide)));
-            Canvas.SetTop(date, height + 6);
-            plot.Children.Add(date);
+            layer.Children.Add(date);
+            dates.Add((offset, wide, date));
         }
+        return new PlotScene
+        {
+            Layer = layer, Top = top, Left = axisWidth + 8, LabelHeight = labelHeight, Span = span,
+            Sample = dates[0].Item2 + 10, Ticks = ticks, Rules = rules, TickLabels = tickLabels, Dates = dates, Bars = bars,
+        };
     }
 }
