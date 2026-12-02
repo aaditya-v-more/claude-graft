@@ -107,7 +107,8 @@ puts this build's back, or nothing while a relay from another build is kept. It
 is for a copy something else has spoiled: a pass already rewrites one whose
 bytes differ, but only on its next turn, and never one whose bytes match. A Pi
 already running keeps the copy it loaded until it starts again or runs
-`/reload`. The row shows only while Pi draws on someone.
+`/reload`. The row shows only while Pi draws on someone and has
+pi-anthropic-auth, without which a pass takes the add-on out.
 
 **A session keeps the address it started with,** so the add-on also wraps
 `fetch` once per process: a request bound for the door while the relay does not

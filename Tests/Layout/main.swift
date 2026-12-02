@@ -346,6 +346,9 @@ struct Page {
     /// The window opens on Claude among the pages; any other Claude is
     /// reached through the list of Claudes, so it is shown with it.
     var listsClaudes = false
+    /// Pi with pi-anthropic-auth, whose page has the add-on where the steps
+    /// to install it would be.
+    var piShaped = false
 }
 let pages = [
     Page(name: "claude", selection: ContentView.mainProfileID, profile: Graft.mainProfile),
@@ -360,6 +363,7 @@ let pages = [
     Page(name: "guide", selection: ContentView.guideID, profile: nil),
     Page(name: "command-line", selection: ContentView.commandLineID, profile: nil),
     Page(name: "pi", selection: ContentView.piID, profile: nil),
+    Page(name: "pi-shaped", selection: ContentView.piID, profile: nil, piShaped: true),
     Page(name: "analytics", selection: ContentView.analyticsID, profile: nil),
 ]
 let ownPages = [ContentView.accountsID, ContentView.dictationID, ContentView.settingsID, ContentView.guideID,
@@ -433,6 +437,9 @@ let pageTokens: TokenUsageCenter = {
 
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
+    try JSONSerialization.data(withJSONObject: [
+        "packages": ["npm:pi-web-search"] + (page.piShaped ? ["npm:@gotgenes/pi-anthropic-auth"] : []),
+    ]).write(to: PiHarness.agentDirectory.appending(path: "settings.json"))
     let root = ContentView(selection: page.selection, artifacts: pageArtifacts, projects: pageProjects,
                            listsClaudes: page.listsClaudes, tokens: pageTokens)
         .environmentObject(Shared.store)
@@ -586,13 +593,26 @@ for page in pages {
                 } else if page.selection == ContentView.piID {
                     check(element("window.pi.login", in: tree)?.value.isEmpty == false,
                           "\(place): Pi's page says whose login Pi has, or that it has none")
-                    check(element("window.pi.login", in: tree)?.value == L10n.text(
-                              "Not signed in to Anthropic. Install pi-anthropic-auth first, then run pi and use /login anthropic."),
-                          "\(place): a Pi with neither pi-anthropic-auth nor a login is told to install it before signing in")
-                    check(element("window.pi.install-command", in: tree) != nil
-                            && element("window.pi.copy-install", in: tree)?.pressable == true
-                            && element("window.pi.check-again", in: tree)?.pressable == true,
-                          "\(place): a Pi without pi-anthropic-auth is told how to install it, and can check again")
+                    if page.piShaped {
+                        check(element("window.pi.login", in: tree)?.value
+                                == L10n.text("Not signed in to Anthropic. Run pi and use /login anthropic."),
+                              "\(place): a Pi with pi-anthropic-auth and no login is told to sign in")
+                        check(element("window.pi.install-command", in: tree) == nil,
+                              "\(place): a Pi with pi-anthropic-auth is not told to install it")
+                        check(element("window.pi.add-on", in: tree)?.value.isEmpty == false
+                                && element("window.pi.add-on.reinstall", in: tree)?.pressable == true,
+                              "\(place): Graft's add-on for Pi can be put back by name")
+                    } else {
+                        check(element("window.pi.login", in: tree)?.value == L10n.text(
+                                  "Not signed in to Anthropic. Install pi-anthropic-auth first, then run pi and use /login anthropic."),
+                              "\(place): a Pi with neither pi-anthropic-auth nor a login is told to install it before signing in")
+                        check(element("window.pi.install-command", in: tree) != nil
+                                && element("window.pi.copy-install", in: tree)?.pressable == true
+                                && element("window.pi.check-again", in: tree)?.pressable == true,
+                              "\(place): a Pi without pi-anthropic-auth is told how to install it, and can check again")
+                        check(element("window.pi.add-on.reinstall", in: tree) == nil,
+                              "\(place): a Pi without pi-anthropic-auth is offered no add-on, which goes in only with it")
+                    }
                     check(element("window.shared-usage.add", in: tree) != nil,
                           "\(place): adding an account for Pi can be asked for by name")
                     check(element("window.pi.order.change", in: tree)?.pressable == true,
