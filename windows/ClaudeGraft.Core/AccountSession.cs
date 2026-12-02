@@ -10,16 +10,16 @@ internal static class AccountSession
     private static string NeedClient => L10n.Text("Install the native Claude Code client to start sessions for this account.");
     private static string Failed => L10n.Text("Claude Code could not start the session. Check this account’s sign-in and usage limits.");
 
-    private static string? Client()
+    private static IEnumerable<string> Clients()
     {
-        var native = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe");
-        if (File.Exists(native)) return native;
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe");
         var bundled = Path.Combine(GraftPaths.DefaultProfile, "claude-code");
-        if (!Directory.Exists(bundled)) return null;
-        return Directory.EnumerateDirectories(bundled)
-            .Select(dir => (Exe: Path.Combine(dir, "claude.exe"), Version: Version.TryParse(Path.GetFileName(dir), out var v) ? v : null))
-            .Where(x => x.Version != null && File.Exists(x.Exe)).OrderByDescending(x => x.Version)
-            .Select(x => x.Exe).FirstOrDefault();
+        if (Directory.Exists(bundled))
+            foreach (var dir in Directory.EnumerateDirectories(bundled)
+                .OrderByDescending(d => Version.TryParse(Path.GetFileName(d), out var v) ? v : null))
+                yield return Path.Combine(dir, "claude.exe");
+        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            if (Path.IsPathFullyQualified(entry)) yield return Path.Combine(entry, "claude.exe");
     }
 
     private static ProcessStartInfo Command(string exe, string directory, params string[] arguments)
@@ -60,9 +60,13 @@ internal static class AccountSession
         return (process.ExitCode, await output.ConfigureAwait(false));
     }
 
-    internal static Task<string?> StartAsync(string id) => StartAsync(id, Client(), Run);
+    internal static Task<string?> StartAsync(PoolAccount account)
+    {
+        var exe = Clients().FirstOrDefault(path => File.Exists(path) && FileVersionInfo.GetVersionInfo(path).ProductName == "Claude Code");
+        return StartAsync(account, exe, Run);
+    }
 
-    internal static async Task<string?> StartAsync(string id, string? exe, Func<ProcessStartInfo, Task<(int Code, string Output)>> run)
+    internal static async Task<string?> StartAsync(PoolAccount selected, string? exe, Func<ProcessStartInfo, Task<(int Code, string Output)>> run)
     {
         if (exe == null) return NeedClient;
         var directory = Directory.CreateTempSubdirectory("graft-session-");
@@ -72,15 +76,15 @@ internal static class AccountSession
             using var held = File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.Read);
             var verify = Command(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), directory.FullName,
                 "-NoProfile", "-NonInteractive", "-Command",
-                "$s = Get-AuthenticodeSignature -LiteralPath $env:GRAFT_CLIENT; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'Anthropic, PBC') { exit 0 }; exit 1");
+                """Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop; $s = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:GRAFT_CLIENT; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'Anthropic, PBC') { exit 0 }; exit 1""");
             verify.Environment["GRAFT_CLIENT"] = exe;
             if ((await run(verify).ConfigureAwait(false)).Code != 0) return NeedClient;
 
-            var account = PoolAccounts.Load().FirstOrDefault(a => a.Id == id);
+            var account = PoolAccounts.Load().FirstOrDefault(a => a.Id == selected.Id);
             var now = DateTimeOffset.UtcNow;
             if (account is not { KeepWarm: true } || account.Schedule?.Due(now, TimeZoneInfo.Local) == false)
                 return L10n.Text("Auto-start is off or its time has passed.");
-            if (account.Expires <= now.AddMinutes(2) || !account.Scopes.Contains(ClaudeCredentials.InferenceScope)
+            if (account.Sealed != selected.Sealed || account.Expires <= now.AddMinutes(2) || !account.Scopes.Contains(ClaudeCredentials.InferenceScope)
                 || PoolAccounts.Unseal(account.Sealed) is not { Length: > 0 } token) return RenewLogin;
 
             var start = Command(exe, directory.FullName, "--safe-mode", "--setting-sources", "", "--strict-mcp-config",

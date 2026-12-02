@@ -80,6 +80,22 @@ public sealed class StandaloneSessionTests : IDisposable
         Assert.Equal(AutoStarter.CooldownUntil(one.Id), AutoStarter.CooldownUntil(alias.Id));
     }
 
+    [Fact(DisplayName = "a reading under another name keeps a standalone account's open window from being started again")]
+    public async Task OpenWindowOnAlias()
+    {
+        var a = Account("enabled") with { KeepWarm = true };
+        var alias = Account("also-known-as");
+        PoolAccounts.Save([a, alias]);
+        var state = new PoolMemberStatus { Id = alias.Id, Limits = PoolLimits.FromPercent(8, _clock.Now.AddHours(2), 6, null, _clock.Now) };
+        await Tick(state);
+        _clock.Now = _clock.Now.AddMinutes(5);
+        await Tick(state);
+        Assert.Empty(_sent);
+        _clock.Now = _clock.Now.AddHours(2);
+        await Tick(state);
+        Assert.Equal([a.Id], _sent);
+    }
+
     [Fact(DisplayName = "a switched-off, expired, refused, weekly-full or week-only account cannot start")]
     public async Task IneligibleAccountsStayQuiet()
     {
@@ -113,7 +129,7 @@ public sealed class StandaloneSessionTests : IDisposable
             commands.Add(command);
             return Task.FromResult((0, """{"type":"result","subtype":"success","is_error":false}"""));
         }
-        Assert.Null(await AccountSession.StartAsync(account.Id, path, Run));
+        Assert.Null(await AccountSession.StartAsync(account, path, Run));
         var verify = commands[0];
         Assert.Equal(path, verify.Environment["GRAFT_CLIENT"]);
         Assert.False(verify.Environment.ContainsKey("CLAUDE_CODE_OAUTH_TOKEN"));
@@ -129,11 +145,11 @@ public sealed class StandaloneSessionTests : IDisposable
         Assert.Equal("", client.ArgumentList[client.ArgumentList.IndexOf("--tools") + 1]);
 
         commands.Clear();
-        Assert.NotNull(await AccountSession.StartAsync(account.Id, path, cmd => { commands.Add(cmd); return Task.FromResult((1, "")); }));
+        Assert.NotNull(await AccountSession.StartAsync(account, path, cmd => { commands.Add(cmd); return Task.FromResult((1, "")); }));
         Assert.Single(commands);
         PoolAccounts.SetKeepWarm(account.Id, false);
         commands.Clear();
-        Assert.NotNull(await AccountSession.StartAsync(account.Id, path, Run));
+        Assert.NotNull(await AccountSession.StartAsync(account, path, Run));
         Assert.Single(commands);
     }
 }

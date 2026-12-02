@@ -139,7 +139,7 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                     else if (!borrowed && (credits || reason == null))
                         outcome = new PoolPolicy.Outcome.Deliver();
                 }
-                if (!credits) state.Observe(member, answer.Head.Fields);
+                if (!credits) state.Observe(member, answer.Head.Fields, allowance: attempt.Allowance);
                 if (outcome is PoolPolicy.Outcome.RefusedForAccount && status == 404 && continuing && !last
                     && await ThreadMissing(answer.Head, head.Method))
                 {
@@ -147,14 +147,14 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                     // this by starting the thread again here.
                     Diagnostics.Note("relay.thread-restarted", new Dictionary<string, object?> { ["member"] = member });
                     state.Served(member, own, session, status, passed, model, cache, threaded: true,
-                        starts: PoolRequest.StartsConversation(body), prompted: PoolRequest.StartsTurn(body));
+                        starts: PoolRequest.StartsConversation(body), prompted: PoolRequest.StartsTurn(body), allowance: attempt.Allowance);
                     return await Deliver(answer, head.Method, head.KeepsAlive);
                 }
-                if (last && outcome is PoolPolicy.Outcome.ModelExhausted) state.Apply(outcome, member, family: family);
+                if (last && outcome is PoolPolicy.Outcome.ModelExhausted) state.Apply(outcome, member, family: family, allowance: attempt.Allowance);
                 if (outcome is not PoolPolicy.Outcome.Deliver && !last)
                 {
                     var scoped = credits || !continuing && status is 403 or 404 || outcome is PoolPolicy.Outcome.ModelExhausted;
-                    state.Apply(outcome, member, family: scoped ? family : null, token: attempt.Token);
+                    state.Apply(outcome, member, family: scoped ? family : null, token: attempt.Token, allowance: attempt.Allowance);
                     if (!credits && status == 429 && answer.Head.Value("anthropic-ratelimit-unified-status") != "rejected") detour = true;
                     // A few hundred bytes nobody will read; dropping the
                     // connection is cheaper than draining it.
@@ -187,7 +187,7 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                 }
                 state.Served(member, own, session, status, passed, model, cache,
                     threaded: PoolRequest.CarriesThread(body), starts: PoolRequest.StartsConversation(body),
-                    prompted: PoolRequest.StartsTurn(body), moves: !detour);
+                    prompted: PoolRequest.StartsTurn(body), moves: !detour, allowance: attempt.Allowance);
             }
             return await Deliver(answer, head.Method, head.KeepsAlive);
         }

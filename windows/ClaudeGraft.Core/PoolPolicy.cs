@@ -100,29 +100,30 @@ public sealed record PoolLimits
     public IReadOnlyDictionary<string, Window>? Models { get; init; }
 
     internal const string Prefix = "anthropic-ratelimit-unified-";
+    internal static double? Number(string? raw) => double.TryParse(raw, System.Globalization.NumberStyles.Float,
+        System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : null;
+    internal static DateTimeOffset? Reset(string? raw) => Number(raw) is double seconds && seconds is >= 0 and <= 253402300799
+        ? DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000)) : null;
 
     /// Every answer from /v1/messages carries the account's unified limits;
     /// null when one carried none, which is any that never reached the model.
     public static PoolLimits? Parse(IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset now)
     {
         string? Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
-        double? Number(string name) => double.TryParse(Value(name), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
-        DateTimeOffset? When(string name) => Number(name) is double s ? DateTimeOffset.FromUnixTimeMilliseconds((long)(s * 1000)) : null;
-
-        var five = Number(Prefix + "5h-utilization");
-        var week = Number(Prefix + "7d-utilization");
+        var five = Number(Value(Prefix + "5h-utilization"));
+        var week = Number(Value(Prefix + "7d-utilization"));
+        var fiveReset = Reset(Value(Prefix + "5h-reset"));
         var status = Value(Prefix + "status");
         if (five is null && week is null && status is null) return null;
         return new PoolLimits
         {
             FiveHour = five ?? 0,
-            HasFiveHour = five != null || Value(Prefix + "5h-reset") != null,
-            FiveHourReset = When(Prefix + "5h-reset"),
+            HasFiveHour = five != null || fiveReset != null ? true : week != null ? false : null,
+            FiveHourReset = fiveReset,
             Week = week ?? 0,
-            WeekReset = When(Prefix + "7d-reset"),
+            WeekReset = Reset(Value(Prefix + "7d-reset")),
             RefusedUntil = status == "rejected" && !PoolPolicy.CountsOneModel(Value(Prefix + "representative-claim"))
-                ? When(Prefix + "reset") ?? now.AddSeconds(60) : null,
+                ? Reset(Value(Prefix + "reset")) ?? now.AddSeconds(60) : null,
             Observed = now,
         };
     }
@@ -242,9 +243,12 @@ public static class PoolPolicy
                 string? Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
                 var rejected = Value(PoolLimits.Prefix + "status") == "rejected";
                 var until = now.AddMinutes(1);
-                if (rejected && long.TryParse(Value(PoolLimits.Prefix + "reset"), out var epoch) && epoch is >= 0 and <= 253402300799)
-                    until = DateTimeOffset.FromUnixTimeSeconds(epoch);
-                else if (!rejected && System.Net.Http.Headers.RetryConditionHeaderValue.TryParse(Value("retry-after"), out var wait))
+                var retry = Value("retry-after");
+                if (rejected)
+                    until = PoolLimits.Reset(Value(PoolLimits.Prefix + "reset")) ?? until;
+                else if (PoolLimits.Number(retry) is double seconds && seconds is >= 0 and <= int.MaxValue)
+                    until = now.AddSeconds(seconds);
+                else if (System.Net.Http.Headers.RetryConditionHeaderValue.TryParse(retry, out var wait))
                     until = wait.Date ?? now.Add(wait.Delta ?? TimeSpan.FromMinutes(1));
                 return CountsOneModel(Value(PoolLimits.Prefix + "representative-claim"))
                     ? new Outcome.ModelExhausted(until) : new Outcome.Exhausted(until);

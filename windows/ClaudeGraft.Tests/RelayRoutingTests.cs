@@ -739,6 +739,22 @@ public sealed class RelayRoutingTests : IDisposable
         Assert.Equal("""{"error":{"details":{"error_code":"credits_required"}}}""", Encoding.UTF8.GetString(result.Payload));
     }
 
+    [Fact(DisplayName = "a busy service detours one turn without moving the conversation's holder")]
+    public async Task BusyDetourLeavesHolder()
+    {
+        using var conn = await Connection();
+        var lender = Account("tok-L", 1);
+        Account("tok-H", 4);
+        Configure(true, [Member("H", "tok-H", borrows: ["L"], limits: Pushed(TimeSpan.FromDays(4))),
+            Member("L", "tok-L", limits: Pushed(TimeSpan.FromDays(1)))]);
+        Assert.Equal(["tok-L"], (await Ask(conn, "tok-H")).Went);
+        lender.Refuse = 429;
+        Assert.Equal("200 tok-L,tok-H", Route(await Ask(conn, "tok-H")));
+        var status = Control()!;
+        Assert.Equal("H", status.Recent.Last().ServedBy);
+        Assert.Equal("L", status.Sessions.Single().Holder?.Member);
+    }
+
     [Fact(DisplayName = "an account under two names is counted once, follows its conversations, and lends under its second name when the first cannot")]
     public async Task TwoNames()
     {

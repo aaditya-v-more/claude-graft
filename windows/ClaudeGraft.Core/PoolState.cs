@@ -8,7 +8,7 @@ public sealed class PoolState
 {
     /// Member null is a request from nobody in the pool; token null is the
     /// token the request arrived with.
-    public sealed record Attempt(string? Member, string? Token);
+    public sealed record Attempt(string? Member, string? Token, string? Allowance = null);
 
     private sealed class Runtime
     {
@@ -177,9 +177,9 @@ public sealed class PoolState
     public List<Attempt> Plan(string own, string? session, bool pinned, bool bound = false, DateTimeOffset? at = null, bool begins = false, IReadOnlyList<string>? parents = null, string? family = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
-        var asSent = new List<Attempt> { new(own, null) };
         lock (_gate)
         {
+            var asSent = new List<Attempt> { new(own, null, AccountKey(own)) };
             if (_configuration is not { Enabled: true } configuration || pinned
                 || configuration.Members.FirstOrDefault(m => m.Id == own) is not { } sender) return asSent;
             bool CanLend(PoolMember m) =>
@@ -236,26 +236,32 @@ public sealed class PoolState
             // The last word is always the sender's own: whatever the lenders
             // said is about a login Claude Code never sent.
             if (ids[^1] != own) ids.Add(own);
-            return ids.Select(id => id == own ? new Attempt(own, null) : new Attempt(id, candidates.First(c => c.Id == id).Token)).ToList();
+            return ids.Select(id => new Attempt(id, id == own ? null : candidates.First(c => c.Id == id).Token, AccountKey(id))).ToList();
         }
     }
 
-    public void Observe(string member, IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset? at = null)
+    public void Observe(string member, IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset? at = null, string? allowance = null)
     {
         if (PoolLimits.Parse(headers, at ?? DateTimeOffset.UtcNow) is not { } parsed) return;
         lock (_gate)
         {
             var key = AccountKey(member);
-            _limits[key] = parsed with { Models = _limits.GetValueOrDefault(key)?.Models };
+            if (allowance != null && allowance != key) return;
+            var previous = _limits.GetValueOrDefault(key);
+            // A status-only refusal reports no new window figures.
+            _limits[key] = previous != null && parsed.HasFiveHour == null
+                ? previous with { RefusedUntil = parsed.RefusedUntil ?? previous.RefusedUntil }
+                : parsed with { Models = previous?.Models };
         }
     }
 
-    public void Apply(PoolPolicy.Outcome outcome, string member, DateTimeOffset? at = null, string? family = null, string? token = null)
+    public void Apply(PoolPolicy.Outcome outcome, string member, DateTimeOffset? at = null, string? family = null, string? token = null, string? allowance = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
         lock (_gate)
         {
             var key = AccountKey(member);
+            if (allowance != null && allowance != key) return;
             switch (outcome)
             {
                 case PoolPolicy.Outcome.Exhausted e:
@@ -277,11 +283,13 @@ public sealed class PoolState
     }
 
     public void Served(string member, string own, string? session, int status, IReadOnlyList<PoolPass> passedOver,
-        string? model, TimeSpan cacheLifetime, bool threaded = false, bool starts = false, bool prompted = false, DateTimeOffset? at = null, bool moves = true)
+        string? model, TimeSpan cacheLifetime, bool threaded = false, bool starts = false, bool prompted = false, DateTimeOffset? at = null,
+        bool moves = true, string? allowance = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
         lock (_gate)
         {
+            if (allowance != null && allowance != AccountKey(member)) return;
             var runtime = _runtime.TryGetValue(member, out var r) ? r : _runtime[member] = new Runtime();
             runtime.Served++;
             runtime.LastServed = now;

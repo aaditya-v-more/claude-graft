@@ -44,8 +44,15 @@ public static class PoolAccounts
 
     public static List<PoolAccount> Load()
     {
-        try { return System.IO.File.Exists(File) ? JsonSerializer.Deserialize<List<PoolAccount>>(System.IO.File.ReadAllText(File), Json) ?? [] : []; }
+        try { return Read(); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; }
+    }
+
+    private static List<PoolAccount> Read()
+    {
+        try { return JsonSerializer.Deserialize<List<PoolAccount>>(System.IO.File.ReadAllBytes(File), Json) ?? throw new JsonException(); }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
     }
 
     public static void Save(IReadOnlyList<PoolAccount> accounts)
@@ -93,7 +100,7 @@ public static class PoolAccounts
 
     internal static void Update(string id, Func<PoolAccount, PoolAccount> change)
     {
-        var accounts = Load();
+        var accounts = Read();
         var index = accounts.FindIndex(a => a.Id == id);
         if (index < 0) return;
         var changed = change(accounts[index]);

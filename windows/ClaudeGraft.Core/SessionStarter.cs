@@ -118,7 +118,7 @@ public static class SessionStarter
     {
         var key = account.AccountUuid ?? account.Id;
         if (!Claim(key)) return L10n.Text("A session is already being started for this account.");
-        try { return await AccountSession.StartAsync(account.Id).ConfigureAwait(false); }
+        try { return await AccountSession.StartAsync(account).ConfigureAwait(false); }
         finally { Release(key); }
     }
 

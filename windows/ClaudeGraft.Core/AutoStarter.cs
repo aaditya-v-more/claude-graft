@@ -20,7 +20,7 @@ public static class AutoStarter
         // Only a live reading is trusted to say a window is open — the same rule
         // the row's button gates on, and the reason disk and refusals are treated
         // as "unknown" rather than "closed".
-        if (reading is not { IsLive: true, Usage: { } usage }) return false;
+        if (reading is not { IsLive: true, Refusal: null, Usage: { } usage }) return false;
         // No five-hour limit, no window for a session to open.
         if (usage.FiveHour is null) return false;
         if (usage.Week >= 100 && (usage.WeekReset ?? DateTimeOffset.MaxValue) > now) return false;
@@ -63,32 +63,26 @@ public static class AutoStarter
                 {
                     var now = clock.GetUtcNow();
                     if (Cooling(cooldownKeys, now)) continue;
+                    var limits = sharing?.Status?.Members.Where(m => aliases.Contains(m.Id)).Select(m => m.Limits)
+                        .OfType<PoolLimits>().MaxBy(l => l.Observed);
+                    if (limits?.RefusedUntil > now) continue;
                     foreach (var target in aliases.Where(enabled.Contains))
                     {
                         var account = accounts.GetValueOrDefault(target);
-                        var schedule = account == null ? SessionSchedule.For(target) : account.Schedule;
-                        if (schedule?.Due(now, TimeZoneInfo.Local) == false) continue;
                         if (account != null)
                         {
-                            var status = sharing?.Status?.Members.FirstOrDefault(m => m.Id == target);
-                            if (status?.TokenRefused == true || account.Expires <= now.AddMinutes(2)
-                                || !account.Scopes.Contains(ClaudeCredentials.InferenceScope))
-                            {
-                                Problems[target] = AccountSession.RenewLogin;
-                                continue;
-                            }
-                            if (status?.Limits?.RefusedUntil > now) continue;
-                            var reading = AccountReading(status?.Limits, aliases.Where(profiles.ContainsKey));
-                            if (!AccountDue(target, reading, now)) continue;
-                            var current = PoolAccounts.Load().Find(a => a.Id == target);
-                            if (current is not { KeepWarm: true } || current.Sealed != account.Sealed
-                                || current.Schedule?.Due(clock.GetUtcNow(), TimeZoneInfo.Local) == false) continue;
+                            var readings = aliases.Where(profiles.ContainsKey).Select(p => UsageMonitor.Peek(p))
+                                .Where(e => e?.IsLive == true && e.Usage?.Organization != null
+                                    && string.Equals(e.Usage.Organization, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase));
+                            if (!AccountDue(account, sharing, AccountReading(limits, readings), now)) continue;
                         }
                         else
                         {
+                            if (SessionSchedule.For(target)?.Due(now, TimeZoneInfo.Local) == false) continue;
                             var reading = await UsageMonitor.ReadAsync(target).ConfigureAwait(false);
                             now = clock.GetUtcNow();
-                            if (!ShouldStart(currentProfiles().GetValueOrDefault(target), reading, now, default)
+                            if (!ShouldStart(currentProfiles().GetValueOrDefault(target) && reading.IsLive && reading.Refusal == null,
+                                    AccountReading(limits, [reading]), now, default)
                                 || SessionSchedule.For(target)?.Due(now, TimeZoneInfo.Local) == false) continue;
                         }
 
@@ -99,10 +93,7 @@ public static class AutoStarter
                         if (account == null) UsageMonitor.Invalidate(target);
                         if (problem == null) Problems.TryRemove(target, out _);
                         else Problems[target] = problem;
-                        var delay = problem == null ? TimeSpan.FromHours(5) :
-                            problem == AccountSession.RenewLogin || problem == SessionStarter.Describe(401, null) ? TimeSpan.FromHours(1) :
-                            account == null ? Cooldown : TimeSpan.FromMinutes(15);
-                        Hold(cooldownKeys, clock.GetUtcNow(), delay);
+                        Hold(cooldownKeys, clock.GetUtcNow(), RetryAfter(problem, account));
                         Diagnostics.Note("autostart.attempt", new Dictionary<string, object?> { ["target"] = target, ["result"] = problem ?? "window opened" });
                         break;
                     }
@@ -116,10 +107,18 @@ public static class AutoStarter
         finally { Volatile.Write(ref _sweeping, 0); }
     }
 
-    private static UsageEntry? AccountReading(PoolLimits? limits, IEnumerable<string> profiles)
+    private static TimeSpan RetryAfter(string? problem, PoolAccount? account)
     {
-        var newest = profiles.Select(UsageMonitor.Peek).Where(e => e?.IsLive == true).MaxBy(e => e!.UpdatedAt);
-        if (limits == null || newest?.UpdatedAt > limits.Observed) return newest;
+        if (problem == null) return TimeSpan.FromHours(5);
+        if (problem == AccountSession.RenewLogin || problem == SessionStarter.Describe(401, null)) return TimeSpan.FromHours(1);
+        return account == null ? Cooldown : TimeSpan.FromMinutes(15);
+    }
+
+    private static UsageEntry? AccountReading(PoolLimits? limits, IEnumerable<UsageEntry?> readings)
+    {
+        var newest = readings.MaxBy(e => e?.UpdatedAt);
+        if (limits == null || newest?.UpdatedAt > limits.Observed
+            || limits.HasFiveHour == null && limits.FiveHour == 0 && limits.FiveHourReset == null && limits.Week < 1) return newest;
         return new UsageEntry
         {
             IsLive = true, UpdatedAt = limits.Observed,
@@ -132,16 +131,29 @@ public static class AutoStarter
         };
     }
 
-    private static bool AccountDue(string id, UsageEntry? reading, DateTimeOffset now)
+    private static bool AccountDue(PoolAccount account, SharedUsage.Result? sharing, UsageEntry? reading, DateTimeOffset now)
     {
-        if (reading != null)
+        var id = account.Id;
+        if (account.Expires <= now.AddMinutes(2) || !account.Scopes.Contains(ClaudeCredentials.InferenceScope)
+            || sharing?.Lending.GetValueOrDefault(id) is SharedUsage.Lending.Expired or SharedUsage.Lending.Unreadable
+            || sharing?.Status?.Members.FirstOrDefault(m => m.Id == id)?.TokenRefused == true)
         {
             UnknownSince.Remove(id);
-            return ShouldStart(true, reading, now, default);
+            Problems[id] = AccountSession.RenewLogin;
+            return false;
         }
-        // An inference-only login can only learn its first window by starting one. Allow time for relay figures to arrive.
-        UnknownSince.TryAdd(id, now);
-        return now - UnknownSince[id] >= UnknownGrace;
+        if (reading == null)
+        {
+            // Allow time for the relay's figures to arrive before the first start on an inference-only login.
+            UnknownSince.TryAdd(id, now);
+            if (now - UnknownSince[id] < UnknownGrace) return false;
+        }
+        else
+        {
+            UnknownSince.Remove(id);
+            if (!ShouldStart(true, reading, now, default)) return false;
+        }
+        return account.Schedule?.Due(now, TimeZoneInfo.Local) != false;
     }
 
     public static string StatePath => Path.Combine(GraftPaths.OwnData, "autostart-cooldowns.json");
