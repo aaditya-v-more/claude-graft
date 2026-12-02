@@ -54,6 +54,19 @@ public sealed record TokenAnswer(string Id, string Request, string Session, stri
         }
     }
 
+    /// `Opus 5.5`; a model from another provider keeps its own name.
+    public string DisplayName
+    {
+        get
+        {
+            if (!Model.Contains("claude-", StringComparison.OrdinalIgnoreCase)) return Model;
+            var pieces = ModelKey.Split('-', StringSplitOptions.RemoveEmptyEntries);
+            if (pieces.Length == 0) return Model;
+            var family = char.ToUpperInvariant(pieces[0][0]) + pieces[0][1..];
+            return pieces.Length == 1 ? family : family + " " + string.Join(".", pieces[1..]);
+        }
+    }
+
     public decimal? ApiCost()
     {
         var model = ModelKey;
@@ -84,18 +97,7 @@ public static class TokenAnalytics
 {
     public sealed record FileEntries(long Size, long Consumed, DateTime Modified, DateTime Created, List<TokenAnswer> Answers);
     public sealed record Cache(Dictionary<string, FileEntries> Files, Dictionary<string, string> Holders);
-    public sealed record Row(TokenAnswer Answer, string Account);
-    public static SortedDictionary<DateOnly, Dictionary<string, decimal>> DailyCosts(IEnumerable<Row> rows, TimeZoneInfo zone)
-    {
-        var days = new SortedDictionary<DateOnly, Dictionary<string, decimal>>();
-        foreach (var row in rows)
-        {
-            var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(row.Answer.At, zone).DateTime);
-            if (!days.TryGetValue(date, out var accounts)) days[date] = accounts = new();
-            accounts[row.Account] = accounts.GetValueOrDefault(row.Account) + (row.Answer.ApiCost() ?? 0);
-        }
-        return days;
-    }
+    public sealed record Row(TokenAnswer Answer, TokenAccount Account);
 
     private static readonly object Gate = new();
 
@@ -119,22 +121,11 @@ public static class TokenAnalytics
                 }
 
             var accounts = new Dictionary<string, string>();
-            var names = new Dictionary<string, string>();
-            var shortcuts = new ShortcutStore().Shortcuts;
-            foreach (var profile in shortcuts)
+            foreach (var profile in new ShortcutStore().Shortcuts)
                 accounts[profile.Id.ToString()] = Graft.Account(profile.ProfileDir) ?? profile.Id.ToString();
             accounts[UsageSharing.MainKey] = Graft.Account(GraftPaths.DefaultProfile) ?? UsageSharing.MainKey;
-            names[accounts[UsageSharing.MainKey]] = "Claude";
-            foreach (var shortcut in shortcuts)
-            {
-                var uuid = accounts.GetValueOrDefault(shortcut.Id.ToString(), shortcut.Id.ToString());
-                names[uuid] = names.TryGetValue(uuid, out var other) ? L10n.List([other, shortcut.Name]) : shortcut.Name;
-            }
             foreach (var account in PoolAccounts.Load())
-            {
                 accounts[account.Id] = account.AccountUuid ?? account.Id;
-                names.TryAdd(accounts[account.Id], account.Name);
-            }
             bool changed = files.Count != prior.Files.Count || files.Any(kv => !ReferenceEquals(prior.Files.GetValueOrDefault(kv.Key), kv.Value));
             foreach (var session in sessions)
                 if (session.ServedBy is string key && accounts.GetValueOrDefault(key, key) is string holder && prior.Holders.GetValueOrDefault(session.Id) != holder)
@@ -166,11 +157,19 @@ public static class TokenAnalytics
                 }
             }
             var login = Graft.CommandLineLogin()?.Account;
-            return Unique(files.Values).Select(a => new Row(a, a.Entrypoint == "claude-desktop-3p" ? L10n.Text("Other provider") :
-                prior.Holders.GetValueOrDefault(a.Session) ?? records.GetValueOrDefault(a.Session) ??
-                (a.Entrypoint != null && !a.Entrypoint.StartsWith("claude-desktop") ? login : null) ?? L10n.Text("Not matched to an account")))
-                .Select(r => r with { Account = names.GetValueOrDefault(r.Account, r.Account) }).ToList();
+            return Unique(files.Values).Select(a => new Row(a, Attribute(a, prior.Holders, records, login))).ToList();
         }
+    }
+
+    /// Whose answer it was, by the first of these that knows: another provider's Claude, the holder
+    /// shared usage last gave the conversation to, its session record, and for a terminal the login.
+    public static TokenAccount Attribute(TokenAnswer answer, IReadOnlyDictionary<string, string> holders,
+        IReadOnlyDictionary<string, string> records, string? login)
+    {
+        if (answer.Entrypoint == "claude-desktop-3p") return TokenAccount.OtherProvider;
+        var id = holders.GetValueOrDefault(answer.Session) ?? records.GetValueOrDefault(answer.Session) ??
+            (answer.Entrypoint != null && !answer.Entrypoint.StartsWith("claude-desktop") ? login : null);
+        return id is null ? TokenAccount.Unknown : TokenAccount.Of(id);
     }
 
     public static IEnumerable<TokenAnswer> Unique(IEnumerable<FileEntries> files) =>
