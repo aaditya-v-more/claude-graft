@@ -28,10 +28,9 @@ public sealed class FlyoutWindow : Window
     private bool _refitPending;
     private PointInt32 _anchor;
     private FlyoutEdge _edge;
+    private double _scale = 1;
     private RectInt32 _rect;   // where the window rests, once the slide has settled
     private nint _priorForeground;   // the window to hand focus back to on dismiss
-    private ISystemBackdropControllerWithTargets? _backdrop;
-    private SystemBackdropConfiguration? _backdropConfig;
 
     public FlyoutWindow(Action openManager, Action donate, Action quit)
     {
@@ -61,18 +60,23 @@ public sealed class FlyoutWindow : Window
         presenter.IsAlwaysOnTop = false;
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
+        SystemBackdrop = new ClearBackdrop();
         ApplyAppearance();
         App.SettingsChanged += ApplyAppearance;
-        // On System, Windows switching theme re-themes the text but not the
-        // backdrop, which holds whatever theme it was last handed.
-        _view.ActualThemeChanged += (_, _) => SyncBackdropTheme();
         StyleFrame();
         RemoveNonClientFrame();
 
         // The list grows after it is shown, as each account's usage arrives and
         // its bars appear. The view is stretched to the window and cannot see its
         // own overflow, so it says when it has changed size and the window refits.
-        _view.LayoutChanged += () => { if (_shown) Refit(); };
+        // Shown, it refits within the window it has; hidden, it is sized now, so the next show needs no resize.
+        _view.LayoutChanged += () => { if (_shown) Refit(); else SettleHidden(); };
+        // A region applies the moment it is set, but layout reports in passing states the frame never
+        // shows, measuring both groupings for one; only the state a frame settles on is applied.
+        _view.RegionChanged += () =>
+        {
+            QueueRegion();
+        };
 
         // Esc dismisses wherever focus sits, so it rides an accelerator rather
         // than a key handler on one focused element.
@@ -101,16 +105,50 @@ public sealed class FlyoutWindow : Window
 
     private bool _centred, _pendingCentred;
 
-    private bool _conversations;
+    private bool _conversations, _drawnConversations, _awaitingFrame;
+    private (PointInt32 Anchor, nint Prior, bool Centred, bool Conversations)? _queued;
     public void Toggle(PointInt32 anchor, nint priorForeground, bool centred = false, bool conversations = false)
     {
         if (_stopping) return;
+        if (_awaitingFrame) return;
+        // Mid-dismiss, or the other popup's content on screen: the swap waits until the window is hidden.
+        if (_hiding || (_shown && _conversations != conversations))
+        {
+            _queued = (anchor, priorForeground, centred, conversations);
+            Hide();
+            return;
+        }
         _pendingCentred = centred;
-        if (_shown && _conversations == conversations) { Hide(); return; }
+        if (_shown) { Hide(); return; }
         _conversations = conversations;
         _view.OpenForUsage = !conversations;
         _view.SetConversationView(conversations);
         Show(anchor, priorForeground);
+    }
+
+    /// Lays the flyout out once, off screen, before it is first asked for: templates, both groupings, the
+    /// day list and the material are settled then, so the first open only slides, like every later one.
+    public void Prewarm()
+    {
+        var work = DisplayArea.Primary.WorkArea;
+        var scale = TrayAnchor.ScaleFor(new PointInt32(work.X + work.Width - 1, work.Y + work.Height - 1));
+        _view.FitTo(work.Height / scale - 16);
+        _view.Reload();
+        // Just below the primary screen, off it but nearest it, so it lays out at that screen's DPI.
+        var screen = DisplayArea.Primary.OuterBounds;
+        AppWindow.Move(new PointInt32(screen.X + screen.Width / 4, screen.Y + screen.Height + 10));
+        AppWindow.Show(activateWindow: false);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _view.RemeasureDayList();
+            _view.MeasureGroupings();
+            if (_shown) return;
+            // Sized now too: the first show's resize otherwise puts a frame of the old size on screen.
+            _view.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            AppWindow.Resize(new SizeInt32((int)Math.Ceiling(_view.DesiredSize.Width * scale), (int)Math.Ceiling(_view.DesiredSize.Height * scale)));
+            AppWindow.Hide();
+            Park();
+        });
     }
 
     private void Show(PointInt32 anchor, nint priorForeground)
@@ -123,7 +161,9 @@ public sealed class FlyoutWindow : Window
         // click, before the shell could take it.
         _priorForeground = priorForeground;
         if (!_conversations) _view.Reload();
+        _view.HoldAt(0);
         Refit();   // sets _rect and puts the window at its resting corner
+        _placed = true;
 
         // The whole flyout slides in from behind the taskbar, the way
         // EverythingToolbar does it: the window starts a full height below its
@@ -133,9 +173,15 @@ public sealed class FlyoutWindow : Window
         // it. The mica rides along because it is the window's own.
         var full = FullOffset(extra: 0);
         AppWindow.Move(new PointInt32(_rect.X + full.X, _rect.Y + full.Y));
+        // A hidden window keeps the last frame it drew; after a swap that frame is the other popup's.
+        var stale = _drawnConversations != _conversations;
+        _drawnConversations = _conversations;
         AppWindow.Show(activateWindow: true);
+        _view.HoldAt(_rect.Height / _scale);
         Activate();
         StyleFrame();
+        // Its dropdown is only templated once the window is up, which can change the list's height.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (_shown && (_view.RemeasureDayList() | _view.MeasureGroupings())) Refit(); });
         // A tray click leaves the shell in the foreground, not this process, so
         // the window comes up without focus and would never hear it being lost.
         // Pulling it to the foreground is what arms the click-away dismiss.
@@ -151,12 +197,40 @@ public sealed class FlyoutWindow : Window
         // vacates — and pushing that strip behind the taskbar to hide it flips the
         // content's apparent direction, so it read as the content sliding the
         // opposite way to the flyout.
-        SlideWindow(full, PointZero, 250, easeIn: false, onDone: () =>
+        void Slide() => SlideWindow(full, PointZero, 250, easeIn: false, onDone: () =>
         {
             // A grow deferred while the slide ran — usage bars arriving — is
             // applied now that the window is at rest.
             if (_refitPending) { _refitPending = false; Refit(); }
+            _view.HoldScrollBar(false);
         });
+        if (!stale) { Slide(); return; }
+        // Held behind the taskbar until the swapped content has drawn.
+        _awaitingFrame = true;
+        AfterFrames(() => { _awaitingFrame = false; if (_shown && !_hiding) Slide(); });
+    }
+
+    /// Two composed frames, or a short wait where WinUI stops ticking a window behind the taskbar.
+    private void AfterFrames(Action then)
+    {
+        var ticks = 0;
+        var done = false;
+        EventHandler<object>? tick = null;
+        var timer = DispatcherQueue.CreateTimer();
+        void Finish()
+        {
+            if (done) return;
+            done = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= tick;
+            timer.Stop();
+            then();
+        }
+        tick = (_, _) => { if (++ticks >= 2) Finish(); };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += tick;
+        timer.Interval = TimeSpan.FromMilliseconds(80);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => Finish();
+        timer.Start();
     }
 
     private void Hide() => Hide(clickedAway: false);
@@ -192,7 +266,23 @@ public sealed class FlyoutWindow : Window
             if (!clickedAway && _priorForeground != 0 && _priorForeground != hwnd)
                 ForceForeground(_priorForeground);
             AppWindow.Hide();
+            _view.ResetPointerStates();
+            SettleHidden();
+            if (_queued is { } next)
+            {
+                _queued = null;
+                Toggle(next.Anchor, next.Prior, next.Centred, next.Conversations);
+            }
         });
+    }
+
+    /// Puts the hidden window back inside the primary screen. Left off every screen it takes the DPI of
+    /// whichever one is nearest, and the next show changes it back with one frame drawn at the wrong
+    /// scale and place.
+    private void Park()
+    {
+        var work = DisplayArea.Primary.WorkArea;
+        AppWindow.Move(new PointInt32(work.X + work.Width - AppWindow.Size.Width, work.Y + work.Height - AppWindow.Size.Height));
     }
 
     private static readonly PointInt32 PointZero = new(0, 0);
@@ -293,16 +383,82 @@ public sealed class FlyoutWindow : Window
         var workArea = DisplayArea.GetFromPoint(_anchor, DisplayAreaFallback.Nearest).WorkArea;
         _view.FitTo(workArea.Height / scale - 16);
         _view.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var pad = (int)Math.Round(FlyoutView.ShadowMargin * scale);
         var size = new SizeInt32(
             (int)Math.Ceiling(_view.DesiredSize.Width * scale),
             (int)Math.Ceiling(_view.DesiredSize.Height * scale));
-        if (size.Width <= 0 || size.Height <= 0) return;
+        if (size.Width <= 2 * pad || size.Height <= 2 * pad) return;
 
-        var at = TrayAnchor.Place(size, _anchor, out _edge, _centred);
+        // The panel is placed as the whole flyout used to be, and the window extends past it by the
+        // shadow's margin on every side.
+        var at = TrayAnchor.Place(new SizeInt32(size.Width - 2 * pad, size.Height - 2 * pad), _anchor, out _edge, _centred);
+        at = new PointInt32(at.X - pad, at.Y - pad);
+        _view.TopAnchored = _edge == FlyoutEdge.Top;
+        _scale = scale;
+        // On screen, a resize puts a frame of the old size up first. While the content itself still fits,
+        // the window keeps its size and only the panel's edge moves; a new size waits for the next hide.
+        // A slide in flight ends at the rest it started from; changing that rest mid-slide left the window short of it.
+        // Content that outgrew the window mid-slide would show a scroll bar until the slide settles and the window grows.
+        if (_animating) { _refitPending = true; _view.HoldScrollBar(true); return; }
+        if (AppWindow.IsVisible && !_hiding && size.Width == _rect.Width && AppWindow.Size.Height == _rect.Height
+            && Math.Ceiling(_view.BodyNeed() * scale) <= _rect.Height)
+        {
+            _view.HoldAt(_rect.Height / scale);
+            QueueRegion();
+            return;
+        }
         _rect = new RectInt32(at.X, at.Y, size.Width, size.Height);
-        if (_animating) { _refitPending = true; return; }
-        AppWindow.MoveAndResize(_rect);
+        // A move to where it already is still repaints the whole window, a visible blink mid-animation.
+        if (AppWindow.Position.X != _rect.X || AppWindow.Position.Y != _rect.Y || AppWindow.Size.Width != _rect.Width || AppWindow.Size.Height != _rect.Height)
+        {
+            AppWindow.MoveAndResize(_rect);
+        }
+        if (AppWindow.IsVisible) _view.HoldAt(_rect.Height / scale);
+        QueueRegion();
     }
+
+    /// Sizes the hidden window for the content as it now stands, so the next show needs no resize.
+    private void SettleHidden()
+    {
+        if (_shown || _stopping || !_placed) return;
+        _view.HoldAt(0);
+        _view.RemeasureDayList();
+        _view.MeasureGroupings();
+        Refit();
+        Park();
+    }
+    private bool _placed;
+
+    /// The window is as tall as the flyout with its list open, so the part the list has not opened into is
+    /// cut away: not there to click. The cut is a plain rectangle a shadow's margin outside the panel, so
+    /// it is never seen; the panel's own corners are drawn, not cut.
+    // Each change of region makes DWM recompose the window, seen as a flicker at the cut, so the region
+    // only changes when the panel settles: while it moves the whole window takes clicks.
+    /// The one way the region changes: once the frame has settled, from the panel's settled edge.
+    private void QueueRegion()
+    {
+        if (_regionQueued) return;
+        _regionQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _regionQueued = false; ApplyRegion(); });
+    }
+
+    private void ApplyRegion()
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var hidden = _view.IsMoving ? 0 : (int)Math.Round(_view.Hidden * _scale);
+        if (hidden <= 0 || _rect.Height <= hidden) hidden = 0;
+        var key = (hidden, _edge, _rect.Width, _rect.Height);
+        if (key == _region) return;
+        _region = key;        // No redraw: the cut lies in the clear margin, and repainting the window for it is what flickers.
+        if (hidden == 0) { SetWindowRgn(hwnd, 0, false); return; }
+        var top = _edge != FlyoutEdge.Top;
+        SetWindowRgn(hwnd, CreateRectRgn(0, top ? hidden : 0, _rect.Width, top ? _rect.Height : _rect.Height - hidden), false);
+    }
+    private (int, FlyoutEdge, int, int) _region;
+    private bool _regionQueued;
+
+    [DllImport("user32.dll")] private static extern int SetWindowRgn(nint hwnd, nint region, [MarshalAs(UnmanagedType.Bool)] bool redraw);
+    [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int l, int t, int r, int b);
 
     // Kept alive as a field: the subclass procedure is called by Windows for the
     // life of the window, and a delegate handed to native code is collected the
@@ -322,49 +478,29 @@ public sealed class FlyoutWindow : Window
         _subclass = (h, msg, w, l, id, data) =>
         {
             if (msg == WM_NCCALCSIZE && w != 0) return 0;   // client area == whole window
+            // The class brush paints the redirection surface white; captures that take that surface rather
+            // than the composed window (the snipping overlay's frozen frame) showed it. Black is clear there.
+            if (msg == WM_ERASEBKGND)
+            {
+                if (GetClientRect(h, out var area)) FillRect(w, ref area, GetStockObject(BLACK_BRUSH));
+                return 1;
+            }
             return DefSubclassProc(h, msg, w, l);
         };
         SetWindowSubclass(hwnd, _subclass, 1, 0);
     }
 
-    /// Theme and backdrop from the current settings, applied on build and again
-    /// whenever they change.
-    ///
-    /// The backdrop is driven through a controller rather than the SystemBackdrop
-    /// property so its configuration is ours to set — with IsInputActive pinned
-    /// true. Left to the default, WinUI drops the material to its opaque fallback
-    /// colour whenever the window is not the active one, which is precisely what
-    /// dismiss does: the surface turned an opaque dark grey as it slid down behind
-    /// the taskbar, and that solid block was the shadow it left. Held active, it
-    /// stays translucent the whole way out. The Solid setting has no controller at
-    /// all — the flyout paints its own opaque surface instead of a material.
+    /// Theme and material from the current settings, applied on build and again whenever they change. The
+    /// window itself is clear; the material is an element of the panel, so it can follow the panel's size.
     private BackdropMaterial? _appliedBackdrop;
 
     private void ApplyAppearance()
     {
         Theming.Refresh(_view, Appearance.ToElementTheme(App.Settings.Theme));
-
-        SyncBackdropTheme();
-
-        // The controller reads its theme from the config object it already holds,
-        // so a theme change needs no rebuild — only a change of material does, and
-        // rebuilding one that has not changed is wasted work.
-        if (_appliedBackdrop != App.Settings.Backdrop)
-        {
-            ReleaseBackdrop();
-            _backdrop = BuildController(App.Settings.Backdrop);
-            if (_backdrop is not null)
-            {
-                _view.SetOpaqueSurface(false);
-                _backdrop.AddSystemBackdropTarget(this.As<ICompositionSupportsSystemBackdrop>());
-                _backdrop.SetSystemBackdropConfiguration(_backdropConfig);
-            }
-            else
-            {
-                _view.SetOpaqueSurface(true);
-            }
-            _appliedBackdrop = App.Settings.Backdrop;
-        }
+        if (_appliedBackdrop == App.Settings.Backdrop) return;
+        var material = App.Settings.Backdrop;
+        _view.SetMaterial(() => Appearance.ToBackdrop(material));
+        _appliedBackdrop = App.Settings.Backdrop;
     }
 
     internal async Task PrepareForExitAsync()
@@ -382,54 +518,41 @@ public sealed class FlyoutWindow : Window
         finally
         {
             AppWindow.Closing -= DismissOnClose;
-            ReleaseBackdrop();
+            _view.ReleaseMaterial();
         }
     }
 
-    private void ReleaseBackdrop()
-    {
-        if (_backdrop is null) return;
-        // Detaching clears the window's brush; once XAML has exited there is no window to clear.
-        var controller = _backdrop;
-        _backdrop = null;
-        try { controller.RemoveAllSystemBackdropTargets(); }
-        finally { controller.Dispose(); }
-    }
-
-    private void SyncBackdropTheme()
-    {
-        _backdropConfig ??= new SystemBackdropConfiguration { IsInputActive = true };
-        _backdropConfig.Theme = _view.ActualTheme switch
-        {
-            ElementTheme.Light => SystemBackdropTheme.Light,
-            ElementTheme.Dark => SystemBackdropTheme.Dark,
-            _ => SystemBackdropTheme.Default,
-        };
-    }
-
-    /// The controller for a material, or null for Solid and for a material the
-    /// machine cannot render — in which case the flyout falls back to its own
-    /// opaque surface rather than a see-through window.
-    private static ISystemBackdropControllerWithTargets? BuildController(BackdropMaterial material) => material switch
-    {
-        BackdropMaterial.Mica when MicaController.IsSupported() => new MicaController(),
-        BackdropMaterial.MicaAlt when MicaController.IsSupported() => new MicaController { Kind = MicaKind.BaseAlt },
-        BackdropMaterial.Acrylic when DesktopAcrylicController.IsSupported() => new DesktopAcrylicController(),
-        _ => null,
-    };
-
     private void StyleFrame()
     {
-        // Only the rounded corner. The light rim a backdrop window otherwise
-        // carries is gone another way — RemoveNonClientFrame drops the frame band
-        // it lived in — so there is nothing to fight here.
+        // The window is clear and the panel draws its own corners, border and shadow, so DWM is told to
+        // draw none of its own: any it drew would outline the whole window, not the panel.
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        int round = DWMWCP_ROUND;
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+        int square = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref square, sizeof(int));
+        int none = unchecked((int)0xFFFFFFFE);
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref none, sizeof(int));
+        int noMaterial = 1;
+        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref noMaterial, sizeof(int));
+        // Without these the clear backdrop shows the redirection surface's theme fill, not the desktop.
+        var glass = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref glass);
+        var blur = new BlurBehind { Flags = 3, Enable = 1, Region = CreateRectRgn(0, 0, -1, -1) };
+        DwmEnableBlurBehindWindow(hwnd, ref blur);
+        DeleteObject(blur.Region);
     }
 
-    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-    private const int DWMWCP_ROUND = 2;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BlurBehind { public uint Flags; public int Enable; public nint Region; public int TransitionOnMaximized; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins { public int Left, Right, Top, Bottom; }
+
+    [DllImport("dwmapi.dll")] private static extern int DwmEnableBlurBehindWindow(nint hwnd, ref BlurBehind blur);
+    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_BORDER_COLOR = 34, DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMWCP_DONOTROUND = 1;
     private const uint WM_NCCALCSIZE = 0x0083;
 
     private delegate nint SubclassProc(nint hwnd, uint msg, nint wParam, nint lParam, nuint id, nuint refData);
@@ -442,6 +565,16 @@ public sealed class FlyoutWindow : Window
     [DllImport("comctl32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowSubclass(nint hwnd, SubclassProc proc, nuint id, nuint refData);
+
+    private const uint WM_ERASEBKGND = 0x0014;
+    private const int BLACK_BRUSH = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern int FillRect(nint dc, ref Rect rect, nint brush);
+    [DllImport("gdi32.dll")] private static extern nint GetStockObject(int obj);
 
     [DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint hwnd, uint msg, nint wParam, nint lParam);

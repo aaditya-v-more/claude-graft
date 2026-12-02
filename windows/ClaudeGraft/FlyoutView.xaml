@@ -6,13 +6,26 @@
     xmlns:local="using:ClaudeGraft"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    Width="340"
+    Width="388"
     mc:Ignorable="d">
 
     <!-- The Mac's dropdown: Claude Desktop's line, each Claude with its bars, the
          settings as checkboxes, then the actions as plain menu rows, a full-width
          rule between each part. -->
-    <UserControl.Resources>
+    <UserControl.Resources><ResourceDictionary>
+        <!-- Quick Settings' own panel edge, read from the shell: DWM drew one on the window before, and now
+             the panel draws it. The material sits a pixel inside it, so its unsmoothed corner falls under this. -->
+        <ResourceDictionary.ThemeDictionaries>
+            <ResourceDictionary x:Key="Dark">
+                <SolidColorBrush x:Key="FlyoutEdgeBrush" Color="#66757575" />
+            </ResourceDictionary>
+            <ResourceDictionary x:Key="Light">
+                <SolidColorBrush x:Key="FlyoutEdgeBrush" Color="#66757575" />
+            </ResourceDictionary>
+            <ResourceDictionary x:Key="HighContrast">
+                <SolidColorBrush x:Key="FlyoutEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            </ResourceDictionary>
+        </ResourceDictionary.ThemeDictionaries>
         <!-- WinUI's subtle button, in a menu item's measures. -->
         <Style x:Key="MenuRow" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -39,15 +52,14 @@
                                     <VisualState x:Name="Indeterminate" />
                                     <VisualState x:Name="Checked">
                                         <VisualState.Setters>
-                                            <Setter Target="Chosen.Opacity" Value="0.2" />
-                                            <Setter Target="Track.Opacity" Value="0" />
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                         </VisualState.Setters>
                                     </VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
                             <Border x:Name="Track" Opacity="0.08" Background="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <Border x:Name="Chosen" Opacity="0" Background="{ThemeResource AccentFillColorDefaultBrush}" />
-                            <ContentPresenter Padding="{TemplateBinding Padding}" HorizontalAlignment="Center"
+                            <ContentPresenter x:Name="Label" Padding="{TemplateBinding Padding}" HorizontalAlignment="Center"
+                                              Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                               Content="{TemplateBinding Content}" />
                         </Grid>
                     </ControlTemplate>
@@ -63,7 +75,7 @@
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
         <DataTemplate x:Key="LentAccount" x:DataType="local:FlyoutAccount">
-            <Grid Padding="14,5" ColumnSpacing="6">
+            <Grid Padding="14,5" ColumnSpacing="10">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <Image Source="{x:Bind Icon}" Width="17" Height="17" VerticalAlignment="Top" />
                 <StackPanel Grid.Column="1">
@@ -72,20 +84,28 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
-    </UserControl.Resources>
+    </ResourceDictionary></UserControl.Resources>
 
-    <!-- Transparent inside so the window's backdrop is the surface, with a slim edge
-         to define the panel against the wallpaper, rounded to match the window's
-         own corner. -->
-    <Grid>
-    <!-- The Solid backdrop's surface. A ThemeResource in markup so it follows
-         a theme change, which a brush looked up in code does not. -->
-    <Border x:Name="OpaqueSurface" Visibility="Collapsed" CornerRadius="8"
-            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
-    <Border x:Name="RootBorder" Background="Transparent"
-            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
-            BorderThickness="1" CornerRadius="8">
-        <Grid>
+    <!-- The window is clear: the panel below is the flyout, drawn here so it can grow and shrink inside a
+         window that never resizes. The margin around it is where its shadow falls. -->
+    <Grid x:Name="Host" Padding="24" Background="Transparent">
+    <Grid x:Name="Frame">
+    <Rectangle x:Name="ShadowHost" RadiusX="8" RadiusY="8" Fill="Black" Margin="1" IsHitTestVisible="False" />
+    <Grid x:Name="Panel">
+        <!-- The material draws outside the XAML tree, so parent clips miss it; only its own CornerRadius rounds it. -->
+        <Grid x:Name="MaterialClip">
+            <SystemBackdropElement x:Name="MaterialSurface" Margin="1" CornerRadius="7" />
+            <!-- The Solid backdrop's surface. A ThemeResource in markup so it follows
+                 a theme change, which a brush looked up in code does not. -->
+            <Border x:Name="OpaqueSurface" Visibility="Collapsed" Margin="1" CornerRadius="7"
+                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+        </Grid>
+        <Border IsHitTestVisible="False" BorderBrush="{ThemeResource FlyoutEdgeBrush}"
+                BorderThickness="1" CornerRadius="8" />
+    </Grid>
+    </Grid>
+        <!-- Inset by the edge stroke, as the material is, so full-width rules and row fills end inside it. -->
+        <Grid x:Name="Body" VerticalAlignment="Top" Margin="1">
         <ScrollViewer x:Name="DirectScroller" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="DirectList" Margin="14" Spacing="6" />
         </ScrollViewer>
@@ -127,6 +147,9 @@
 
             <Grid x:Name="GroupChoice" Visibility="Collapsed" ColumnSpacing="4" Margin="14,8,14,2">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <!-- One highlight for both halves, so a change of choice slides it across. -->
+                <Border x:Name="Pill" CornerRadius="5" IsHitTestVisible="False"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}" />
                 <RadioButton x:Name="ByAccount" local:Localized.Content="By account" Click="Group_Click" Style="{StaticResource Choice}"
                              GroupName="flyoutGrouping" AutomationProperties.AutomationId="flyout.byAccount" />
                 <RadioButton x:Name="ByClaude" Grid.Column="1" local:Localized.Content="By Claude" Click="Group_Click" Style="{StaticResource Choice}"
@@ -134,6 +157,10 @@
             </Grid>
             <TextBlock x:Name="NoProfiles" Visibility="Collapsed" Margin="14,10" local:Localized.Text="No Claude profiles yet"
                        Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" AutomationProperties.AutomationId="flyout.noProfiles" />
+            <!-- Holds a picture of the list as it was while the regrouped one fades in over it; takes no room. -->
+            <Canvas Height="0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Image x:Name="OldList" Stretch="Fill" Opacity="0" />
+            </Canvas>
             <!-- Capped in code at three Claudes, or the screen's height if that is less. -->
             <ScrollViewer x:Name="ProfileScroller" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollMode="Disabled">
@@ -149,7 +176,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Ellipse Width="7" Height="7" VerticalAlignment="Center"
                                          Fill="{x:Bind StatusBrush, Mode=OneWay}"
                                          AutomationProperties.Name="{x:Bind StatusLabel, Mode=OneWay}" />
@@ -308,8 +335,13 @@
                                        TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{StaticResource GraftSystemFillColorCautionBrush}" />
                         </StackPanel>
-                        <ItemsControl ItemsSource="{x:Bind DrawnAccounts, Mode=OneWay}" ItemTemplate="{StaticResource LentAccount}" />
-                        <Border Style="{StaticResource Rule}" Margin="12,0,0,0" Visibility="{x:Bind FlyoutRule, Mode=OneWay}" />
+                        <!-- Two to a row, so a short name and its figures do not leave the panel's right half empty. -->
+                        <ItemsRepeater ItemsSource="{x:Bind DrawnAccounts, Mode=OneWay}" ItemTemplate="{StaticResource LentAccount}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MaximumRowsOrColumns="2" MinItemWidth="140" ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                        <Border Style="{StaticResource Rule}" Margin="12,0" Visibility="{x:Bind FlyoutRule, Mode=OneWay}" />
                         </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -337,13 +369,14 @@
                     </Grid>
                     <StackPanel x:Name="ChatList" Spacing="2" />
                     <!-- The day's conversations opened in place: a popup would be cut off by the flyout's own window. -->
-                    <ScrollViewer x:Name="DayPanel" Visibility="Collapsed" MaxHeight="260" Margin="0,6,0,0"
+                    <ScrollViewer x:Name="DayPanel" Height="0" Margin="0,-2,0,0" IsEnabled="False" AutomationProperties.AccessibilityView="Raw" MaxHeight="260"
                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="DayList" Spacing="6" />
+                        <StackPanel x:Name="DayList" Spacing="6" Margin="0,6,0,0" />
                     </ScrollViewer>
                 </StackPanel>
             </StackPanel>
 
+            <StackPanel x:Name="Footer">
             <Border Style="{StaticResource Rule}" Margin="0,6" />
             <TextBlock x:Name="RecoveredLine" Visibility="Collapsed" Margin="14,0,14,8" TextWrapping="Wrap"
                        Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
@@ -363,8 +396,8 @@
                 <Button Click="Quit_Click" AutomationProperties.AutomationId="flyout.quit"
                         Style="{StaticResource MenuRow}" local:Localized.Content="Quit Claude Graft" />
             </StackPanel>
+            </StackPanel>
         </StackPanel>
         </Grid>
-    </Border>
     </Grid>
 </UserControl>

@@ -80,7 +80,7 @@ public partial class App : Application
         // Only a change of look redraws the windows; a redraw resets the backdrop, which flashes.
         var looks = updated.Theme != Settings.Theme || updated.Backdrop != Settings.Backdrop || updated.Palette != Settings.Palette;
         var chimeChanged = updated.Chime != Settings.Chime;
-        var layoutChanged = updated.FlyoutLayout != Settings.FlyoutLayout;
+        var layoutChanged = updated.FlyoutLayout != Settings.FlyoutLayout || updated.ShowConversations != Settings.ShowConversations;
         Settings = updated;
         updated.Save();
         if (chimeChanged) _ = Task.Run(SyncChimeHook);
@@ -105,6 +105,8 @@ public partial class App : Application
     private volatile bool _quitting;
     private TaskbarIcon? _tray;
     private TaskbarIcon? _conversationsTray;
+
+    public static bool ConversationsInFlyout => ConversationsPlacement.InFlyout(Settings.ShowConversations);
 
     private void UpdateConversationsTray()
     {
@@ -286,6 +288,7 @@ public partial class App : Application
         // to construct a window and its backdrop before anything appears.
         _flyout = new FlyoutWindow(ShowManager, Donate, Quit);
         SessionEnd.Watch(_flyout, Quit);
+        _flyout.Prewarm();
 
         // At sign-in a tray app comes up hidden by default — the notification-area
         // icon is the whole of it until asked for more. A launch a person starts

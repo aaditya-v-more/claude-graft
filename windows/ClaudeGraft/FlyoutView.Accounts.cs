@@ -12,16 +12,106 @@ public sealed partial class FlyoutView
     internal bool OpenForUsage { get; set; }
     public ObservableCollection<ShortcutRow> Listed { get; } = [];
 
-    private void Group_Click(object sender, RoutedEventArgs e)
+    private EventHandler<object>? _groupStep;
+
+    /// The pill slides, a picture of the old list fades out over the new one fading in, and the list's
+    /// height eases between the two. The window is already as tall as the taller grouping, so only the
+    /// panel's cut moves, as the body resizes.
+    private async void Group_Click(object sender, RoutedEventArgs e)
     {
-        App.Settings.UsageByAccount = ReferenceEquals(sender, ByAccount);
+        var byAccount = ReferenceEquals(sender, ByAccount);
+        if (byAccount == App.Settings.UsageByAccount && _groupStep is null) return;
+        App.Settings.UsageByAccount = byAccount;
         App.Settings.Save();
-        UpdateGroups();
-        LayoutChanged?.Invoke();
+        if (_groupStep is not null) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _groupStep;
+        _groupStep = null;
+        var pill = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Pill);
+        var list = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ProfileScroller);
+        var from = PillX();
+        var to = byAccount ? 0f : PillStride();
+        var swap = ++_groupSwap;
+
+        var before = ProfileScroller.ActualHeight;
+        var picture = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+        try { await picture.RenderAsync(ProfileScroller); } catch (ArgumentException) { picture = null; }
+        if (swap != _groupSwap) return;
+        OldList.Source = picture;
+        OldList.Width = ProfileScroller.ActualWidth;
+        OldList.Height = before;
+        OldList.Opacity = 1;
+
+        UpdateGroups(placePill: false);
+        ProfileScroller.Height = double.NaN;
+        // The new rows have no templates until a layout pass, and measured before one they come out short.
+        ProfileScroller.UpdateLayout();
+        ProfileScroller.Measure(new Windows.Foundation.Size(ProfileScroller.ActualWidth, double.PositiveInfinity));
+        var after = ProfileScroller.DesiredSize.Height;
+        // Should the measure on opening have come out short, the window grows here, once, not at the end.
+        var need = NaturalBodyHeight() + 2 * ShadowMargin;
+        var grow = need > Host.MinHeight + 0.5;
+        if (grow) Host.MinHeight = need;
+        ProfileScroller.Height = before;
+        if (grow) LayoutChanged?.Invoke();
+        list.Opacity = 0;
+
+        var started = DateTime.UtcNow;
+        _groupStep = (_, _) =>
+        {
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(200));
+            var eased = 1 - Math.Pow(1 - t, 3);
+            pill.Properties.InsertVector3("Translation", new System.Numerics.Vector3(from + (to - from) * (float)eased, 0, 0));
+            list.Opacity = (float)eased;
+            OldList.Opacity = 1 - eased;
+            var height = before + (after - before) * eased;
+            ProfileScroller.Height = height;
+            // The picture keeps the old list's height; cut to the list's moving height, or it draws over
+            // the section below.
+            OldList.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, OldList.Width, Math.Min(before, height)) };
+            if (t < 1) return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _groupStep;
+            _groupStep = null;
+            ProfileScroller.Height = double.NaN;
+            OldList.Source = null;
+            OldList.Clip = null;
+            // Always refit at the end, so a height measured wrong at the start cannot leave the window wrong.
+            LayoutChanged?.Invoke();
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _groupStep;
+    }
+    private int _groupSwap;
+
+    private void PlaceOnce(object? sender, object e)
+    {
+        if (ByClaude.ActualOffset.X <= 0) return;
+        GroupChoice.LayoutUpdated -= PlaceOnce;
+        PlacePill();
     }
 
-    private void UpdateGroups()
+    private float PillStride() => (float)(ByClaude.ActualOffset.X - ByAccount.ActualOffset.X);
+
+    private float PillX()
     {
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(Pill, true);
+        return Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Pill).Properties
+            .TryGetVector3("Translation", out var at) == Microsoft.UI.Composition.CompositionGetValueStatus.Succeeded ? at.X : 0;
+    }
+
+    private void PlacePill()
+    {
+        PillX();
+        var x = App.Settings.UsageByAccount ? 0f : PillStride();
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Pill).Properties
+            .InsertVector3("Translation", new System.Numerics.Vector3(x, 0, 0));
+    }
+
+    private void UpdateGroups(bool placePill = true)
+    {
+        if (placePill && _groupStep is null)
+        {
+            // Before its first layout the second half has no offset to slide to.
+            if (ByClaude.ActualOffset.X > 0) PlacePill();
+            else { GroupChoice.LayoutUpdated -= PlaceOnce; GroupChoice.LayoutUpdated += PlaceOnce; }
+        }
         var lending = UsageSharing.Load().Lenders;
         var shared = lending.Values.Any(list => list.Count > 0);
         var byAccount = App.Settings.UsageByAccount;

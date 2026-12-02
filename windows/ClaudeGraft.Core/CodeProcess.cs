@@ -12,12 +12,22 @@ public static class CodeProcess
     {
         var name = Path.GetFileName(path);
         if (!name.Equals("claude.exe", StringComparison.OrdinalIgnoreCase)) return Kind.Other;
-        var version = Path.GetDirectoryName(path);
-        var store = version is null ? null : Path.GetDirectoryName(version);
-        var desktopCode = Path.GetFileName(store)?.Equals("claude-code", StringComparison.OrdinalIgnoreCase) == true
-            && Path.GetFileName(version) is { Length: > 0 } folder && char.IsAsciiDigit(folder[0]);
-        return ClaudeProcesses.IsClaudeDesktop(path) || desktopCode
-            ? Kind.Desktop : Kind.Cli;
+        return ClaudeProcesses.IsClaudeDesktop(path) || InDesktopCodeStore(path) ? Kind.Desktop : Kind.Cli;
+    }
+
+    // Desktop keeps its Code binary at claude-code/<version>/claude.exe, and newer builds add a
+    // hash folder below the version; reading only the first layout filed those sessions as the CLI's.
+    private static bool InDesktopCodeStore(string path)
+    {
+        var folder = Path.GetDirectoryName(path);
+        for (var depth = 0; depth < 2 && folder is not null; depth++)
+        {
+            var parent = Path.GetDirectoryName(folder);
+            if (Path.GetFileName(parent)?.Equals("claude-code", StringComparison.OrdinalIgnoreCase) == true
+                && Path.GetFileName(folder) is { Length: > 0 } name && char.IsAsciiDigit(name[0])) return true;
+            folder = parent;
+        }
+        return false;
     }
 
     private static bool NodeCode(string? command)
