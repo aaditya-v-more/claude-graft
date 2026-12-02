@@ -127,6 +127,8 @@
   "By day": "По дням",
   "By Claude": "По профилям Claude",
   "By account": "По аккаунтам",
+  "Lists each account once": "Каждый аккаунт один раз",
+  "Lists each Claude with every account it draws on": "Каждый Claude со всеми аккаунтами, которыми он пользуется",
   "Analytics": "Аналитика",
   "All Time": "За всё время",
   "7 Days": "7 дней",

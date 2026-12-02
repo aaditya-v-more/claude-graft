@@ -150,7 +150,7 @@ public sealed partial class FlyoutView
             Listed.Clear();
             foreach (var row in visible) Listed.Add(row);
         }
-        for (var i = 0; i < Listed.Count; i++) Listed[i].ShowFlyoutRule(i < Listed.Count - 1);
+        for (var i = 0; i < Listed.Count; i++) Listed[i].ShowFlyoutRule(false);
         var alone = saved.Where(a => represented.Add(keys[a.Id])).Select(a => Describe(a.Id)).ToList();
         ExtraAccounts.ItemsSource = alone;
         if (alone.Count > 0)
