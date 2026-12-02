@@ -171,11 +171,13 @@ public static class UsageMonitor
     public static UsageEntry? Peek(string profile)
     {
         if (Staging.For(profile)?.Usage is { } staged) return staged;
-        UsageApi.Reading? reading;
-        lock (Lock) reading = State(profile).LastLive;
-        if (reading is null) return null;
-        var (refusal, liveAt) = Standing(profile);
-        return LiveEntry(reading, liveAt, refusal, null);
+        lock (Lock)
+        {
+            var state = State(profile);
+            if (state.LastLive is not { } reading) return null;
+            var (refusal, liveAt) = Standing(profile);
+            return LiveEntry(reading, liveAt, refusal, state.Organization);
+        }
     }
 
     private static (UsageRefusal? refusal, DateTimeOffset liveAt) Standing(string profile)

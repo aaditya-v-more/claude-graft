@@ -1,40 +1,15 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace ClaudeGraft.Core;
 
-/// <summary>
-/// Keeps an opted-in account's five-hour window open without a press. This is the
-/// one place the app starts a session that a person did not ask for, and the rest
-/// of the app leans hard the other way — the button is the only other caller, and
-/// the Mac build forbids a session on a timer outright — so it is drawn as narrow
-/// as it can be, and pinned as the sole automated caller by StartCallerAuditTests.
-///
-/// It fires for a profile only when its owner turned this on, only when a *live*
-/// reading says no window is open, and never twice inside the cooldown. That last
-/// guard is the one that matters most: SessionStarter has never been proven to
-/// open a window, and a start that quietly opens nothing leaves the window reading
-/// closed for ever — so without the cooldown a broken start would re-fire on every
-/// sweep, once for every account, for as long as the app ran.
-///
-/// So the cooldown is written to disk before the attempt, not held in memory. This
-/// app has a startup crash to its name, and an in-memory cooldown would be empty on
-/// every relaunch — a crash-loop, with the sweep firing seconds after each launch,
-/// is exactly the "over and over" the rule exists to stop, and only a cooldown that
-/// outlives the process holds it off.
-///
-/// Where the button stays enabled on an uncertain reading — greying out the one
-/// useful action on a guess is worse than leaving it — the background does the
-/// opposite: a reading that is missing, off disk, or refused says nothing about
-/// whether a window is open, and starting a session on that guess is worse than
-/// waiting for a reading that can answer. Uncertainty here is silence.
-/// </summary>
 public static class AutoStarter
 {
-    /// Long enough that a start which opened nothing is not retried in a tight
-    /// loop, short enough that a genuinely closed window is picked up the same
-    /// hour. A start that works opens a five-hour window, so the cooldown is spent
-    /// only on the failing case it exists for.
     public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan UnknownGrace = TimeSpan.FromMinutes(2);
+    private static readonly Dictionary<string, DateTimeOffset> UnknownSince = new();
+    private static readonly ConcurrentDictionary<string, string> Problems = new();
+    private static int _sweeping;
 
     /// Whether a background start should go out for one profile now. Pure, so the
     /// rule can be checked without a network or a clock.
@@ -45,7 +20,7 @@ public static class AutoStarter
         // Only a live reading is trusted to say a window is open — the same rule
         // the row's button gates on, and the reason disk and refusals are treated
         // as "unknown" rather than "closed".
-        if (reading is not { IsLive: true, Usage: { } usage }) return false;
+        if (reading is not { IsLive: true, Refusal: null, Usage: { } usage }) return false;
         // No five-hour limit, no window for a session to open.
         if (usage.FiveHour is null) return false;
         if (usage.Week >= 100 && (usage.WeekReset ?? DateTimeOffset.MaxValue) > now) return false;
@@ -53,91 +28,165 @@ public static class AutoStarter
         return usage.FiveHour == 0 || now - usage.Sampled >= TimeSpan.FromHours(5);
     }
 
-    private static int _sweeping;
+    public static string? Problem(string id) => Problems.GetValueOrDefault(id);
 
-    /// Runs one pass over the profiles their owners asked to keep warm, starting a
-    /// session on each one whose window is confirmed closed. The caller hands in
-    /// only the opted-in profiles, so this decides the window and the cooldown and
-    /// nothing about who opted in.
-    public static async Task SweepAsync(IEnumerable<string> profiles)
+    public static Task SweepAsync(IEnumerable<string> profiles) =>
+        SweepAsync(() => profiles.Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(p => p, _ => true), null);
+
+    public static Task SweepAsync(Func<IReadOnlyDictionary<string, bool>> profiles, SharedUsage.Result? sharing) =>
+        SweepAsync(profiles, sharing, TimeProvider.System, SessionStarter.StartAsync);
+
+    internal static async Task SweepAsync(Func<IReadOnlyDictionary<string, bool>> currentProfiles, SharedUsage.Result? sharing,
+        TimeProvider clock, Func<PoolAccount, Task<string?>> startAccount)
     {
-        // A pass that runs long — a profile timing out on the network — must not
-        // have the next tick start a second one over the top of it: two passes
-        // could both read the same window closed and both fire before either wrote
-        // the cooldown down.
         if (Interlocked.Exchange(ref _sweeping, 1) == 1) return;
         try
         {
-            foreach (var profile in profiles)
+            var profiles = currentProfiles();
+            var accounts = PoolAccounts.Load().ToDictionary(a => a.Id);
+            var enabled = profiles.Where(p => p.Value).Select(p => p.Key)
+                .Concat(accounts.Values.Where(a => a.KeepWarm).Select(a => a.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in UnknownSince.Keys.Where(id => !enabled.Contains(id)).ToList()) UnknownSince.Remove(id);
+            foreach (var id in Problems.Keys.Where(id => !enabled.Contains(id))) Problems.TryRemove(id, out _);
+            if (enabled.Count == 0) return;
+
+            var identities = profiles.Keys.ToDictionary(p => p, Allowance.ForProfile);
+            foreach (var a in accounts.Values) identities[a.Id] = Allowance.For(a.AccountUuid, a.OrganizationUuid);
+            var allowances = Allowance.Keys(identities);
+            foreach (var group in allowances.GroupBy(p => p.Value))
             {
+                var aliases = group.Select(p => p.Key).ToList();
+                if (!aliases.Any(enabled.Contains)) continue;
+                var cooldownKeys = aliases.Select(StateKey).ToList();
+                if (identities[aliases[0]] != null) cooldownKeys.Add("allowance:" + group.Key);
                 try
                 {
-                    // A cheap pre-check off disk, so a profile still in its cooldown
-                    // does not even cost a usage read.
-                    var now = DateTimeOffset.UtcNow;
-                    if (now < CooldownUntil(profile)) continue;
-                    if (SessionSchedule.For(profile) is { } schedule && !schedule.Due(now, TimeZoneInfo.Local)) continue;
-
-                    var reading = await UsageMonitor.ReadAsync(profile).ConfigureAwait(false);
-                    if (!ShouldStart(true, reading, DateTimeOffset.UtcNow, CooldownUntil(profile))) continue;
-
-                    ArmCooldown(profile);
-
-                    var problem = await SessionStarter.StartAsync(profile).ConfigureAwait(false);
-                    if (problem == null) ArmCooldown(profile, TimeSpan.FromHours(5));
-                    else if (problem == SessionStarter.Describe(401, null)) ArmCooldown(profile, TimeSpan.FromHours(1));
-                    // The window this may have opened is what the stored reading
-                    // predates, so the next read is made to refetch rather than
-                    // trust it.
-                    UsageMonitor.Invalidate(profile);
-                    Diagnostics.Note("autostart.attempt", new Dictionary<string, object?>
+                    var now = clock.GetUtcNow();
+                    if (Cooling(cooldownKeys, now)) continue;
+                    var limits = sharing?.Status?.Members.Where(m => aliases.Contains(m.Id)).Select(m => m.Limits)
+                        .OfType<PoolLimits>().MaxBy(l => l.Observed);
+                    if (limits?.RefusedUntil > now) continue;
+                    foreach (var target in aliases.Where(enabled.Contains))
                     {
-                        ["profile"] = profile,
-                        ["result"] = problem ?? "window opened",
-                    });
+                        var account = accounts.GetValueOrDefault(target);
+                        if (account != null)
+                        {
+                            var readings = aliases.Where(profiles.ContainsKey).Select(p => UsageMonitor.Peek(p))
+                                .Where(e => e?.IsLive == true && e.Usage?.Organization != null
+                                    && string.Equals(e.Usage.Organization, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase));
+                            if (!AccountDue(account, sharing, AccountReading(limits, readings), now)) continue;
+                        }
+                        else
+                        {
+                            if (SessionSchedule.For(target)?.Due(now, TimeZoneInfo.Local) == false) continue;
+                            var reading = await UsageMonitor.ReadAsync(target).ConfigureAwait(false);
+                            now = clock.GetUtcNow();
+                            if (!ShouldStart(currentProfiles().GetValueOrDefault(target) && reading.IsLive && reading.Refusal == null,
+                                    AccountReading(limits, [reading]), now, default)
+                                || SessionSchedule.For(target)?.Due(now, TimeZoneInfo.Local) == false) continue;
+                        }
+
+                        // Reserve the whole allowance before sending. A crash or another alias must not start it twice.
+                        Hold(cooldownKeys, now, Cooldown);
+                        var problem = account == null ? await SessionStarter.StartAsync(target).ConfigureAwait(false)
+                            : await startAccount(account).ConfigureAwait(false);
+                        if (account == null) UsageMonitor.Invalidate(target);
+                        if (problem == null) Problems.TryRemove(target, out _);
+                        else Problems[target] = problem;
+                        Hold(cooldownKeys, clock.GetUtcNow(), RetryAfter(problem, account));
+                        Diagnostics.Note("autostart.attempt", new Dictionary<string, object?> { ["target"] = target, ["result"] = problem ?? "window opened" });
+                        break;
+                    }
                 }
                 catch (Exception e)
                 {
-                    Diagnostics.Note("autostart.failed", new Dictionary<string, object?>
-                    {
-                        ["profile"] = profile,
-                        ["error"] = e.GetType().Name + ": " + e.Message,
-                    });
+                    Diagnostics.Note("autostart.failed", new Dictionary<string, object?> { ["error"] = e.GetType().Name });
                 }
             }
         }
-        finally { Interlocked.Exchange(ref _sweeping, 0); }
+        finally { Volatile.Write(ref _sweeping, 0); }
     }
 
-    // MARK: - The cooldown, kept on disk
-
-    /// Beside the rest of this app's state. A profile-keyed map of when each one's
-    /// cooldown lifts — the whole guard against a crash-loop re-firing, so it has
-    /// to be the filesystem and not a static.
-    public static string StatePath => Path.Combine(GraftPaths.OwnData, "autostart-cooldowns.json");
-
-    private static readonly object Lock = new();
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = false };
-
-    /// When this profile's cooldown lifts, read fresh from disk so a restart does
-    /// not forget it; the epoch when it has never been tried.
-    public static DateTimeOffset CooldownUntil(string profile)
+    private static TimeSpan RetryAfter(string? problem, PoolAccount? account)
     {
-        var key = Path.GetFullPath(profile);
-        lock (Lock) return Load().TryGetValue(key, out var until) ? until : default;
+        if (problem == null) return TimeSpan.FromHours(5);
+        if (problem == AccountSession.RenewLogin || problem == SessionStarter.Describe(401, null)) return TimeSpan.FromHours(1);
+        return account == null ? Cooldown : TimeSpan.FromMinutes(15);
     }
 
-    /// Holds this profile off for the cooldown and writes it down at once, before
-    /// the attempt, so a start that opens nothing — or a crash mid-start — still
-    /// counts against the next pass rather than being retried immediately.
-    public static void ArmCooldown(string profile, TimeSpan? duration = null)
+    private static UsageEntry? AccountReading(PoolLimits? limits, IEnumerable<UsageEntry?> readings)
     {
-        var key = Path.GetFullPath(profile);
-        lock (Lock)
+        var newest = readings.MaxBy(e => e?.UpdatedAt);
+        if (limits == null || newest?.UpdatedAt > limits.Observed
+            || limits.HasFiveHour == null && limits.FiveHour == 0 && limits.FiveHourReset == null && limits.Week < 1) return newest;
+        return new UsageEntry
         {
-            var map = Load();
-            map[key] = DateTimeOffset.UtcNow + (duration ?? Cooldown);
-            Save(map);
+            IsLive = true, UpdatedAt = limits.Observed,
+            Usage = new Usage
+            {
+                FiveHour = limits.HasFiveHour == false ? null : (int)Math.Round(limits.FiveHour * 100),
+                Week = (int)Math.Round(limits.Week * 100), Sampled = limits.Observed,
+                FiveHourReset = limits.FiveHourReset, WeekReset = limits.WeekReset,
+            },
+        };
+    }
+
+    private static bool AccountDue(PoolAccount account, SharedUsage.Result? sharing, UsageEntry? reading, DateTimeOffset now)
+    {
+        var id = account.Id;
+        if (account.Expires <= now.AddMinutes(2) || !account.Scopes.Contains(ClaudeCredentials.InferenceScope)
+            || sharing?.Lending.GetValueOrDefault(id) is SharedUsage.Lending.Expired or SharedUsage.Lending.Unreadable
+            || sharing?.Status?.Members.FirstOrDefault(m => m.Id == id)?.TokenRefused == true)
+        {
+            UnknownSince.Remove(id);
+            Problems[id] = AccountSession.RenewLogin;
+            return false;
+        }
+        if (reading == null)
+        {
+            // Allow time for the relay's figures to arrive before the first start on an inference-only login.
+            UnknownSince.TryAdd(id, now);
+            if (now - UnknownSince[id] < UnknownGrace) return false;
+        }
+        else
+        {
+            UnknownSince.Remove(id);
+            if (!ShouldStart(true, reading, now, default)) return false;
+        }
+        return account.Schedule?.Due(now, TimeZoneInfo.Local) != false;
+    }
+
+    public static string StatePath => Path.Combine(GraftPaths.OwnData, "autostart-cooldowns.json");
+    private static readonly object Gate = new();
+
+    private static string StateKey(string target) => PoolAccount.IsAccount(target) ? target : Path.GetFullPath(target);
+
+    public static DateTimeOffset CooldownUntil(string target)
+    {
+        lock (Gate) return Load().GetValueOrDefault(StateKey(target));
+    }
+
+    public static void ArmCooldown(string target, TimeSpan? duration = null) =>
+        Hold([StateKey(target)], DateTimeOffset.UtcNow, duration ?? Cooldown);
+
+    private static bool Cooling(List<string> keys, DateTimeOffset now)
+    {
+        lock (Gate)
+        {
+            var saved = Load();
+            return keys.Any(k => saved.GetValueOrDefault(k) > now);
+        }
+    }
+
+    private static void Hold(List<string> keys, DateTimeOffset now, TimeSpan duration)
+    {
+        lock (Gate)
+        {
+            var saved = Load();
+            foreach (var expired in saved.Where(p => p.Value <= now).ToList()) saved.Remove(expired.Key);
+            foreach (var key in keys) saved[key] = now + duration;
+            Directory.CreateDirectory(GraftPaths.OwnData);
+            AtomicWrite.Bytes(StatePath, JsonSerializer.SerializeToUtf8Bytes(saved));
         }
     }
 
@@ -145,23 +194,10 @@ public static class AutoStarter
     {
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(
-                File.ReadAllBytes(StatePath), Options) ?? new();
+            var saved = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllBytes(StatePath)) ?? throw new JsonException();
+            return new(saved, StringComparer.OrdinalIgnoreCase);
         }
-        catch { return new(); }
-    }
-
-    private static void Save(Dictionary<string, DateTimeOffset> map)
-    {
-        // A lapsed cooldown reads the same as one never set, so it is dropped
-        // rather than left to grow the file for a profile that may be long gone.
-        var now = DateTimeOffset.UtcNow;
-        var live = map.Where(e => e.Value > now).ToDictionary(e => e.Key, e => e.Value);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-            AtomicWrite.Bytes(StatePath, JsonSerializer.SerializeToUtf8Bytes(live, Options));
-        }
-        catch { }
+        catch (FileNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
+        catch (DirectoryNotFoundException) { return new(StringComparer.OrdinalIgnoreCase); }
     }
 }

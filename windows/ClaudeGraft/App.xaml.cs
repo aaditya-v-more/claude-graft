@@ -376,7 +376,7 @@ public partial class App : Application
             var claudes = new List<(string, string, string)> { (UsageSharing.MainKey, "Claude", GraftPaths.DefaultProfile) };
             claudes.AddRange(Store.Shortcuts.ToList().Select(s => (s.Id.ToString(), s.Name, s.ProfileDir)));
             SharingResult = Sharing.Pass(claudes, profile => UsageMonitor.Peek(profile) is { Usage: { } u, UpdatedAt: { } at }
-                ? PoolLimits.FromPercent(u.FiveHour, u.FiveHourReset, u.Week, u.WeekReset, at) : null,
+                ? PoolLimits.FromUsage(u, at) : null,
                 ClaudeProcesses.IsRunning);
             ChatOnScreen.RefreshTranscriptTitles(SharingResult.Status?.Sessions ?? []);
             if (SharingResult.Problem is string problem && problem != _lastSharingProblem)
@@ -672,7 +672,7 @@ public partial class App : Application
 
     private async Task SweepWarmProfiles()
     {
-        try { await AutoStarter.SweepAsync(WarmProfiles()); }
+        try { await AutoStarter.SweepAsync(WarmProfiles, SharingResult); }
         catch (Exception e) { Record("autostart.sweep", e); }
     }
 
@@ -680,13 +680,13 @@ public partial class App : Application
     /// when its box is ticked, and each grafted shortcut carrying the flag. Read
     /// off the list already in memory rather than reloaded, so a sweep on the
     /// threadpool thread does not reassign the collection the windows are drawing.
-    private static IEnumerable<string> WarmProfiles()
+    private static IReadOnlyDictionary<string, bool> WarmProfiles()
     {
-        var profiles = new List<string>();
-        if (Settings.KeepMainWarm) profiles.Add(GraftPaths.DefaultProfile);
+        var profiles = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [GraftPaths.DefaultProfile] = Settings.KeepMainWarm };
         // Snapshot first: this runs on the threadpool while the windows may be
         // editing the list, and enumerating one mid-change throws.
-        profiles.AddRange(Store.Shortcuts.ToList().Where(s => s.KeepWarm).Select(s => s.ProfileDir));
+        foreach (var shortcut in Store.Shortcuts.ToList())
+            profiles[shortcut.ProfileDir] = shortcut.KeepWarm || profiles.GetValueOrDefault(shortcut.ProfileDir);
         return profiles;
     }
 
