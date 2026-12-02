@@ -202,7 +202,8 @@ public sealed partial class MainWindow : Window
         var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
         if (PaneExpansion > 0)
             content -= Headers.Sum(h => h.ActualHeight + h.Margin.Top + h.Margin.Bottom);
-        return Math.Max(0, list.ViewportHeight - content);
+        // A pixel's overshoot makes the list scrollable, and its scroll bar then shows at the rail.
+        return Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
     }
 
     private void DropGraftItems(double share)
@@ -225,7 +226,7 @@ public sealed partial class MainWindow : Window
         if (_graftShare == 0 || MenuScroller is not { } list) return;
         Sections.UpdateLayout();
         var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
-        _graftGap = Math.Max(0, list.ViewportHeight - content);
+        _graftGap = Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
         DropGraftItems(1);
     }
 
