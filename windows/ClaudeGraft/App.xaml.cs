@@ -84,6 +84,7 @@ public partial class App : Application
         if (chimeChanged) _ = Task.Run(SyncChimeHook);
         if (looks) LooksChanged();
         (Current as App)?.ShowTray();
+        (Current as App)?.UpdateConversationsTray();
     }
 
     private static void SyncChimeHook()
@@ -97,6 +98,29 @@ public partial class App : Application
 
     private volatile bool _quitting;
     private TaskbarIcon? _tray;
+    private TaskbarIcon? _conversationsTray;
+
+    private void UpdateConversationsTray()
+    {
+        if (_quitting) return;
+        if (!Settings.ShowConversations || !UsageSharing.Load().Lenders.Values.Any(lenders => lenders.Count > 0))
+        {
+            _conversationsTray?.Dispose();
+            _conversationsTray = null;
+            return;
+        }
+        if (_conversationsTray is not null) return;
+        _conversationsTray = new TaskbarIcon
+        {
+            Id = new Guid("a57ef31b-ad1a-4ca2-891c-f94dbbf8b31a"),
+            CustomName = "Claude Graft Conversations",
+            ToolTipText = L10n.Text("Conversations"),
+            IconSource = new BitmapImage(new Uri("ms-appx:///Assets/Conversations.ico")),
+            NoLeftClickDelay = true,
+            LeftClickCommand = new RelayCommand(() => ToggleFlyout(null, conversations: true)),
+        };
+        _conversationsTray.ForceCreate();
+    }
     private MainWindow? _window;
     private FlyoutWindow? _flyout;
     private Timer? _warmTimer;
@@ -237,6 +261,8 @@ public partial class App : Application
         ChatOnScreen.Changed += ShowTray;
         WindowIdentity.WindowsChanged += ShowTray;
         SharingChanged += ShowTray;
+        SharingChanged += UpdateConversationsTray;
+        UpdateConversationsTray();
         ChatOnScreen.Start(_ui);
         Chime.Start(_ui);
         // An update can move the launcher the entry names; it is put right at every start.
@@ -304,7 +330,11 @@ public partial class App : Application
         if (key == UsageSharing.MainKey) return "Claude";
         if (key == UsageSharing.CliKey) return L10n.Text("Claude Code CLI");
         if (key == UsageSharing.PiKey) return L10n.Text("Pi");
-        if (PoolAccount.IsAccount(key)) return PoolAccounts.Load().FirstOrDefault(a => a.Id == key)?.Name ?? L10n.Text("Signed-in account");
+        if (PoolAccount.IsAccount(key))
+        {
+            var accounts = PoolAccounts.Load();
+            return accounts.FirstOrDefault(a => a.Id == key)?.Title(accounts) ?? L10n.Text("Signed-in account");
+        }
         return Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.Name ?? key;
     }
     private int _sharingBusy;
@@ -329,6 +359,7 @@ public partial class App : Application
                 if (SharingResult is not null)
                 {
                     SharingResult = null;
+                    ChatOnScreen.RefreshTranscriptTitles([]);
                     _ui?.TryEnqueue(() => SharingChanged?.Invoke());
                 }
                 return;
@@ -654,7 +685,7 @@ public partial class App : Application
 
     /// <paramref name="from"/>: the centre of what was clicked on the taskbar, for a
     /// flyout to stand over; the tray icon's own click leaves it in the corner.
-    private void ToggleFlyout(Windows.Graphics.PointInt32? from)
+    private void ToggleFlyout(Windows.Graphics.PointInt32? from, bool conversations = false)
     {
         // Read on this thread, the click's own, before hopping to the UI thread:
         // the pointer is on the icon now and will have moved by the time the
@@ -667,7 +698,7 @@ public partial class App : Application
         OnUi(() =>
         {
             _flyout ??= new FlyoutWindow(ShowManager, Donate, Quit);
-            _flyout.Toggle(anchor, priorForeground, centred: from is not null);
+            _flyout.Toggle(anchor, priorForeground, centred: from is not null, conversations: conversations);
             _quitWatch?.Request();
         });
     }
@@ -803,7 +834,9 @@ public partial class App : Application
             window.AppWindow.Hide();
             await Task.Delay(300);
         }
+        _conversationsTray?.Dispose();
         _tray?.Dispose();
+        ChatOnScreen.StopWatchingTitles();
         WindowIdentity.Stop();
         FrontClaude.Stop();
         _sharingTimer?.Dispose();

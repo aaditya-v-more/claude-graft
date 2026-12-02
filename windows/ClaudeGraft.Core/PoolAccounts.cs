@@ -27,6 +27,9 @@ public sealed record PoolAccount
     public string? IconPreset { get; init; }
 
     public string Name => Email ?? OrganizationName ?? L10n.Text("Signed-in account");
+    public string Title(IEnumerable<PoolAccount> others) =>
+        Email is not null && others.Any(a => a.Id != Id && string.Equals(a.Email, Email, StringComparison.OrdinalIgnoreCase))
+            ? Name + " · " + (OrganizationName ?? OrganizationUuid ?? Id) : Name;
     public static bool IsAccount(string key) => key.StartsWith(Prefix, StringComparison.Ordinal);
 }
 
@@ -70,13 +73,26 @@ public static class PoolAccounts
     public static PoolAccount Add(PoolAccount account)
     {
         var accounts = Load();
-        var index = account.AccountUuid is null ? -1 : accounts.FindIndex(a => a.AccountUuid == account.AccountUuid
-            && (a.OrganizationUuid is null || account.OrganizationUuid is null || a.OrganizationUuid == account.OrganizationUuid));
-        var stored = index >= 0 ? account with { Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset } : account;
+        var index = Existing(accounts, account);
+        var stored = index >= 0 ? account with
+        {
+            Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset,
+            OrganizationUuid = account.OrganizationUuid ?? accounts[index].OrganizationUuid,
+            OrganizationName = account.OrganizationName ?? accounts[index].OrganizationName,
+        } : accounts.Any(a => a.Id == account.Id) ? account with { Id = PoolAccount.Prefix + Guid.NewGuid() } : account;
         if (index >= 0) accounts[index] = stored;
         else accounts.Add(stored);
         Save(accounts);
         return stored;
+    }
+
+    internal static int Existing(List<PoolAccount> accounts, PoolAccount account)
+    {
+        if (Allowance.For(account.AccountUuid, account.OrganizationUuid) is not { } identity) return -1;
+        var matching = accounts.FindAll(a => identity.Matches(Allowance.For(a.AccountUuid, a.OrganizationUuid)));
+        var exact = matching.FirstOrDefault(a => string.Equals(a.OrganizationUuid, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase));
+        var previous = exact ?? (matching.Count == 1 ? matching[0] : null);
+        return previous is null ? -1 : accounts.IndexOf(previous);
     }
 
     /// An account nobody draws on any more is forgotten with its login.

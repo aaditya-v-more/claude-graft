@@ -78,6 +78,7 @@ public sealed partial class SettingsPage : Page
             TaskbarBadges = BadgesSwitch.IsOn,
             Chime = ChimeSwitch.IsOn,
             // Set elsewhere, but a save must not drop them.
+            UsageByAccount = current.UsageByAccount,
             KeepMainWarm = current.KeepMainWarm,
             SharingExplained = current.SharingExplained,
             DictationEnabled = current.DictationEnabled,

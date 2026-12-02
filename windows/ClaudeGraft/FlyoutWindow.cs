@@ -101,12 +101,16 @@ public sealed class FlyoutWindow : Window
 
     private bool _centred, _pendingCentred;
 
-    public void Toggle(PointInt32 anchor, nint priorForeground, bool centred = false)
+    private bool _conversations;
+    public void Toggle(PointInt32 anchor, nint priorForeground, bool centred = false, bool conversations = false)
     {
         if (_stopping) return;
         _pendingCentred = centred;
-        if (_shown) Hide();
-        else Show(anchor, priorForeground);
+        if (_shown && _conversations == conversations) { Hide(); return; }
+        _conversations = conversations;
+        _view.OpenForUsage = !conversations;
+        _view.SetConversationView(conversations);
+        Show(anchor, priorForeground);
     }
 
     private void Show(PointInt32 anchor, nint priorForeground)
@@ -118,7 +122,7 @@ public sealed class FlyoutWindow : Window
         // Whatever held focus before is handed it back on dismiss. Captured at the
         // click, before the shell could take it.
         _priorForeground = priorForeground;
-        _view.Reload();
+        if (!_conversations) _view.Reload();
         Refit();   // sets _rect and puts the window at its resting corner
 
         // The whole flyout slides in from behind the taskbar, the way
@@ -172,6 +176,7 @@ public sealed class FlyoutWindow : Window
         SlideWindow(PointZero, full, 250, easeIn: true, onDone: () =>
         {
             _shown = false;
+            _view.OpenForUsage = false;
             _hiding = false;
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             // Order matters. First push the window right off every screen, so it is

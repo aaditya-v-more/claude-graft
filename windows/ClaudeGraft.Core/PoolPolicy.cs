@@ -35,6 +35,7 @@ public sealed record PoolMember
 
 public sealed record PoolConfiguration
 {
+    public IReadOnlyDictionary<string, ConversationHolder>? Holders { get; init; }
     public bool Enabled { get; init; }
     public IReadOnlyList<string>? Order { get; init; }
     public IReadOnlyList<PoolMember> Members { get; init; } = [];
@@ -54,6 +55,7 @@ public sealed record PoolRouting(DateTimeOffset At, string From, string ServedBy
 /// A conversation the relay has carried, by Claude Code's session id.
 public sealed record PoolSession
 {
+    public ConversationHolder? Holder { get; init; }
     public required string Id { get; init; }
     public required string From { get; init; }
     public string? ServedBy { get; init; }

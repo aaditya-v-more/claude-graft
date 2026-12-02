@@ -402,7 +402,7 @@ public sealed partial class MainPage : Page
         var accounts = PoolAccounts.Load();
         try
         {
-            if (PoolAccounts.Colour(accounts, App.Store.Shortcuts.Select(s => s.IconPreset).ToList(), a => ClaudeColour(a.AccountUuid)))
+            if (PoolAccounts.Colour(accounts, App.Store.Shortcuts.Select(s => s.IconPreset).ToList(), ClaudeColour))
                 PoolAccounts.Save(accounts);
         }
         catch (IOException) { }
@@ -412,12 +412,13 @@ public sealed partial class MainPage : Page
             var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
             row.SetSharing(SharingText.Label(lenders, NameOf),
                 SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem));
-            var own = Graft.Account(row.ProfileDir);
+            var own = Allowance.ForProfile(row.ProfileDir);
             row.SetLenders(lenders.Select((key, index) =>
             {
                 var profile = ProfileOf(key);
-                var same = own is not null && (profile is not null ? Graft.Account(profile) == own
-                    : PoolAccounts.Load().FirstOrDefault(a => a.Id == key)?.AccountUuid == own);
+                var account = accounts.FirstOrDefault(a => a.Id == key);
+                var same = own?.Matches(profile is not null ? Allowance.ForProfile(profile)
+                    : Allowance.For(account?.AccountUuid, account?.OrganizationUuid)) == true;
                 var state = SharingText.Condition(key, result, same, DateTimeOffset.UtcNow);
                 return new LenderLine
                 {
@@ -440,19 +441,19 @@ public sealed partial class MainPage : Page
         if (key == UsageSharing.MainKey) return IconPreset.Original;
         if (App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key) is { } shortcut) return shortcut.IconPreset;
         var account = accounts.FirstOrDefault(a => a.Id == key);
-        return ClaudeColour(account?.AccountUuid) ?? account?.IconPreset ?? "graphite";
+        return ClaudeColour(account) ?? account?.IconPreset ?? "graphite";
     }
 
-    private static string? ClaudeColour(string? accountUuid)
+    private static string? ClaudeColour(PoolAccount? account)
     {
-        if (accountUuid is null) return null;
-        if (Graft.Account(GraftPaths.DefaultProfile) == accountUuid) return IconPreset.Original;
-        return App.Store.Shortcuts.FirstOrDefault(s => Graft.Account(s.ProfileDir) == accountUuid)?.IconPreset;
+        if (Allowance.For(account?.AccountUuid, account?.OrganizationUuid) is not { } identity) return null;
+        if (identity.Matches(Allowance.ForProfile(GraftPaths.DefaultProfile))) return IconPreset.Original;
+        return App.Store.Shortcuts.FirstOrDefault(s => identity.Matches(Allowance.ForProfile(s.ProfileDir)))?.IconPreset;
     }
 
     private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.ImageSource?> PresetIcons = [];
 
-    private static Microsoft.UI.Xaml.Media.ImageSource? PresetIcon(string preset) =>
+    internal static Microsoft.UI.Xaml.Media.ImageSource? PresetIcon(string preset) =>
         PresetIcons.TryGetValue(preset, out var known) ? known
             : PresetIcons[preset] = ShortcutIcons.Preview(preset) is { } file
                 ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(file)) : null;
@@ -481,12 +482,12 @@ public sealed partial class MainPage : Page
         menu.Items.Clear();
         var sharing = UsageSharing.Load();
         var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
-        var own = Graft.Account(row.ProfileDir);
+        var own = Allowance.ForProfile(row.ProfileDir);
         foreach (var (key, name) in SharingClaudes().Where(c => c.Key != row.SharingKey))
         {
             var profile = key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
                 : App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.ProfileDir;
-            var same = own is not null && profile is not null && Graft.Account(profile) == own;
+            var same = profile is not null && own?.Matches(Allowance.ForProfile(profile)) == true;
             var condition = lenders.Contains(key) || same
                 ? SharingText.Condition(key, App.SharingResult, same, DateTimeOffset.UtcNow) : "";
             var item = new ToggleMenuFlyoutItem
@@ -500,26 +501,28 @@ public sealed partial class MainPage : Page
             item.Click += SharingLender_Click;
             menu.Items.Add(item);
         }
-        foreach (var account in PoolAccounts.Load())
+        var accounts = PoolAccounts.Load();
+        foreach (var account in accounts)
         {
-            var same = own is not null && account.AccountUuid == own;
+            var same = own?.Matches(Allowance.For(account.AccountUuid, account.OrganizationUuid)) == true;
+            var name = account.Title(accounts);
             var on = lenders.Contains(account.Id);
             var condition = on || same ? SharingText.Condition(account.Id, App.SharingResult, same, DateTimeOffset.UtcNow) : "";
             var item = new ToggleMenuFlyoutItem
             {
-                Text = condition.Length == 0 ? account.Name : $"{account.Name} · {condition}",
+                Text = condition.Length == 0 ? name : $"{name} · {condition}",
                 IsChecked = on,
                 Tag = (row, account.Id),
             };
             AutomationProperties.SetAutomationId(item, Spoken.Id("manager", row.Key, "sharing.account"));
-            AutomationProperties.SetName(item, L10n.Format("Draw on {0}", account.Name));
+            AutomationProperties.SetName(item, L10n.Format("Draw on {0}", name));
             item.Click += SharingLender_Click;
             menu.Items.Add(item);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
         var signIn = new MenuFlyoutItem { Text = L10n.Text("Sign in to another account…") };
         AutomationProperties.SetAutomationId(signIn, Spoken.Id("manager", row.Key, "sharing.signIn"));
-        signIn.Click += async (_, _) => await SignInToLend(row.SharingKey, Graft.Account(row.ProfileDir));
+        signIn.Click += async (_, _) => await SignInToLend(row.SharingKey, own?.Account, own?.Organization);
         menu.Items.Add(signIn);
         var about = new MenuFlyoutItem { Text = L10n.Text("About shared usage…") };
         AutomationProperties.SetAutomationId(about, Spoken.Id("manager", row.Key, "sharing.about"));

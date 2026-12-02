@@ -24,6 +24,7 @@ public sealed class PoolState
     {
         public required string From;
         public string? ServedBy;
+        public ConversationHolder? Holder;
         public DateTimeOffset LastAt;
         public int Requests;
         public string? Model;
@@ -198,10 +199,17 @@ public sealed class PoolState
                     prefer.Add(id);
                 // Reasoning outlives the cache, so a bound conversation stays
                 // until its account has no room, then stays wherever it went.
-                var previous = held?.ServedBy ?? parents?.Select(id => _conversations.GetValueOrDefault(id)?.ServedBy).FirstOrDefault(id => id != null);
+                string? Previous(string id)
+                {
+                    var saved = _conversations.GetValueOrDefault(id)?.Holder ?? configuration.Holders?.GetValueOrDefault(id);
+                    return saved?.Sender == own && candidates.Any(c => c.Id == saved.Member && c.AccountKey == saved.Account)
+                        ? saved.Member : null;
+                }
+                var existing = Previous(session);
+                var previous = existing ?? parents?.Select(Previous).FirstOrDefault(id => id != null);
                 if (_next.Count > 0 || _claimed.Count > 0) ExpireChoices(now);
                 if (_claimed.TryGetValue(session, out var claim) && claim.Sender == own) prefer.Add(claim.Account);
-                else if (held == null && begins && !bound && parents is not { Count: > 0 } && configuration.Assignments?.ContainsKey(session) != true
+                else if (held == null && existing == null && begins && !bound && parents is not { Count: > 0 } && configuration.Assignments?.ContainsKey(session) != true
                     && _next.TryGetValue(own, out var next) && next.Until > now && Counted(next.Account) is string chosenNext)
                 {
                     _next.Remove(own);
@@ -277,6 +285,7 @@ public sealed class PoolState
                     if (status is >= 200 and < 300)
                     {
                         held.ServedBy = member;
+                        held.Holder = new(own, member, AccountKey(member), now);
                         held.CacheLifetime = cacheLifetime;
                         held.Threaded |= threaded;
                     }
@@ -321,6 +330,7 @@ public sealed class PoolState
                     Id = c.Key,
                     From = c.Value.From,
                     ServedBy = c.Value.ServedBy,
+                    Holder = c.Value.Holder,
                     LastAt = c.Value.LastAt,
                     Requests = c.Value.Requests,
                     Model = c.Value.Model,

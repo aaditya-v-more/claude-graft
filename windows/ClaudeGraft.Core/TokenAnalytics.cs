@@ -118,23 +118,22 @@ public static class TokenAnalytics
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { if (old != null) files[file] = old; }
                 }
 
-            var accounts = new Dictionary<string, string>();
+            var identities = new Dictionary<string, Allowance?>();
             var names = new Dictionary<string, string>();
             var shortcuts = new ShortcutStore().Shortcuts;
             foreach (var profile in shortcuts)
-                accounts[profile.Id.ToString()] = Graft.Account(profile.ProfileDir) ?? profile.Id.ToString();
-            accounts[UsageSharing.MainKey] = Graft.Account(GraftPaths.DefaultProfile) ?? UsageSharing.MainKey;
+                identities[profile.Id.ToString()] = Allowance.ForProfile(profile.ProfileDir);
+            identities[UsageSharing.MainKey] = Allowance.ForProfile(GraftPaths.DefaultProfile);
+            var saved = PoolAccounts.Load();
+            foreach (var account in saved) identities[account.Id] = Allowance.For(account.AccountUuid, account.OrganizationUuid);
+            var accounts = Allowance.Keys(identities);
             names[accounts[UsageSharing.MainKey]] = "Claude";
             foreach (var shortcut in shortcuts)
             {
                 var uuid = accounts.GetValueOrDefault(shortcut.Id.ToString(), shortcut.Id.ToString());
                 names[uuid] = names.TryGetValue(uuid, out var other) ? L10n.List([other, shortcut.Name]) : shortcut.Name;
             }
-            foreach (var account in PoolAccounts.Load())
-            {
-                accounts[account.Id] = account.AccountUuid ?? account.Id;
-                names.TryAdd(accounts[account.Id], account.Name);
-            }
+            foreach (var account in saved) names.TryAdd(accounts[account.Id], account.Title(saved));
             bool changed = files.Count != prior.Files.Count || files.Any(kv => !ReferenceEquals(prior.Files.GetValueOrDefault(kv.Key), kv.Value));
             foreach (var session in sessions)
                 if (session.ServedBy is string key && accounts.GetValueOrDefault(key, key) is string holder && prior.Holders.GetValueOrDefault(session.Id) != holder)
@@ -161,11 +160,15 @@ public static class TokenAnalytics
                     var parts = Path.GetRelativePath(store, record).Split(Path.DirectorySeparatorChar);
                     if (parts.Length != 3 || parts.Any(p => p.EndsWith(Graft.StashSuffix)) || GraftPaths.NonAccountStoreItems.Contains(parts[0])) continue;
                     var ids = Graft.SessionsOfRecord(record);
-                    if (ids.CliSessionId != null) records.TryAdd(ids.CliSessionId, parts[0]);
-                    foreach (var id in ids.Prior) records.TryAdd(id, parts[0]);
+                    var scoped = (parts[0] + "/" + parts[1]).ToLowerInvariant();
+                    var recorded = names.ContainsKey(scoped) ? scoped : parts[0];
+                    if (ids.CliSessionId != null) records.TryAdd(ids.CliSessionId, recorded);
+                    foreach (var id in ids.Prior) records.TryAdd(id, recorded);
                 }
             }
-            var login = Graft.CommandLineLogin()?.Account;
+            var cli = BorrowerAccount.CommandLine();
+            var scopedLogin = cli is null ? null : (cli.Id + "/" + cli.Organization).ToLowerInvariant();
+            var login = scopedLogin is not null && names.ContainsKey(scopedLogin) ? scopedLogin : Graft.CommandLineLogin()?.Account;
             return Unique(files.Values).Select(a => new Row(a, a.Entrypoint == "claude-desktop-3p" ? L10n.Text("Other provider") :
                 prior.Holders.GetValueOrDefault(a.Session) ?? records.GetValueOrDefault(a.Session) ??
                 (a.Entrypoint != null && !a.Entrypoint.StartsWith("claude-desktop") ? login : null) ?? L10n.Text("Not matched to an account")))

@@ -15,7 +15,8 @@ namespace ClaudeGraft.Core;
 public sealed class ChatFocus
 {
     public sealed record Record(string Session, string? Title, long? FocusedAt, bool Archived, DateTime Written, string? Cli = null,
-        long? TurnEdgeAt = null, long? PromptedAt = null, bool AsksPerson = false, long? ErrorAt = null);
+        long? TurnEdgeAt = null, long? PromptedAt = null, bool AsksPerson = false, long? ErrorAt = null,
+        string? Beside = null);
 
     public enum Turn { None, Working, Done, NeedsPerson }
 
@@ -52,13 +53,30 @@ public sealed class ChatFocus
                 Stamp(root, "latestUserFrameAt"),
                 root.TryGetProperty("turnWrapUp", out var w) && w.ValueKind == JsonValueKind.Object
                     && w.TryGetProperty("needsUser", out var n) && n.ValueKind == JsonValueKind.String && n.GetString()!.Length > 0,
-                Stamp(root, "errorAt"));
+                Stamp(root, "errorAt"),
+                root.TryGetProperty("spawnedFrom", out var spawn) && spawn.ValueKind == JsonValueKind.Object
+                    && spawn.TryGetProperty("btw", out var btw) && btw.ValueKind == JsonValueKind.True
+                    && spawn.TryGetProperty("sessionId", out var parent) && parent.ValueKind == JsonValueKind.String
+                    ? parent.GetString() : null);
         }
         catch (JsonException) { return null; }
     }
 
     private static long? Stamp(JsonElement root, string name) =>
         root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var at) ? at : null;
+
+    public static void FoldSideFocus(Dictionary<string, Record> files)
+    {
+        foreach (var (path, side) in files.ToArray())
+        {
+            if (side.FocusedAt is not long at || side.Beside is not { Length: > 0 } beside
+                || Path.GetFileName(beside) != beside) continue;
+            var parentPath = Path.Combine(Path.GetDirectoryName(path) ?? "", beside + ".json");
+            if (files.Comparer.Equals(parentPath, path) || !files.TryGetValue(parentPath, out var parent)) continue;
+            files[path] = side with { FocusedAt = null };
+            if (at > (parent.FocusedAt ?? 0)) files[parentPath] = parent with { FocusedAt = at, Written = side.Written };
+        }
+    }
 
     private readonly Dictionary<(string Session, long At), HashSet<string>> _owners = new();
     private readonly HashSet<string> _looked = new(StringComparer.OrdinalIgnoreCase);

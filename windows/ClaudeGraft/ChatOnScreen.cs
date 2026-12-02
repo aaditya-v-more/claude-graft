@@ -16,14 +16,41 @@ public static class ChatOnScreen
     private sealed record TranscriptSnapshot(Dictionary<string, string> Titles, HashSet<string> Present);
     private static volatile TranscriptSnapshot _transcripts = new(new(), new());
     private static volatile Dictionary<string, SharedChats.Record> _piTranscripts = new();
+    private static readonly object TranscriptGate = new();
+    private static readonly Timer TitleTimer = new(_ => TranscriptArrived());
+    private static readonly TranscriptWatch TitleWatch = new(() => TitleTimer.Change(150, Timeout.Infinite));
+    private static string[] _expected = [];
 
     public static void RefreshTranscriptTitles(IReadOnlyList<PoolSession> sessions)
     {
-        var (titles, present) = TranscriptTitles.ReadPresent(GraftPaths.ClaudeProjects,
-            sessions.Where(s => s.From != UsageSharing.PiKey).Select(s => s.Id));
-        _transcripts = new(titles, present);
+        lock (TranscriptGate)
+        {
+            _expected = sessions.Where(s => s.From != UsageSharing.PiKey).Select(s => s.Id).Distinct().ToArray();
+            // Arm before reading so a file created during the walk cannot fall between the two.
+            TitleWatch.WaitFor(GraftPaths.ClaudeProjects, _expected.Where(id => !_transcripts.Titles.ContainsKey(id)));
+            ReadTitles();
+        }
         var pi = sessions.Where(s => s.From == UsageSharing.PiKey).Select(s => s.Id).ToList();
         _piTranscripts = pi.Count == 0 ? [] : PiTitles.Read(PiHarness.SessionsDirectory(), pi);
+    }
+
+    private static void ReadTitles()
+    {
+        var (titles, present) = TranscriptTitles.ReadPresent(GraftPaths.ClaudeProjects, _expected);
+        _transcripts = new(titles, present);
+        TitleWatch.WaitFor(GraftPaths.ClaudeProjects, _expected.Where(id => !titles.ContainsKey(id)));
+    }
+
+    private static void TranscriptArrived()
+    {
+        lock (TranscriptGate) ReadTitles();
+        _ui?.TryEnqueue(() => Changed?.Invoke());
+    }
+
+    internal static void StopWatchingTitles()
+    {
+        TitleWatch.Dispose();
+        TitleTimer.Change(Timeout.Infinite, Timeout.Infinite);
     }
 
     public static SharedChats.Record? ExternalRecord(PoolSession session)
@@ -184,8 +211,8 @@ public static class ChatOnScreen
     // as the sweep skips them: an old record there is not this Claude's.
     private static List<ChatFocus.Record> Read(string root)
     {
-        var records = new List<ChatFocus.Record>();
-        if (!Directory.Exists(root)) return records;
+        var records = new Dictionary<string, ChatFocus.Record>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(root)) return [];
         IEnumerable<string> files;
         try
         {
@@ -193,7 +220,7 @@ public static class ChatOnScreen
                 .Where(f => !f[root.Length..].Split('\\').Any(part => part.StartsWith('.') && part.EndsWith(".graft-own")))
                 .ToList();
         }
-        catch (IOException) { return records; }
+        catch (IOException) { return []; }
         foreach (var file in files)
         {
             DateTime written;
@@ -207,8 +234,9 @@ public static class ChatOnScreen
                 cached = (written, record);
                 Parsed[file] = cached;
             }
-            if (cached.Record is { } r) records.Add(r);
+            if (cached.Record is { } r) records[file] = r;
         }
-        return records;
+        ChatFocus.FoldSideFocus(records);
+        return records.Values.ToList();
     }
 }

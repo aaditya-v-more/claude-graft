@@ -26,6 +26,20 @@ public class ChatFocusTests
     public void NewestFocus() =>
         Assert.Equal("b", Look(new ChatFocus(), "main", ("main", new[] { R("a", 100), R("b", 200), R("c", null) })));
 
+    [Fact(DisplayName = "focus in a side pane belongs to its parent in that store until the parent is deleted")]
+    public void SidePane()
+    {
+        var side = ChatFocus.Parse("""{"sessionId":"side","lastFocusedAt":300,"spawnedFrom":{"btw":true,"sessionId":"local_parent"}}"""u8, T0)!;
+        var files = new Dictionary<string, ChatFocus.Record> { ["local_parent.json"] = R("parent", 100), ["local_side.json"] = side };
+        ChatFocus.FoldSideFocus(files);
+        Assert.Equal(300, files["local_parent.json"].FocusedAt);
+        Assert.Null(files["local_side.json"].FocusedAt);
+        files.Remove("local_parent.json");
+        files["local_side.json"] = side;
+        ChatFocus.FoldSideFocus(files);
+        Assert.Equal(300, files["local_side.json"].FocusedAt);
+    }
+
     [Fact(DisplayName = "a focus the mirror copied into another Claude's store is not that Claude's")]
     public void MirroredFocusIsNotOwned()
     {

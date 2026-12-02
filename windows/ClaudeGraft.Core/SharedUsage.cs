@@ -199,6 +199,7 @@ public sealed class SharedUsage
         var configuration = new PoolConfiguration
         {
             Enabled = true, Members = members, Order = sharing.Order,
+            Holders = ConversationHolders.Load(),
             Assignments = sharing.Assignments.ToDictionary(a => a.Key, a => a.Value.To),
         };
         var journal = PoolEnvironment.ReadJournal();
@@ -224,6 +225,7 @@ public sealed class SharedUsage
         var commandLine = cli ? CommandLineEnvironment.Settle(wanted: true, relayReady: status?.Pi == true)
             : new CommandLineEnvironment.State(CommandLineEnvironment.Route.Off);
         var piRoute = pi || PiHarness.WasConfigured ? PiHarness.Settle(pi, status?.Pi == true) : PiHarness.Route.Off;
+        ConversationHolders.Remember(configuration.Holders, status?.Sessions ?? [], members);
         return new Result(status, environment, lending, problem) { CommandLine = commandLine, Pi = piRoute, Borrowers = borrowers };
     }
 
