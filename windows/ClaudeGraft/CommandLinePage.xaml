@@ -5,12 +5,66 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:ClaudeGraft"
     Background="Transparent">
-    <ScrollViewer>
-        <StackPanel Padding="16" Spacing="12">
-            <TextBlock x:Name="LoginText" TextWrapping="Wrap" AutomationProperties.AutomationId="command-line.login" />
-            <TextBlock local:Localized.Text="Order of use" />
-            <TextBlock x:Name="OrderText" />
-            <Button local:Localized.Content="Change Order…" Click="ChangeOrder_Click" AutomationProperties.AutomationId="command-line.order.change" />
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
+            <Border Style="{StaticResource Card}">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE756;" FontSize="16" Width="28" Height="28" VerticalAlignment="Center"
+                              Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                              AutomationProperties.AccessibilityView="Raw" />
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MaxWidth="640"
+                                AutomationProperties.AutomationId="command-line.login">
+                        <TextBlock local:Localized.Text="Claude Code CLI" />
+                        <TextBlock x:Name="LoginText" Style="{StaticResource CaptionTextBlockStyle}" MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Style="{StaticResource InfoGlyphButton}"
+                            local:Localized.AutomationName="About Claude Code CLI" AutomationProperties.AutomationId="command-line-info"
+                            local:Localized.ToolTip="About Claude Code CLI">
+                        <FontIcon Glyph="&#xE946;" FontSize="14" />
+                        <Button.Flyout>
+                            <Flyout>
+                                <TextBlock MaxWidth="360" TextWrapping="Wrap"
+                                           local:Localized.Text="Every copy of Claude Code on this PC that is not inside Claude reads the same login and the same settings, whichever app started it: a terminal, an editor, or T3 Code and apps like it. Graft never signs it in or out." />
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2" VerticalAlignment="Center" AutomationProperties.AutomationId="command-line.order">
+                        <TextBlock local:Localized.Text="Order of use" />
+                        <TextBlock x:Name="OrderText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                   Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" local:Localized.Content="Change Order…" Click="ChangeOrder_Click"
+                            local:Localized.ToolTip="Choose the order accounts are used in, on the Accounts page"
+                            AutomationProperties.AutomationId="command-line.order.change" />
+                </Grid>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>
