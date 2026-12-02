@@ -455,6 +455,17 @@ public sealed partial class MainWindow : Window
 
     private async void Sections_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
+        // At the rail the Claudes' rows have no room, so opening the group opens the pane with it.
+        if (args.InvokedItemContainer == ClaudeGroup && !_paneOpen && !_paneMoving)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                ClaudeGroup.IsExpanded = false;
+                _claudesWereOpen = true;
+                AppTitleBar_PaneToggleRequested(AppTitleBar, EventArgs.Empty);
+            });
+            return;
+        }
         var tag = (args.InvokedItemContainer as NavigationViewItem)?.Tag as string;
         if (RootFrame.Content is not MainPage page) return;
         if (tag == "new")
