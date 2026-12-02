@@ -7,7 +7,28 @@ namespace ClaudeGraft.Core;
 public static class PiHarness
 {
     public static string AgentDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".pi", "agent");
-    public static bool Installed => Directory.Exists(AgentDirectory);
+    // Uninstalling leaves ~/.pi behind, so the command is what says Pi is there. PATH is read from
+    // the registry because this process's copy predates a Node or Pi installed while Graft runs.
+    public static bool Installed => OnPath("pi",
+        Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User),
+        Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine),
+        Environment.GetEnvironmentVariable("Path"));
+
+    public static bool OnPath(string command, params string?[] paths)
+    {
+        var extensions = (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var path in paths)
+            foreach (var folder in (path ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string directory;
+                try { directory = Environment.ExpandEnvironmentVariables(folder.Trim().Trim('"')); }
+                catch (ArgumentException) { continue; }
+                if (!Path.IsPathFullyQualified(directory)) continue;
+                if (extensions.Any(extension => File.Exists(Path.Combine(directory, command + extension)))) return true;
+            }
+        return false;
+    }
     public const string AuthCommand = "pi install npm:@gotgenes/pi-anthropic-auth";
     private const string AddOnName = "claude-graft.ts";
     private const string Marker = "// Claude Graft for Pi.";

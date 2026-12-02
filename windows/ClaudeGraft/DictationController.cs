@@ -290,7 +290,7 @@ internal sealed class DictationController : IDisposable
         {
             try
             {
-                if (ClaudeCredentials.GetToken(profile, [ClaudeCredentials.InferenceScope]) is { } token) return token.Value;
+                if (ClaudeCredentials.GetToken(profile, (string[])[ClaudeCredentials.InferenceScope]) is { } token) return token.Value;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ClaudeCredentials.CredentialException
                 or System.Text.Json.JsonException or InvalidOperationException) { }

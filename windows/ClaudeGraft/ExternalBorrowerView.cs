@@ -1,63 +1,13 @@
 using ClaudeGraft.Core;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace ClaudeGraft;
 
-internal sealed class ExternalBorrowerView : UserControl
+/// What the Command Line and Pi pages say about their login and route, and the menu that adds accounts to either.
+internal static class ExternalBorrowerView
 {
     public static string Explanation => L10n.Text("Model requests can be answered by the accounts chosen here. Each conversation stays on its answering account while that account has room. A request answered by another account carries the conversation to that account.");
-
-    internal MainPage? Manager { get; set; }
-    public Action? ChangeOrder { get; set; }
-    private readonly string _key, _id;
-    private readonly TextBlock _login = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _route = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _order = new();
-    private readonly StackPanel _lenders = new() { Spacing = 8 };
-
-    public ExternalBorrowerView(string key, string id)
-    {
-        _key = key;
-        _id = id;
-        var body = new StackPanel { Padding = new Thickness(20), Spacing = 12, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
-        AutomationProperties.SetAutomationId(_login, id + ".login");
-        AutomationProperties.SetAutomationId(_route, id + ".sharing.status");
-        body.Children.Add(new TextBlock
-        {
-            Text = key == UsageSharing.PiKey
-                ? L10n.Text("New Pi sessions draw on the accounts you choose here. Sessions already running keep their current connection.")
-                : L10n.Text("Share Claude Code usage in terminals, editors, and apps that start Claude Code. Restart a session to pick up changes."),
-            TextWrapping = TextWrapping.Wrap,
-        });
-        body.Children.Add(_login);
-        var menu = new MenuFlyout();
-        menu.Opening += (_, _) => BuildMenu(menu);
-        var add = new DropDownButton { Content = L10n.Text("Add Account"), Flyout = menu };
-        AutomationProperties.SetAutomationId(add, id + ".sharing.lender");
-        body.Children.Add(add);
-        body.Children.Add(_route);
-        body.Children.Add(_lenders);
-        body.Children.Add(new TextBlock { Text = L10n.Text("Order of use"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        body.Children.Add(_order);
-        var change = new Button { Content = L10n.Text("Change Order…") };
-        change.Click += (_, _) => ChangeOrder?.Invoke();
-        AutomationProperties.SetAutomationId(change, id + ".order.change");
-        body.Children.Add(change);
-        Content = new ScrollViewer { Content = body };
-        Loaded += (_, _) =>
-        {
-            App.SharingChanged += Draw;
-            App.Sharing.AskAbout(_key);
-            Draw();
-            App.Instance.SyncSharingSoon();
-        };
-        Unloaded += (_, _) => App.SharingChanged -= Draw;
-    }
-
-    private BorrowerAccount? Own => OwnOf(_key);
 
     internal static BorrowerAccount? OwnOf(string key) => App.SharingResult?.Borrowers.GetValueOrDefault(key)?.Account
         ?? (key == UsageSharing.CliKey ? BorrowerAccount.CommandLine() : null);
@@ -66,6 +16,7 @@ internal sealed class ExternalBorrowerView : UserControl
     internal static string LoginLine(string key)
     {
         var borrower = App.SharingResult?.Borrowers.GetValueOrDefault(key);
+        if (key == UsageSharing.PiKey && !PiHarness.Installed) return L10n.Text("Pi is not installed on this PC.");
         var own = OwnOf(key);
         return borrower?.State switch
         {
@@ -77,29 +28,6 @@ internal sealed class ExternalBorrowerView : UserControl
             _ when borrower is not null || own is not null => L10n.Text("Signed in"),
             _ => L10n.Text("Checking its login…"),
         };
-    }
-
-    private void Draw()
-    {
-        var sharing = UsageSharing.Load();
-        var result = App.SharingResult;
-        var own = Own;
-        _login.Text = LoginLine(_key);
-        var lenders = sharing.Lenders.GetValueOrDefault(_key) ?? [];
-        _route.Text = lenders.Count == 0 ? L10n.Text("Shared usage: off")
-            : RouteText(_key, result);
-        _order.Text = sharing.Order.Count > 0 ? L10n.Text("My order") : L10n.Text("By weekly reset");
-        _lenders.Children.Clear();
-        foreach (var key in lenders)
-        {
-            var name = App.SharingName(key);
-            var label = SharingText.Condition(key, result, IsOwn(key, own), DateTimeOffset.UtcNow);
-            _lenders.Children.Add(new TextBlock
-            {
-                Text = string.IsNullOrEmpty(label) ? name : name + " · " + label,
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
     }
 
     internal static string RouteText(string key, SharedUsage.Result? result)
@@ -134,7 +62,7 @@ internal sealed class ExternalBorrowerView : UserControl
             && (org is null || own.Organization is null || own.Organization.Equals(org, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void BuildMenu(MenuFlyout menu) => BuildMenu(menu, _key, _id, Manager, Draw);
+
 
     /// Built as it opens, so it lists the Claudes and accounts and how each stands now.
     internal static void BuildMenu(MenuFlyout menu, string borrower, string id, MainPage? manager, Action redraw)

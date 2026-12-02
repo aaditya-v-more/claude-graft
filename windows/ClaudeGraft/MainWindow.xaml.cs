@@ -70,6 +70,8 @@ public sealed partial class MainWindow : Window
         // handler if it is ever truly closed rather than leak onto a dead window.
         Closed += (_, _) => { App.SettingsChanged -= ApplyAppearance; App.SharingChanged -= ShowPi; };
         ShowPi();
+        // Pi is installed outside Graft, so look again whenever the window is brought back.
+        Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) ShowPi(); };
 
         var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         // Tall enough for two cards without scrolling, but never past a small or
@@ -139,7 +141,7 @@ public sealed partial class MainWindow : Window
     private double PaneExpansion => Math.Clamp((Sections.OpenPaneLength - RailWidth) / (PaneWidth - RailWidth), 0, 1);
     private FrameworkElement? _paneItems;
     private readonly Dictionary<NavigationViewItemHeader, double> _headerHeights = [];
-    private IEnumerable<NavigationViewItemHeader> Headers => [ClaudeHeader, EveryAccountHeader, GraftHeader];
+    private IEnumerable<NavigationViewItemHeader> Headers => (NavigationViewItemHeader[])[ClaudeHeader, EveryAccountHeader, GraftHeader];
 
     // The sidebar's width is walked frame by frame, both ways, so the page and the title
     // reflow with it; WinUI's own show slid the pane alone and dropped it on hide.
@@ -509,17 +511,11 @@ public sealed partial class MainWindow : Window
     // type lookup can fault for code-only views.
     private FrameworkElement? CodeSection(string? tag) => tag switch
     {
-        "pi" => Borrower(UsageSharing.PiKey, "pi"),
+        "pi" => new CommandLinePage(UsageSharing.PiKey) { Manager = RootFrame.Content as MainPage, ChangeOrder = ShowAccounts },
         _ => null,
     };
 
     private void ShowAccounts() => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts"));
-
-    private ExternalBorrowerView Borrower(string key, string tag) => new(key, tag)
-    {
-        Manager = RootFrame.Content as MainPage,
-        ChangeOrder = ShowAccounts,
-    };
 
     private void NavigateSection(string? tag, bool claudes)
     {

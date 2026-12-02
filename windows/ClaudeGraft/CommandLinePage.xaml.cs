@@ -11,19 +11,73 @@ public sealed partial class CommandLinePage : Page
     public Action? ChangeOrder { get; set; }
     internal MainPage? Manager { get; set; }
 
-    public CommandLinePage()
+    private readonly string _key;
+    private readonly string _id;
+
+    public CommandLinePage() : this(UsageSharing.CliKey) { }
+
+    // Pi is the same page with its own words; a code-built copy of it drifted from the Mac's.
+    internal CommandLinePage(string key)
     {
+        _key = key;
+        _id = key == UsageSharing.PiKey ? "pi" : "command-line";
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required;
-        SharingExplanation.Text = ExternalBorrowerView.Explanation;
+        SharingExplanation.Text = key == UsageSharing.PiKey ? PiExplanation : ExternalBorrowerView.Explanation;
+        if (key == UsageSharing.PiKey) ForPi();
         Loaded += (_, _) =>
         {
             App.SharingChanged += Draw;
-            App.Sharing.AskAbout(UsageSharing.CliKey);
+            App.Sharing.AskAbout(_key);
+            ShowAuthNote();
             Draw();
             App.Instance.SyncSharingSoon();
         };
         Unloaded += (_, _) => App.SharingChanged -= Draw;
+    }
+
+    private static string PiExplanation => L10n.Text("Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and stays on that account until it has no room left.")
+        + "\n\n" + L10n.Text("Graft puts claude-graft.ts in the extensions folder of Pi's agent folder and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running.");
+
+    private void ForPi()
+    {
+        TitleIcon.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe UI Variable");
+        TitleIcon.Glyph = "π";
+        TitleIcon.FontSize = 18;
+        TitleText.Text = L10n.Text("Pi");
+        AboutText.Text = L10n.Text("Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out.");
+        var about = L10n.Text("About Pi");
+        AutomationProperties.SetName(AboutButton, about);
+        ToolTipService.SetToolTip(AboutButton, about);
+        AutomationProperties.SetAutomationId(AboutButton, "pi-info");
+        AutomationProperties.SetAutomationId(LoginPanel, "pi.login");
+        AutomationProperties.SetAutomationId(StateRow, "pi.state");
+        AutomationProperties.SetAutomationId(SharingAbout, "pi.sharing.about");
+        AutomationProperties.SetAutomationId(TermsButton, "pi.sharing.terms");
+        AutomationProperties.SetAutomationId(AddLender, "pi.sharing.lender");
+        AutomationProperties.SetAutomationId(RouteNote, "pi.sharing.status");
+        AutomationProperties.SetAutomationId(OrderPanel, "pi.order");
+        AutomationProperties.SetAutomationId(ChangeButton, "pi.order.change");
+        AutomationProperties.SetAutomationId(SessionsNote, "pi.sessions");
+        SessionsNote.Text = L10n.Text("New Pi sessions use these accounts as they start; one already running keeps what it started with, and goes straight to Anthropic whenever the relay is not running.");
+        AuthCommand.Text = PiHarness.AuthCommand;
+    }
+
+    // Read as the page opens and on Check Again, not on every redraw.
+    private void ShowAuthNote() =>
+        AuthNote.Visibility = _key == UsageSharing.PiKey && !PiHarness.HasAuth(PiHarness.AgentDirectory) ? Visibility.Visible : Visibility.Collapsed;
+
+    private void CopyAuth_Click(object sender, RoutedEventArgs e)
+    {
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(PiHarness.AuthCommand);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+    }
+
+    private void CheckAgain_Click(object sender, RoutedEventArgs e)
+    {
+        ShowAuthNote();
+        App.Instance.SyncSharingSoon();
     }
 
     private void ChangeOrder_Click(object sender, RoutedEventArgs e) => ChangeOrder?.Invoke();
@@ -32,13 +86,13 @@ public sealed partial class CommandLinePage : Page
     {
         var sharing = UsageSharing.Load();
         var result = App.SharingResult;
-        var lenders = sharing.Lenders.GetValueOrDefault(UsageSharing.CliKey) ?? [];
-        LoginText.Text = ExternalBorrowerView.LoginLine(UsageSharing.CliKey);
+        var lenders = sharing.Lenders.GetValueOrDefault(_key) ?? [];
+        LoginText.Text = ExternalBorrowerView.LoginLine(_key);
         OrderText.Text = sharing.Order.Count > 0 ? L10n.Text("My order: the first account in the list with room answers")
             : L10n.Text("By weekly reset: the account whose week starts again soonest answers");
         DrawState(lenders.Count, result);
 
-        var own = ExternalBorrowerView.OwnOf(UsageSharing.CliKey);
+        var own = ExternalBorrowerView.OwnOf(_key);
         var accounts = PoolAccounts.Load();
         Lenders.Children.Clear();
         foreach (var (key, index) in lenders.Select((k, i) => (k, i)))
@@ -51,7 +105,7 @@ public sealed partial class CommandLinePage : Page
         NoLenders.Visibility = lenders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AddLenderText.Text = lenders.Count == 0 ? L10n.Text("Add an Account") : L10n.Text("Add Another Account");
         AutomationProperties.SetName(AddLender, AddLenderText.Text);
-        RouteNote.Text = ExternalBorrowerView.RouteText(UsageSharing.CliKey, result);
+        RouteNote.Text = ExternalBorrowerView.RouteText(_key, result);
         RouteNote.Visibility = lenders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -59,6 +113,13 @@ public sealed partial class CommandLinePage : Page
     private void DrawState(int lenders, SharedUsage.Result? result)
     {
         var (text, brush) = lenders == 0 ? (L10n.Text("Not sharing"), "TextFillColorTertiaryBrush")
+            : _key == UsageSharing.PiKey ? result?.Pi switch
+            {
+                PiHarness.Route.On => (L10n.Text("Sharing"), "SystemFillColorSuccessBrush"),
+                PiHarness.Route.Waiting => (L10n.Text("Starting"), "SystemFillColorCautionBrush"),
+                PiHarness.Route.NeedsAuth or PiHarness.Route.Unwritable => (L10n.Text("Not shared"), "SystemFillColorCautionBrush"),
+                _ => ((string?)null, "TextFillColorTertiaryBrush"),
+            }
             : result?.CommandLine?.Route switch
             {
                 CommandLineEnvironment.Route.On => (L10n.Text("Sharing"), "SystemFillColorSuccessBrush"),
@@ -86,7 +147,7 @@ public sealed partial class CommandLinePage : Page
         who.Children.Add(icon);
         who.Children.Add(new TextBlock { Text = name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         AutomationProperties.SetName(who, $"{name}, {state}");
-        AutomationProperties.SetAutomationId(who, Spoken.Id("command-line", key, "lender"));
+        AutomationProperties.SetAutomationId(who, Spoken.Id(_id, key, "lender"));
         row.Children.Add(who);
         var condition = new TextBlock
         {
@@ -104,7 +165,7 @@ public sealed partial class CommandLinePage : Page
         };
         ToolTipService.SetToolTip(remove, L10n.Text("Stop drawing on this account"));
         AutomationProperties.SetName(remove, L10n.Format("Stop drawing on {0}", name));
-        AutomationProperties.SetAutomationId(remove, Spoken.Id("command-line", key, "lender.remove"));
+        AutomationProperties.SetAutomationId(remove, Spoken.Id(_id, key, "lender.remove"));
         remove.Click += (_, _) => RemoveLender(key);
         Grid.SetColumn(remove, 2);
         row.Children.Add(remove);
@@ -115,7 +176,7 @@ public sealed partial class CommandLinePage : Page
     {
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), UsageSharing.CliKey, key, false);
+            var next = SharedChats.SetLender(UsageSharing.Load(), _key, key, false);
             next.Save();
             PoolAccounts.ForgetUnused(next);
         }
@@ -131,5 +192,5 @@ public sealed partial class CommandLinePage : Page
     }
 
     private void LenderMenu_Opening(object sender, object e) =>
-        ExternalBorrowerView.BuildMenu(LenderMenu, UsageSharing.CliKey, "command-line", Manager, Draw);
+        ExternalBorrowerView.BuildMenu(LenderMenu, _key, _id, Manager, Draw);
 }
