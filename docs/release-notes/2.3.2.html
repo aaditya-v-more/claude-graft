@@ -1,0 +1,31 @@
+<h2>Pi through other accounts</h2>
+
+<p>Pi keeps a conversation on Anthropic's side as a thread and sends only what
+is new each turn, but it did not do so through Graft: every request carried the
+whole conversation, screenshots and all. Long conversations grew slow, and one
+past the size Anthropic accepts ended with "The relay could not reach
+api.anthropic.com". Pi now keeps its threads through Graft, so a turn sends its
+new messages alone. A Pi already running starts doing so once it is restarted
+or runs <code>/reload</code>.</p>
+
+<p>A request larger than Anthropic accepts gets Anthropic's own "request too
+large" at once, which Pi answers by compacting the conversation, instead of
+failing after a long upload.</p>
+
+<h2>Reinstall Add-on</h2>
+
+<p>Once Pi has pi-anthropic-auth and draws on another account, its page has
+Reinstall Add-on, which puts Graft's add-on back in
+<code>~/.pi/agent/extensions</code> if something else has changed it.</p>
+
+<h2>On Windows</h2>
+
+<p>This release is for the Mac. Windows stays on 2.2.0.</p>
+
+<h3>Upgrading from 1.0.x</h3>
+
+<p>Shared profiles merge their chat histories the next time you launch them.
+Returning to a profile's own chats preserves what it brought. Copies already
+merged into the source stay there. To keep a copy from before the merge, back
+up your Claude profile folders in <code>~/Library/Application Support</code>
+before upgrading.</p>
