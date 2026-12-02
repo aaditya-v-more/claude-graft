@@ -354,6 +354,7 @@
   "No usage reported yet": "Данные об использовании пока не получены",
   "Off, updates install on their own and Graft restarts itself": "Если выключено, обновления устанавливаются сами и Graft перезапускается",
   "On the taskbar, beside its usage": "На панели задач, рядом с его использованием",
+  "Move Conversations into its own flyout, accessible from a tray icon": "Переносит беседы в отдельную панель, открываемую значком в трее",
   "Open": "Открыть",
   "Open Claude Graft": "Открыть Claude Graft",
   "Open Graft when you sign in": "Открывать Graft при входе в Windows",

@@ -88,9 +88,13 @@
                                                            local:Localized.AutomationName="Show usage on the taskbar" AutomationProperties.AutomationId="settings.taskbarStrip" /></Grid>
                         </StackPanel>
                     </local:SettingsCard>
-                    <local:SettingsCard local:Localized.Header="Show Conversations in the tray" Glyph="&#xE8F2;">
-                        <ToggleSwitch x:Name="ConversationsSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
-                                      local:Localized.AutomationName="Show Conversations in the tray" AutomationProperties.AutomationId="settings.conversations" />
+                    <local:SettingsCard local:Localized.Header="Show Conversations in the tray" Glyph="&#xE8F2;"
+                                        local:Localized.Description="Move Conversations into its own flyout, accessible from a tray icon">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="{x:Bind local:SettingsCard.OnOff(ConversationsSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
+                            <Grid Width="40"><ToggleSwitch x:Name="ConversationsSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
+                                                           local:Localized.AutomationName="Show Conversations in the tray" AutomationProperties.AutomationId="settings.conversations" /></Grid>
+                        </StackPanel>
                     </local:SettingsCard>
                     <local:SettingsCard local:Localized.Header="Account layout in the tray" Glyph="&#xE8A1;"
                                         local:Localized.Description="Comfortable gives each meter a row; Compact sets them side by side">
