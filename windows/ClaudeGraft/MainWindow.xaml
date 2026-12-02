@@ -49,49 +49,54 @@
                         IsPaneToggleButtonVisible="False" OpenPaneLength="240"
                         SelectionChanged="Sections_SelectionChanged" ItemInvoked="Sections_ItemInvoked">
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="ClaudeGroup" local:Localized.Content="Claudes" SelectsOnInvoked="False"
+                <NavigationViewItemHeader x:Name="ClaudeHeader" local:Localized.Content="Claude" />
+                <NavigationViewItem x:Name="ClaudeGroup" local:Localized.Content="Claudes" local:Localized.ToolTip="Claudes" SelectsOnInvoked="False"
                                     AutomationProperties.AutomationId="sidebar.claudes">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="ClaudeCount" Background="Transparent" FontSize="12" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" /></NavigationViewItem.InfoBadge>
+                    <NavigationViewItem.MenuItems>
+                        <NavigationViewItem x:Name="NewClaudeItem" local:Localized.Content="New Shortcut" Tag="new" SelectsOnInvoked="False"
+                                            AutomationProperties.AutomationId="sidebar.newShortcut"
+                                            local:Localized.ToolTip="Another Claude, with its own login and chats">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE710;" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                    </NavigationViewItem.MenuItems>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" AutomationProperties.AutomationId="sidebar.accounts">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Tag="command-line" local:Localized.Content="Claude Code CLI" AutomationProperties.AutomationId="sidebar.command-line">
+                <NavigationViewItem Tag="command-line" local:Localized.Content="Claude Code CLI" local:Localized.ToolTip="Claude Code CLI"
+                                    AutomationProperties.AutomationId="sidebar.command-line">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE756;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" AutomationProperties.AutomationId="sidebar.analytics">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Tag="artifacts" local:Localized.AutomationName="Artifacts, every account"
+                <NavigationViewItemHeader x:Name="EveryAccountHeader" local:Localized.Content="Every account" />
+                <NavigationViewItem Tag="artifacts" local:Localized.Content="Artifacts" local:Localized.ToolTip="Artifacts"
                                     AutomationProperties.AutomationId="sidebar.artifacts">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xF0E2;" /></NavigationViewItem.Icon>
-                    <StackPanel Spacing="1" Margin="0,6">
-                        <TextBlock local:Localized.Text="Artifacts" />
-                        <TextBlock local:Localized.Text="Every account" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
-                    </StackPanel>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="projects" local:Localized.AutomationName="Projects, every account"
+                <NavigationViewItem Tag="projects" local:Localized.Content="Projects" local:Localized.ToolTip="Projects"
                                     AutomationProperties.AutomationId="sidebar.projects">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
-                    <StackPanel Spacing="1" Margin="0,6">
-                        <TextBlock local:Localized.Text="Projects" />
-                        <TextBlock local:Localized.Text="Every account" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
-                    </StackPanel>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="search" local:Localized.AutomationName="Search Chats, every account"
+                <NavigationViewItem Tag="search" local:Localized.Content="Search Chats" local:Localized.ToolTip="Search Chats"
                                     AutomationProperties.AutomationId="sidebar.search">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE721;" /></NavigationViewItem.Icon>
-                    <StackPanel Spacing="1" Margin="0,6">
-                        <TextBlock local:Localized.Text="Search Chats" />
-                        <TextBlock local:Localized.Text="Every account" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
-                    </StackPanel>
                 </NavigationViewItem>
-                <NavigationViewItemHeader x:Name="ShortcutsHeader" local:Localized.Content="Shortcuts" />
-                <NavigationViewItem x:Name="NewClaudeItem" local:Localized.Content="New Shortcut" Tag="new" SelectsOnInvoked="False"
-                                    AutomationProperties.AutomationId="sidebar.newShortcut"
-                                    local:Localized.ToolTip="Another Claude, with its own login and chats">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE710;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>            </NavigationView.MenuItems>
+                <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" local:Localized.ToolTip="Accounts"
+                                    AutomationProperties.AutomationId="sidebar.accounts">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" local:Localized.ToolTip="Analytics"
+                                    AutomationProperties.AutomationId="sidebar.analytics">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItemHeader x:Name="GraftHeader" local:Localized.Content="Claude Graft" />
+                <NavigationViewItem x:Name="SettingsItem" Tag="settings" local:Localized.Content="Settings" local:Localized.ToolTip="Settings"
+                                    AutomationProperties.AutomationId="sidebar.settings">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Tag="guide" local:Localized.Content="How to Use Graft" local:Localized.ToolTip="How to Use Graft"
+                                    AutomationProperties.AutomationId="sidebar.guide">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE82D;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
             <NavigationView.PaneFooter>
                 <!-- Claude's own version, here rather than across the top of a
                      page, where one line took the full width above every Claude. -->
@@ -103,7 +108,7 @@
                                             RestartRequested="ClaudeRestart_Requested" />
                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,0" />
                     <!-- Who made it and where it comes from, at the foot of the sidebar as on the Mac. -->
-                    <Grid Margin="8,6">
+                    <Grid Margin="8,4,8,0">
                         <HyperlinkButton Click="Donate_Click" Padding="8,4" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
                                          local:Localized.ToolTip="Claude Graft is free. A tip on Ko-fi is what keeps it worked on."
                                          local:Localized.AutomationName="Donate" AutomationProperties.AutomationId="donate">
@@ -122,19 +127,8 @@
                         </HyperlinkButton>
                     </Grid>
                 </StackPanel>
-                <!-- Settings at the foot, ruled off from the rest, where Windows 11 apps keep it. -->
-                <Rectangle x:Name="SettingsRule" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,0" />
                 </StackPanel>
             </NavigationView.PaneFooter>
-            <NavigationView.FooterMenuItems>
-                <NavigationViewItem Tag="guide" local:Localized.Content="Guide" AutomationProperties.AutomationId="sidebar.guide">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE82D;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="SettingsItem" local:Localized.Content="Settings" Tag="settings"
-                                    AutomationProperties.AutomationId="sidebar.settings">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.FooterMenuItems>
             <Grid>
                 <Frame x:Name="RootFrame" />
                 <!-- The same transition the Claudes' frame names, so every page opens alike. -->

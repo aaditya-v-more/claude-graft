@@ -118,7 +118,7 @@ public sealed partial class MainWindow : Window
             "artifacts" => (L10n.Text("Artifacts"), L10n.Text("Every account")),
             "projects" => (L10n.Text("Projects"), L10n.Text("Every account")),
             "search" => (L10n.Text("Search Chats"), L10n.Text("Every account")),
-            "guide" => (L10n.Text("Guide"), "Claude Graft"),
+            "guide" => (L10n.Text("How to Use Graft"), "Claude Graft"),
             "settings" => (L10n.Text("Settings"), "Claude Graft"),
             _ => RootFrame.Content is MainPage page ? page.Heading : ("Claude", ""),
         };
@@ -133,7 +133,8 @@ public sealed partial class MainWindow : Window
     private bool _paneMoving, _paneOpen = true, _compactRows;
     private double PaneExpansion => Math.Clamp((Sections.OpenPaneLength - RailWidth) / (PaneWidth - RailWidth), 0, 1);
     private FrameworkElement? _paneItems;
-    private double _headerHeight;
+    private readonly Dictionary<NavigationViewItemHeader, double> _headerHeights = [];
+    private IEnumerable<NavigationViewItemHeader> Headers => [ClaudeHeader, EveryAccountHeader, GraftHeader];
 
     // The sidebar's width is walked frame by frame, both ways, so the page and the title
     // reflow with it; WinUI's own show slid the pane alone and dropped it on hide.
@@ -142,6 +143,10 @@ public sealed partial class MainWindow : Window
         if (_paneMoving) return;
         _paneMoving = true;
         var opening = !_paneOpen;
+        // At the rail an open Claudes group leaves its rows' height as a gap under the icons,
+        // so it folds with the pane and opens again as the pane does.
+        if (!opening) { _claudesWereOpen = ClaudeGroup.IsExpanded; ClaudeGroup.IsExpanded = false; }
+        else if (_claudesWereOpen) ClaudeGroup.IsExpanded = true;
         if (Named<FrameworkElement>(Sections, "PaneContentGrid", _ => true) is { } items)
         {
             items.HorizontalAlignment = HorizontalAlignment.Left;
@@ -161,13 +166,15 @@ public sealed partial class MainWindow : Window
         CompositionTarget.Rendering += Step;
     }
 
+    private bool _claudesWereOpen;
+
     private void SetPane(double width)
     {
         Sections.OpenPaneLength = width;
         Heading.Margin = new Thickness(width + 22, 0, 140, 0);
         // Headings and the footer would show cut off beside the icons, so they fade with the width.
         var shown = PaneExpansion;
-        ShortcutsHeader.Opacity = PaneFooterPanel.Opacity = SettingsRule.Opacity = shown;
+        PaneFooterPanel.Opacity = shown;
         PaneFooterPanel.IsHitTestVisible = shown > 0.99;
         Theming.SelectionFill(shown);
         // The items narrow with the pane, so a highlight stops short of the page as WinUI's does;
@@ -180,11 +187,17 @@ public sealed partial class MainWindow : Window
     private void FitSidebarRows()
     {
         var shown = PaneExpansion;
-        if (_headerHeight == 0) _headerHeight = ShortcutsHeader.ActualHeight;
-        // At minimum height, keep the shortcut names and their Open buttons above the footer.
-        ShortcutsHeader.Visibility = _compactRows ? Visibility.Collapsed : Visibility.Visible;
-        ShortcutsHeader.MaxHeight = shown == 1 ? double.PositiveInfinity : _headerHeight * shown;
-        foreach (var item in Sections.MenuItems.Concat(ClaudeGroup.MenuItems).Concat(Sections.FooterMenuItems).OfType<NavigationViewItem>())
+        foreach (var header in Headers)
+        {
+            if (!_headerHeights.TryGetValue(header, out var natural) || natural == 0) _headerHeights[header] = natural = header.ActualHeight;
+            // At minimum height, keep the shortcut names and their Open buttons above the footer.
+            header.Visibility = _compactRows || shown == 0 ? Visibility.Collapsed : Visibility.Visible;
+            header.MaxHeight = shown == 1 ? double.PositiveInfinity : natural * shown;
+            header.Opacity = shown;
+        }
+        ClaudeCount.Opacity = shown;
+        ClaudeCount.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var item in Sections.MenuItems.Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>())
         {
             // WinUI's own fold drops the item's right-hand margin so the icon fills the highlight;
             // this fold never changes its state, so the margin goes with the width instead.
@@ -267,6 +280,7 @@ public sealed partial class MainWindow : Window
             _rebuilding = false;
         }
         else if (!page.Drafting && Sections.SelectedItem is null) SelectFocused(page);
+        ClaudeCount.Value = page.Rows.Count;
         // Entries made afresh have no indicator to slide from, so a choice that
         // changed no Claude leaves them where they are.
         var signature = string.Join("\n", page.Rows.Select(r => $"{r.Key}|{r.Name}|{r.SourceLabel}|{r.Shortcut?.Source.Kind}|{r.Shortcut?.InstalledName}"));
@@ -279,8 +293,6 @@ public sealed partial class MainWindow : Window
             foreach (var old in items.OfType<NavigationViewItem>().Where(i => ((string?)i.Tag)?.StartsWith("claude:") == true).ToList())
                 items.Remove(old);
             var showingClaude = Sections.SelectedItem is not NavigationViewItem { Tag: string t } || t.StartsWith("claude:");
-            // Claude heads the first section, as on the Mac; the shortcuts have their own.
-
             foreach (var row in page.Rows.ToList())
             {
                 var line = row.Shortcut is null ? L10n.Text("Installed normally")
@@ -327,7 +339,8 @@ public sealed partial class MainWindow : Window
                 AutomationProperties.SetName(item, $"{row.Name}, {line}");
                 ToolTipService.SetToolTip(item, $"{row.Name}, {line}");
                 AutomationProperties.SetAutomationId(item, "sidebar." + row.Key);
-                items.Add(item);
+                // New Shortcut stays last, under the Claudes it adds to.
+                items.Insert(items.IndexOf(NewClaudeItem), item);
                 if (showingClaude && row.Key == page.Focused) Sections.SelectedItem = item;
             }
             FitSidebarRows();
