@@ -141,8 +141,10 @@ public sealed partial class FlyoutView : UserControl
 
     private void Conversations_Opening(object sender, object args)
     {
+        App.Instance.SyncSharingSoon();
         DayList.Children.Clear();
-        var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor, null, null);
+        var sharing = UsageSharing.Load();
+        var chats = SharedChats.Build(App.SharingResult?.Status, sharing, ChatOnScreen.RecordFor, null, null, ChatOnScreen.ExternalRecord);
         var now = DateTimeOffset.UtcNow;
         var picker = new ComboBox();
         AutomationProperties.SetName(picker, L10n.Text("Conversations"));
@@ -151,7 +153,7 @@ public sealed partial class FlyoutView : UserControl
         picker.Items.Add(L10n.Text("Desktop"));
         picker.Items.Add(L10n.Text("CLI"));
         if (SharedChats.Recent(chats, SharedChats.Source.Pi, now).Count > 0 ||
-            UsageSharing.Load().Lenders.GetValueOrDefault("pi") is { Count: > 0 })
+            sharing.Lenders.GetValueOrDefault(UsageSharing.PiKey) is { Count: > 0 })
             picker.Items.Add(L10n.Text("Pi"));
         if ((int)_conversationSource >= picker.Items.Count) _conversationSource = SharedChats.Source.All;
         picker.SelectedIndex = (int)_conversationSource;
@@ -161,7 +163,9 @@ public sealed partial class FlyoutView : UserControl
         void ShowSource()
         {
             rows.Children.Clear();
-            foreach (var chat in SharedChats.Recent(chats, _conversationSource, now))
+            var current = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
+                null, null, ChatOnScreen.ExternalRecord);
+            foreach (var chat in SharedChats.Recent(current, _conversationSource, DateTimeOffset.UtcNow))
                 rows.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
             if (rows.Children.Count == 0) rows.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
         }
@@ -170,6 +174,8 @@ public sealed partial class FlyoutView : UserControl
             _conversationSource = (SharedChats.Source)picker.SelectedIndex;
             ShowSource();
         };
+        rows.Loaded += (_, _) => App.SharingChanged += ShowSource;
+        rows.Unloaded += (_, _) => App.SharingChanged -= ShowSource;
         ShowSource();
     }
 
@@ -178,7 +184,7 @@ public sealed partial class FlyoutView : UserControl
         var front = FrontClaude.Profile;
         var frontKey = KeyOf(front);
         var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
-            frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front));
+            frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front), ChatOnScreen.ExternalRecord);
         ChatList.Children.Clear();
         ConversationsButton.Visibility = App.Settings.ShowConversations ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (sender, lenders) in UsageSharing.Load().Lenders.Where(p => p.Value.Count > 0))

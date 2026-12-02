@@ -46,6 +46,7 @@ public sealed record RelayRequest
     public NextSelection? ChooseNext { get; init; }
     public bool ClearNext { get; init; }
     public PoolConfiguration? Configure { get; init; }
+    public string? PiChallenge { get; init; }
     /// Asks a relay built from a different binary to step aside: it stops
     /// listening at once and leaves when its last exchange finishes.
     public bool? Quit { get; init; }
@@ -60,6 +61,7 @@ public sealed record RelayStatus
     public DateTimeOffset Started { get; init; }
     public bool Enabled { get; init; }
     public bool Configured { get; init; }
+    public bool Pi { get; init; }
     public IReadOnlyList<PoolMemberStatus> Members { get; init; } = [];
     public IReadOnlyList<PoolRouting> Recent { get; init; } = [];
     /// Most recent first, and only the last day's.

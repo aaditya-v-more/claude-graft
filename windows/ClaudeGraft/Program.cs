@@ -84,6 +84,8 @@ public static class Program
     private static void Uninstalling()
     {
         try { ChimeHook.Remove(ChimeHook.SettingsFile); } catch { }
+        CommandLineEnvironment.Settle(wanted: false, relayReady: false);
+        if (PiHarness.WasConfigured) PiHarness.RemoveAddOn();
         try { PoolEnvironment.TakeOutLines(null, ClaudeProcesses.IsRunning); } catch { }
         AutoStart.Set(false);
         try { LinkRegistration.Remove(Microsoft.Win32.Registry.CurrentUser); } catch { }

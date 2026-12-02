@@ -263,7 +263,7 @@ public sealed class RelayRoutingTests : IDisposable
     private readonly string _pipe = "ClaudeGraft.Relay.test." + Guid.NewGuid().ToString("N");
     private readonly int _port;
     private readonly StandInService _service = new();
-    private readonly Process _relay;
+    private Process _relay;
     private readonly DateTimeOffset _now;
     private int _observed = 0;
 
@@ -277,13 +277,25 @@ public sealed class RelayRoutingTests : IDisposable
         Account("tok-A", 5);
         Account("tok-B", 2);
         Account("tok-C", 3).Refuse = 401;
-        _relay = Process.Start(new ProcessStartInfo(RelayExe())
+        _relay = Start();
+        WaitForRelay();
+    }
+
+    private Process Start(bool cli = false)
+    {
+        var start = new ProcessStartInfo(RelayExe())
         {
             ArgumentList = { "--port", _port.ToString(), "--pipe", _pipe, "--key-name", KeyName,
                              "--support", _tmp.Path, "--upstream-loopback-port", _service.Port.ToString() },
             UseShellExecute = false,
             CreateNoWindow = true,
-        })!;
+        };
+        if (cli) start.ArgumentList.Add("--fixture-cli-peer");
+        return Process.Start(start)!;
+    }
+
+    private void WaitForRelay()
+    {
         for (var i = 0; i < 100 && Control() is null; i++) Thread.Sleep(100);
     }
 
@@ -384,6 +396,66 @@ public sealed class RelayRoutingTests : IDisposable
     private static readonly string Streamed = string.Concat(StandInService.Stream);
 
     private static string Route((int Status, HttpHead Head, byte[] Payload, List<string> Went) r) => r.Status + " " + string.Join(",", r.Went);
+
+    [Fact(DisplayName = "the CLI tunnel can borrow on behalf of a standalone login without lending that login to Desktop")]
+    public async Task CliTunnel()
+    {
+        Assert.NotNull(Control(new RelayRequest { Quit = true }));
+        await _relay.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        _relay.Dispose();
+        _relay = Start(cli: true);
+        WaitForRelay();
+        Configure(true, [
+            Member(UsageSharing.CliKey, "tok-A", lend: false, borrows: ["B"]),
+            Member("desktop", "tok-A", borrows: ["C"]), Member("B", "tok-B"), Member("C", "tok-C"),
+        ]);
+        Control(new RelayRequest { ChooseNext = new NextSelection(UsageSharing.CliKey, "B") });
+        using var conn = await Connection();
+        Assert.Equal(["tok-B"], (await Ask(conn, "tok-A", session: "cli-1")).Went);
+        Assert.Equal(["tok-A"], (await Ask(conn, "tok-A", path: "/v1/messages/count_tokens")).Went);
+        Assert.Contains(Control()!.Sessions, s => s.From == UsageSharing.CliKey && s.Id == "cli-1" && s.ServedBy == "B");
+    }
+
+    [Fact(DisplayName = "the Pi door forwards only valid loopback requests and keeps shaped conversations on their answering account")]
+    public async Task PiDoorCarriesConversation()
+    {
+        Account("tok-Pi", 6);
+        void ConfigureOrder(params string[] order) => Assert.NotNull(Control(new RelayRequest
+        {
+            Configure = new PoolConfiguration
+            {
+                Enabled = true, Order = order,
+                Members = [Member(UsageSharing.PiKey, "tok-Pi", lend: false, borrows: ["A", "B"]),
+                    Member("A", "tok-A"), Member("B", "tok-B")],
+            },
+        }));
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+        async Task<HttpStatusCode> AskPi(string id, string body, string? host = null, string suffix = "/v1/messages")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/pi/{id}{suffix}");
+            request.Headers.Host = host;
+            request.Headers.Authorization = new("Bearer", "tok-Pi");
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = await http.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        ConfigureOrder("B", "A");
+        const string shaped = """{"model":"claude-test","system":[{"type":"text","text":"x-anthropic-billing-header: fixture"}],"messages":[]}""";
+        Assert.Equal(HttpStatusCode.NotFound, await AskPi("bad.id", shaped));
+        Assert.Equal(HttpStatusCode.NotFound, await AskPi("valid", shaped, "foreign.test"));
+        Assert.Equal(0, _service.Count);
+        Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped));
+        ConfigureOrder("A", "B");
+        Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped));
+        Assert.Equal(HttpStatusCode.OK, await AskPi("two", shaped));
+        const string unshaped = """{"model":"claude-test","messages":[{"role":"user","content":"x-anthropic-billing-header: in user text"}]}""";
+        Assert.Equal(HttpStatusCode.OK, await AskPi("own", unshaped));
+        Assert.Equal(HttpStatusCode.OK, await AskPi("own", shaped, suffix: "/v1/messages/count_tokens"));
+        Assert.Equal(["tok-B", "tok-B", "tok-A", "tok-Pi", "tok-Pi"], _service.Since(0).Select(s => s.Token));
+        Assert.All(_service.Since(0), request => Assert.DoesNotContain("/pi/", request.Path));
+        Assert.Contains(Control()!.Sessions, s => s.From == UsageSharing.PiKey && s.Id == "one" && s.ServedBy == "B");
+    }
 
     [Fact(DisplayName = "an unconfigured relay passes a request through as sent, streamed back byte for byte")]
     public async Task Unconfigured()

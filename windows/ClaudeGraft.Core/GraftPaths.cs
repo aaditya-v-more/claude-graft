@@ -39,6 +39,9 @@ public static class GraftPaths
         ProfilesRootOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "ClaudeGraft");
 
+    public static string DictationData => Path.Combine(
+        ProfilesRootOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClaudeGraft", "dictation");
+
     /// Redirected by the test suite, like <see cref="ProfilesRootOverride"/>.
     public static string? ClaudeProjectsOverride { get; set; }
 
@@ -47,8 +50,10 @@ public static class GraftPaths
     /// the user profile holds the same <c>.claude</c> on Windows.
     public static string ClaudeProjects =>
         ClaudeProjectsOverride
-        ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+        ?? Path.Combine(ClaudeUserDirectory, "projects");
+
+    public static string ClaudeUserDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
 
     /// Redirected by the test suite, like <see cref="ClaudeProjectsOverride"/>.
     public static string? ClaudeConfigFileOverride { get; set; }

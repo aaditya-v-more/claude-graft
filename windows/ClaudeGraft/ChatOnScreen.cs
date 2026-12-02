@@ -12,10 +12,26 @@ public static class ChatOnScreen
 {
     private static DispatcherQueue? _ui;
     private static readonly ConversationTitles TranscriptTitles = new();
-    private static volatile Dictionary<string, string> _transcriptTitles = new();
+    private static readonly PiSessionTitles PiTitles = new();
+    private sealed record TranscriptSnapshot(Dictionary<string, string> Titles, HashSet<string> Present);
+    private static volatile TranscriptSnapshot _transcripts = new(new(), new());
+    private static volatile Dictionary<string, SharedChats.Record> _piTranscripts = new();
 
-    public static void RefreshTranscriptTitles(IEnumerable<string> sessions) =>
-        _transcriptTitles = TranscriptTitles.Read(GraftPaths.ClaudeProjects, sessions);
+    public static void RefreshTranscriptTitles(IReadOnlyList<PoolSession> sessions)
+    {
+        var (titles, present) = TranscriptTitles.ReadPresent(GraftPaths.ClaudeProjects,
+            sessions.Where(s => s.From != UsageSharing.PiKey).Select(s => s.Id));
+        _transcripts = new(titles, present);
+        var pi = sessions.Where(s => s.From == UsageSharing.PiKey).Select(s => s.Id).ToList();
+        _piTranscripts = pi.Count == 0 ? [] : PiTitles.Read(PiHarness.SessionsDirectory(), pi);
+    }
+
+    public static SharedChats.Record? ExternalRecord(PoolSession session)
+    {
+        if (session.From == UsageSharing.PiKey) return _piTranscripts.GetValueOrDefault(session.Id);
+        var snapshot = _transcripts;
+        return snapshot.Present.Contains(session.Id) ? new(snapshot.Titles.GetValueOrDefault(session.Id), false) : null;
+    }
 
     private static readonly ChatFocus Focus = new();
     private static readonly object Gate = new();
@@ -80,7 +96,7 @@ public static class ChatOnScreen
         {
             var record = _byCli.GetValueOrDefault(cliSession);
             if (record?.Archived == true || !string.IsNullOrEmpty(record?.Title)) return record;
-            return _transcriptTitles.TryGetValue(cliSession, out var title) ? new SharedChats.Record(title, false) : record;
+            return _transcripts.Titles.TryGetValue(cliSession, out var title) ? new SharedChats.Record(title, false) : record;
         }
     }
 

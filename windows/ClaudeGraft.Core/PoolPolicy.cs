@@ -16,6 +16,7 @@ public sealed record PoolMember
     public string Name { get; init; } = "";
     /// Two members on one account are one allowance.
     public string? Account { get; init; }
+    public string? Organization { get; init; }
     /// Digests of every current token the profile holds, which is how a
     /// request is traced to its Claude.
     public IReadOnlyList<string> Identify { get; init; } = [];
@@ -25,7 +26,11 @@ public sealed record PoolMember
     /// The members whose accounts may answer this one's Claude Code.
     public IReadOnlyList<string>? BorrowsFrom { get; init; }
 
-    public string AccountKey => Account ?? Id;
+    public string AccountKey => Account is null ? Id : (Account + "/" + Organization).ToLowerInvariant();
+
+    public bool SameAllowance(PoolMember other) => Id == other.Id ||
+        (Account is not null && Account.Equals(other.Account, StringComparison.OrdinalIgnoreCase)
+         && (Organization is null || other.Organization is null || Organization.Equals(other.Organization, StringComparison.OrdinalIgnoreCase)));
 }
 
 public sealed record PoolConfiguration
