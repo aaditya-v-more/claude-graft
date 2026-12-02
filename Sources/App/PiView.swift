@@ -76,12 +76,36 @@ struct PiView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .identified("pi.sessions")
             }
+
+            // Without pi-anthropic-auth a pass takes the add-on out, so there is nothing to put back.
+            if shaped, !pool.lenders(of: UsagePoolController.piKey).isEmpty { addOn }
         }
         .formStyle(.grouped)
         .navigationSubtitle("Pi")
         .onAppear {
             shaped = PiHarness.hasAnthropicAuth()
             pool.askAboutPi()
+        }
+    }
+
+    private var addOn: some View {
+        let note = L10n.text("Pi loads claude-graft.ts as it starts or on /reload; a Pi already running keeps the copy it loaded.")
+        return Section {
+            LabeledContent {
+                Button("Reinstall Add-on") { pool.reinstallPiAddOn() }
+                    .help("Take claude-graft.ts out of ~/.pi/agent/extensions and put this Graft's copy back")
+                    .identified("pi.add-on.reinstall")
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Add-on")
+                    Text(note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .spoken(L10n.text("Add-on"), value: note)
+                .identified("pi.add-on")
+            }
         }
     }
 

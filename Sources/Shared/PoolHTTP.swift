@@ -199,6 +199,9 @@ enum PiDoor {
     /// the way the service takes one from a subscription login, so it goes out
     /// under Pi's own login and no other.
     static let shaped = Data("x-anthropic-billing-header:".utf8)
+    /// May follow the session: Pi keeps a conversation on the service as a
+    /// thread only at an address that names it.
+    static let named = "/" + UsagePool.host
 
     /// Nil unless the request names this relay as its host: a browser page
     /// that pointed a name of its own at loopback names that instead.
@@ -210,7 +213,8 @@ enum PiDoor {
         let session = rest[..<slash]
         guard (1...64).contains(session.count),
               session.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
-        return (String(session), String(rest[slash...]))
+        let path = rest[slash...]
+        return (String(session), String(path.hasPrefix(named + "/") ? path.dropFirst(named.count) : path))
     }
 
     /// The head as the service is sent it.
@@ -265,9 +269,9 @@ enum HTTPMessage {
 
     /// An answer the relay makes up itself, shaped like the service's own
     /// errors so Claude Code shows the sentence rather than a parse failure.
-    static func failure(_ status: Int, _ reason: String, _ message: String) -> Data {
+    static func failure(_ status: Int, _ reason: String, _ message: String, type: String = "api_error") -> Data {
         let error: [String: Any] = ["type": "error",
-                                    "error": ["type": "api_error", "message": message]]
+                                    "error": ["type": type, "message": message]]
         let body = (try? JSONSerialization.data(withJSONObject: error)) ?? Data()
         var head = "HTTP/1.1 \(status) \(reason)\r\n"
         head += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"

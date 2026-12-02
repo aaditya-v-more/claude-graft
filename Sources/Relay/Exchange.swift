@@ -48,6 +48,9 @@ final class Exchange {
     /// Far beyond any request with a long history and a few images in it; past
     /// this a body is something other than a conversation.
     static let bodyLimit = 256 * 1024 * 1024
+    /// The most the service takes in one model request: a byte more is refused
+    /// on the declared length alone, before any of the body is read.
+    static let serviceLimit = 128 * 1024 * 1024
 
     private let client: Wire
     private let state: PoolState
@@ -135,6 +138,7 @@ final class Exchange {
             try? await client.send(HTTPMessage.failure(413, "Payload Too Large", "That request is too large for the relay."))
             return false
         }
+        if body.count > Self.serviceLimit { return await refuseOversized(body.count) }
 
         let pinned = PoolRequest.mustStayWithSender(body: body,
                                                     contentEncoding: head.value("content-encoding"))
@@ -185,6 +189,7 @@ final class Exchange {
                 }
                 detour = true
                 if last {
+                    Diagnostics.note("relay unreachable", ["error": error.localizedDescription, "bytes": body.count])
                     try? await client.send(HTTPMessage.failure(
                         502, "Bad Gateway", "The relay could not reach \(UsagePool.host): \(error.localizedDescription)"))
                     return false
@@ -294,6 +299,9 @@ final class Exchange {
                 try? await client.send(HTTPMessage.failure(413, "Payload Too Large", "That request is too large for the relay."))
                 return false
             }
+            if body.count > Self.serviceLimit, PoolRequest.isInference(method: head.method, target: head.target) {
+                return await refuseOversized(body.count)
+            }
             do {
                 answer = try await send(raw + body)
             } catch {
@@ -331,6 +339,15 @@ final class Exchange {
         let more = try await deliver(answer, method: head.method, keepAlive: head.keepsAlive)
         try await upload?.value
         return more
+    }
+
+    /// The service's own answer, given here because after giving it the service
+    /// hangs up on the body still arriving, which reaches the relay as a reset.
+    private func refuseOversized(_ bytes: Int) async -> Bool {
+        Diagnostics.note("relay refused oversized", ["bytes": bytes])
+        try? await client.send(HTTPMessage.failure(413, "Payload Too Large", "Request exceeds the maximum size",
+                                                   type: "request_too_large"))
+        return false
     }
 
     /// The rest of a request's body, as it comes, to the connection its head

@@ -136,6 +136,23 @@ upgraded connection counts as in flight, so a relay stepping aside holds such a
 socket open until it ends or the quarter hour is up, and then the client
 reconnects to the new relay as it would after any dropped network.
 
+**A model request longer than the service takes is refused here.** The service
+refuses a model request declared longer than 128 MiB at once, with a 413
+`request_too_large`, before reading any of it: measured on 2 December 2026,
+134,217,728 bytes declared went on to the login check and one byte more came
+back refused in 40 ms. It then hangs up on the body still arriving. The relay
+writes a request whole before reading the answer, so it saw only the reset,
+answered 502 "could not reach" and sent the request twice more; a Pi
+conversation holding 59 video frames spent two and a half minutes on each of
+Pi's three tries. Now a longer model request gets that same 413 from the relay
+and goes nowhere, and Pi, which reads a 413 as a conversation too long for its
+model, compacts and tries again. The error type matters as much as the status:
+Pi retries anything typed `api_error`, which every other answer the relay makes
+up is. The limit was measured on `/v1/messages` alone, so other requests keep
+the relay's own. A 502 for a service out of reach leaves a `relay unreachable`
+line in the diagnostics log; the first of these left none, and it took Pi's own
+session file to find.
+
 ## Who is asking, and what is lent
 
 **A sender is recognised by its token, and lends the one Desktop gave Claude

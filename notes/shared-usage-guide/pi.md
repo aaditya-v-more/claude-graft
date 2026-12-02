@@ -15,17 +15,31 @@ extension in `~/.pi/agent/extensions`, which Pi 1.7.0 loads with no prompt. An
 extension cannot make Node trust the relay's authority, since
 `NODE_EXTRA_CA_CERTS` is read only as the process starts, but it can move the
 `anthropic` provider's base URL. So the add-on points that at the relay's door,
-`http://127.0.0.1:47823/pi/<session>/`, plain HTTP on loopback.
+`http://127.0.0.1:47823/pi/<session>/api.anthropic.com`, plain HTTP on loopback.
 `registerProvider` merges into the built-in registration and refreshes the
 session's model, so the models, the login, pi-anthropic-auth's shaping and each
-model's `promptCache` lifetimes stay as they were. One thing changes: Pi turns on
-server-side threads only for a base URL containing `api.anthropic.com`
-(`getAnthropicCompat`), so Pi through the door sends whole conversations, as it
-did before threads existed.
+model's `promptCache` lifetimes stay as they were.
+
+**The service's name in the address is what keeps Pi's threads.** Pi keeps a
+conversation on the service as a thread, each request carrying only the turns
+since the last answer, only where the base URL contains `api.anthropic.com`
+(`getAnthropicCompat`). Until 2 December 2026 the door's address did not, and
+every request carried the whole conversation: one reading video frames sent 59
+PNGs, 125 MiB, with every tool call. Through the relay a turn took about half a
+second per megabyte to upload, a median of 19 s at 10–30 MB and 38 s past
+30 MB against 6–7 s direct, until a request passed the service's limit (see
+[the relay](relay-lifecycle-and-identity.md#the-relay)). Pi's own switch,
+`compat.supportsMessageThreads`, reaches an extension only through the
+provider's whole model list, and registering that would freeze Pi's catalogue
+for the session. A follow-up needs nothing more of the relay: pi-anthropic-auth
+puts its billing block on each one, so it is lent, and it stays with the account
+holding the thread as Claude Code's do. One moved elsewhere is answered
+`thread_not_found`, and Pi sends the conversation again as a new thread.
 
 **The door is the relay's port taking an origin-form request** whose path starts
-with `/pi/` (`PiDoor`). The prefix comes off, Host becomes the service's, and
-the request goes through the same exchange as a tunnelled one. The session in
+with `/pi/` (`PiDoor`). The prefix, the session and the service's name after it
+come off, Host becomes the service's, and the request goes through the same
+exchange as a tunnelled one. The session in
 the path is Pi's own session id: Pi's requests carry no session header the way
 Claude Code's do, and without one a conversation could not stay with the
 account that answered it. Only `127.0.0.1:<port>` or `localhost:<port>` is taken
@@ -77,12 +91,34 @@ whether the relay takes Pi at all (`PoolStatus.pi`), since a relay from an
 earlier build answers the door with a 400. A base URL the person set
 themselves, anything but the service or the door, is left alone.
 
+**A new add-on goes in only beside a relay from the same build.** After an
+update, while the keychain is shut, Graft keeps the relay from before (see
+[the relay](relay-lifecycle-and-identity.md#the-relay)), and a relay from
+before 2 December 2026 sends the service's name after the session on as part
+of the path, which the service answers with a 404. Until that relay is
+replaced, Pi's folder is left as it was (`settlePi`, `otherBuild`): an add-on
+already there goes on working with the relay it came with, and where there was
+none Pi goes to the service. The other way round needs nothing, since a relay
+reads the address an earlier add-on sends, so a Pi still running one is lent as
+before, without threads, until it starts again.
+
+**Reinstall Add-on, on the Pi page, takes Pi's copy out and runs a pass,** which
+puts this build's back, or nothing while a relay from another build is kept. It
+is for a copy something else has spoiled: a pass already rewrites one whose
+bytes differ, but only on its next turn, and never one whose bytes match. A Pi
+already running keeps the copy it loaded until it starts again or runs
+`/reload`. The row shows only while Pi draws on someone and has
+pi-anthropic-auth, without which a pass takes the add-on out.
+
 **A session keeps the address it started with,** so the add-on also wraps
 `fetch` once per process: a request bound for the door while the relay does not
 answer goes to the service directly. Concurrent requests share an outstanding
-probe. Each later request checks again because the relay may have quit. The
-wrappers of pi-anthropic-auth and pi-cold-compact compose with
-it in either order.
+probe. Each later request checks again because the relay may have quit;
+measured on 2 December 2026, a check takes half a millisecond at the median and
+reads a 13 KB answer. The valve is kept under a name that changes whenever the
+address it rewrites does, so a `/reload` across such a change puts the new one
+in front of the old, which still asks once more per request. The wrappers of
+pi-anthropic-auth and pi-cold-compact compose with it in either order.
 
 **Quitting Graft leaves the add-on in,** unlike the command line's lines. A Pi
 started after a restart, with no relay, asks the socket, finds nobody and goes
@@ -134,14 +170,16 @@ again there, though pi-cold-compact counts it as warm.
 
 The suite checks what Graft reads of Pi, conversation names included, what it
 writes there, and `PiDoor`'s parsing. `./test-relay.sh` drives the door:
-lending, the shaping guard, the Host and session checks, and a conversation that
-stays on the account that answered it when the order changes, moves only once
-that account is full, and stays where it went even after the first has room
-again. Given a relay that ignores the session in the address, those last checks
-fail. `./test-pi.sh` runs the
+lending, the shaping guard, the Host and session checks, the address naming the
+service, the refusal of a request over the service's limit, and a conversation
+that stays on the account that answered it when the order changes, thread
+follow-ups included, moves only once that account is full, and stays where it
+went even after the first has room again. Given a relay that ignores the session
+in the address, those last checks fail. `./test-pi.sh` runs the
 Pi on the Mac, with whichever of pi-anthropic-auth, pi-cold-compact and
 pi-cache-keeper it has, through a test relay to a stand-in, on a scratch folder
-with a made-up login: the lent answer, the label, a cold compaction whose
+with a made-up login: the lent answer, a follow-up sent as a thread, the label,
+a cold compaction whose
 summary is written by the fallback model in the same conversation on the same
 account, a new session, and the way to the service once the relay is gone. The
 signed-in run is [`Tests/manual/pi.md`](../../Tests/manual/pi.md).

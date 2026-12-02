@@ -99,7 +99,9 @@ class Service(http.server.BaseHTTPRequestHandler):
         seen.append({"path": self.path, "host": self.headers.get("Host"),
                      "token": (self.headers.get("Authorization") or "")[7:], "model": request.get("model"),
                      "shaped": "x-anthropic-billing-header:" in text,
-                     "entrypoint": entrypoint.group(1) if entrypoint else None})
+                     "entrypoint": entrypoint.group(1) if entrypoint else None,
+                     "thread": (request.get("thread") or {}).get("type"),
+                     "messages": len(request.get("messages") or [])})
         payload = answer_stream(request.get("model") or "")
         self.send_response(200)
         for name, value in [("anthropic-ratelimit-unified-status", "allowed"),
@@ -257,6 +259,13 @@ try:
     check(one.get("path") == "/v1/messages?beta=true" and one.get("host") == "api.anthropic.com",
           "and reaches the service at its own address, without the relay's door in the path")
     check(one.get("shaped") is True, "pi-anthropic-auth shaped it the way a subscription login is taken")
+    follow = more[0] if more else {}
+    # A turn can be more than one message; sent whole, the follow-up would also carry the first and its reply.
+    check(one.get("thread") == "create" and follow.get("thread") == "continue"
+            and 0 < follow.get("messages", 0) <= one.get("messages", 0),
+          "Pi keeps the conversation on the service as a thread, the second time sending only the new turn")
+    check(follow.get("token") == LENT and follow.get("shaped") is True,
+          "and that follow-up is shaped and answered by the same account")
     if COLD:
         check(one.get("entrypoint") == "claude-desktop",
               f"pi-cold-compact's label went out with it ({one.get('entrypoint')})")
