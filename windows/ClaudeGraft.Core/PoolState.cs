@@ -202,8 +202,7 @@ public sealed class PoolState
                 string? Previous(string id)
                 {
                     var saved = _conversations.GetValueOrDefault(id)?.Holder ?? configuration.Holders?.GetValueOrDefault(id);
-                    return saved?.Sender == own && candidates.Any(c => c.Id == saved.Member && c.AccountKey == saved.Account)
-                        ? saved.Member : null;
+                    return saved?.Sender == own ? candidates.FirstOrDefault(c => c.AccountKey == saved.Account)?.Id : null;
                 }
                 var existing = Previous(session);
                 var previous = existing ?? parents?.Select(Previous).FirstOrDefault(id => id != null);

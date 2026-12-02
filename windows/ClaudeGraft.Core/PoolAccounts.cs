@@ -18,6 +18,7 @@ public sealed record PoolAccount
     public string? AccountUuid { get; init; }
     public string? OrganizationUuid { get; init; }
     public string? Email { get; init; }
+    public string? DisplayName { get; init; }
     public string? OrganizationName { get; init; }
     public IReadOnlyList<string> Scopes { get; init; } = [];
     public DateTimeOffset Expires { get; init; }
@@ -26,9 +27,9 @@ public sealed record PoolAccount
     /// The colour it wears beside its name, handed out once; null until given one.
     public string? IconPreset { get; init; }
 
-    public string Name => Email ?? OrganizationName ?? L10n.Text("Signed-in account");
+    public string Name => DisplayName ?? Email ?? OrganizationName ?? L10n.Text("Signed-in account");
     public string Title(IEnumerable<PoolAccount> others) =>
-        Email is not null && others.Any(a => a.Id != Id && string.Equals(a.Email, Email, StringComparison.OrdinalIgnoreCase))
+        DisplayName is null && Email is not null && others.Any(a => a.Id != Id && a.DisplayName is null && string.Equals(a.Email, Email, StringComparison.OrdinalIgnoreCase))
             ? Name + " · " + (OrganizationName ?? OrganizationUuid ?? Id) : Name;
     public static bool IsAccount(string key) => key.StartsWith(Prefix, StringComparison.Ordinal);
 }
@@ -48,9 +49,7 @@ public static class PoolAccounts
     public static void Save(IReadOnlyList<PoolAccount> accounts)
     {
         Directory.CreateDirectory(UsagePool.Directory);
-        var temp = File + ".new";
-        System.IO.File.WriteAllText(temp, JsonSerializer.Serialize(accounts, Json));
-        System.IO.File.Move(temp, File, overwrite: true);
+        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(accounts, Json));
     }
 
     /// Gives each account without a colour one, once and in the order they were added:
@@ -76,7 +75,7 @@ public static class PoolAccounts
         var index = Existing(accounts, account);
         var stored = index >= 0 ? account with
         {
-            Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset,
+            Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset, DisplayName = accounts[index].DisplayName,
             OrganizationUuid = account.OrganizationUuid ?? accounts[index].OrganizationUuid,
             OrganizationName = account.OrganizationName ?? accounts[index].OrganizationName,
         } : accounts.Any(a => a.Id == account.Id) ? account with { Id = PoolAccount.Prefix + Guid.NewGuid() } : account;
@@ -84,6 +83,29 @@ public static class PoolAccounts
         else accounts.Add(stored);
         Save(accounts);
         return stored;
+    }
+
+    public static void Rename(string id, string name)
+    {
+        var accounts = Load();
+        var index = accounts.FindIndex(a => a.Id == id);
+        if (index < 0) return;
+        accounts[index] = accounts[index] with { DisplayName = string.IsNullOrWhiteSpace(name) ? null : name.Trim() };
+        Save(accounts);
+    }
+
+    public static void Remove(string id)
+    {
+        var accounts = Load();
+        if (!PoolAccount.IsAccount(id) || accounts.RemoveAll(a => a.Id == id) == 0) return;
+        var sharing = UsageSharing.Read();
+        (sharing with
+        {
+            Order = sharing.Order.Where(key => key != id).ToList(),
+            Lenders = sharing.Lenders.ToDictionary(p => p.Key, p => p.Value.Where(key => key != id).ToList()),
+            Assignments = sharing.Assignments.Where(p => p.Value.To != id).ToDictionary(),
+        }).Save();
+        Save(accounts);
     }
 
     internal static int Existing(List<PoolAccount> accounts, PoolAccount account)

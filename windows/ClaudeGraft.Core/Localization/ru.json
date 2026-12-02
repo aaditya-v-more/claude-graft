@@ -1,4 +1,10 @@
 {
+  "Rename {0}": "Переименовать {0}",
+  "Remove Account": "Удалить аккаунт",
+  "This removes the account from every profile that uses it.": "Аккаунт будет удалён из всех профилей, которые его используют.",
+  "Could not save the account change": "Не удалось сохранить изменение аккаунта",
+  "Login expires {0:g}": "Срок действия входа истекает {0:g}",
+  "Save": "Сохранить",
   "Pi": "Pi",
   "CLI": "CLI",
   "Desktop": "Desktop",

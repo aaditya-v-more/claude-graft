@@ -132,7 +132,8 @@ internal sealed class ExternalBorrowerView : UserControl
         if (Manager is not { } manager) return;
         var lenders = UsageSharing.Load().Lenders.GetValueOrDefault(_key) ?? [];
         var own = Own;
-        var choices = MainPage.SharingClaudes().Concat(PoolAccounts.Load().Select(a => (Key: a.Id, a.Name))).ToList();
+        var accounts = PoolAccounts.Load();
+        var choices = MainPage.SharingClaudes().Concat(accounts.Select(a => (Key: a.Id, Name: a.Title(accounts)))).ToList();
         choices.AddRange(lenders.Except(choices.Select(c => c.Key)).Select(k => (k, App.SharingName(k))));
         foreach (var (key, name) in choices)
         {

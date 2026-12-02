@@ -45,7 +45,8 @@ public sealed class AccountsPage : Page
             var profiles = App.Store.Shortcuts.ToDictionary(s => s.Id.ToString(), s => s.ProfileDir);
             profiles[UsageSharing.MainKey] = GraftPaths.DefaultProfile;
             var status = App.SharingResult?.Status?.Members.ToDictionary(m => m.Id);
-            var keys = profiles.Keys.Where(k => Graft.Account(profiles[k]) != null).Concat(PoolAccounts.Load().Select(a => a.Id)).Distinct();
+            var saved = PoolAccounts.Load().ToDictionary(a => a.Id);
+            var keys = profiles.Keys.Where(k => Graft.Account(profiles[k]) != null).Concat(saved.Keys).Distinct();
             var now = DateTimeOffset.Now;
             DateTimeOffset? Reset(string key) => status?.GetValueOrDefault(key)?.Limits?.WeekReset ??
                 (profiles.TryGetValue(key, out var profile) ? UsageMonitor.Peek(profile)?.Usage?.WeekReset : null);
@@ -70,6 +71,7 @@ public sealed class AccountsPage : Page
                 var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(key)).Select(kv => App.SharingName(kv.Key)).ToList();
                 if (borrowers.Count > 0) row.Children.Add(new TextBlock { Text = L10n.Format("Used by {0}", L10n.List(borrowers)), TextWrapping = TextWrapping.Wrap });
                 if (profile != null) AddSchedule(row, key, profile);
+                else if (saved.TryGetValue(key, out var account)) AddAccountActions(row, account);
                 if (_mode.SelectedIndex == 1)
                 {
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -96,6 +98,48 @@ public sealed class AccountsPage : Page
         }
         finally { _drawing = false; }
     }
+
+    private void AddAccountActions(StackPanel row, PoolAccount account)
+    {
+        row.Children.Add(new TextBlock { Text = L10n.Format("Login expires {0:g}", account.Expires.ToLocalTime()) });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var rename = new Button { Content = L10n.Text("Rename") };
+        var remove = new Button { Content = L10n.Text("Remove Account") };
+        var title = App.SharingName(account.Id);
+        AutomationProperties.SetName(rename, L10n.Format("Rename {0}", title));
+        AutomationProperties.SetName(remove, L10n.Format("Remove {0}", title));
+        rename.Click += async (_, _) => await Edit(false);
+        remove.Click += async (_, _) => await Edit(true);
+        actions.Children.Add(rename);
+        actions.Children.Add(remove);
+        row.Children.Add(actions);
+
+        async Task Edit(bool deleting)
+        {
+            var name = new TextBox { Text = account.DisplayName ?? account.Name, Header = L10n.Text("Name") };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, Title = deleting ? L10n.Format("Remove {0}", title) : L10n.Format("Rename {0}", title),
+                Content = deleting ? L10n.Text("This removes the account from every profile that uses it.") : name,
+                PrimaryButtonText = deleting ? L10n.Text("Remove Account") : L10n.Text("Save"),
+                CloseButtonText = L10n.Text("Cancel"), DefaultButton = deleting ? ContentDialogButton.Close : ContentDialogButton.Primary,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            try
+            {
+                if (deleting) PoolAccounts.Remove(account.Id);
+                else PoolAccounts.Rename(account.Id, name.Text);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                await new ContentDialog { XamlRoot = XamlRoot, Title = L10n.Text("Could not save the account change"),
+                    Content = e.Message, CloseButtonText = L10n.Text("Close") }.ShowAsync();
+            }
+            Draw();
+            App.Instance.SyncSharingSoon();
+        }
+    }
+
     private void AddSchedule(StackPanel row, string key, string profile)
     {
         var shortcut = App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key);

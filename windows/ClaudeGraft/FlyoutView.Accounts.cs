@@ -14,7 +14,7 @@ public sealed partial class FlyoutView
 
     private void Group_Click(object sender, RoutedEventArgs e)
     {
-        App.Settings.UsageByAccount = sender == ByAccount;
+        App.Settings.UsageByAccount = ReferenceEquals(sender, ByAccount);
         App.Settings.Save();
         UpdateGroups();
         LayoutChanged?.Invoke();

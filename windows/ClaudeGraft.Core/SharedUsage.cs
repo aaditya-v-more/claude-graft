@@ -26,16 +26,21 @@ public sealed record UsageSharing
     /// An unreadable file is no sharing rather than a guess at it.
     public static UsageSharing Load()
     {
-        try { return System.IO.File.Exists(File) ? JsonSerializer.Deserialize<UsageSharing>(System.IO.File.ReadAllText(File), Json) ?? new() : new(); }
+        try { return Read(); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+    }
+
+    internal static UsageSharing Read()
+    {
+        try { return JsonSerializer.Deserialize<UsageSharing>(System.IO.File.ReadAllText(File), Json) ?? throw new JsonException(); }
+        catch (FileNotFoundException) { return new(); }
+        catch (DirectoryNotFoundException) { return new(); }
     }
 
     public void Save()
     {
         Directory.CreateDirectory(GraftPaths.OwnData);
-        var temp = File + ".new";
-        System.IO.File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
-        System.IO.File.Move(temp, File, overwrite: true);
+        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(this, Json));
     }
 }
 

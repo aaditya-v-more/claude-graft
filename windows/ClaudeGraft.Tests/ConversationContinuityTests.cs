@@ -55,4 +55,31 @@ public sealed class ConversationContinuityTests
         await File.WriteAllTextAsync(Path.Combine(project, id + ".jsonl"), "{}\n");
         await arrived.Task.WaitAsync(TimeSpan.FromSeconds(8));
     }
+
+    [Fact(DisplayName = "removing one saved account clears only its own settings and refuses unreadable sharing data")]
+    public void RemoveAccount()
+    {
+        using var temp = new TempDir();
+        var previous = GraftPaths.ProfilesRootOverride;
+        GraftPaths.ProfilesRootOverride = temp.Path;
+        try
+        {
+            var first = new PoolAccount { Id = "account:one", Sealed = "" };
+            var second = first with { Id = "account:two" };
+            PoolAccounts.Save([first, second]);
+            File.WriteAllText(UsageSharing.File, "{");
+            Assert.ThrowsAny<System.Text.Json.JsonException>(() => PoolAccounts.Remove(first.Id));
+            Assert.Equal(2, PoolAccounts.Load().Count);
+            new UsageSharing { Order = [first.Id, second.Id], Lenders = new() { ["main"] = [first.Id, second.Id] },
+                Assignments = new() { ["chat"] = new(first.Id, DateTimeOffset.UtcNow) } }.Save();
+            PoolAccounts.Rename(second.Id, "Research");
+            PoolAccounts.Remove(first.Id);
+            Assert.Equal("Research", Assert.Single(PoolAccounts.Load()).Name);
+            var sharing = UsageSharing.Load();
+            Assert.Equal(second.Id, Assert.Single(sharing.Order));
+            Assert.Equal(second.Id, Assert.Single(sharing.Lenders["main"]));
+            Assert.Empty(sharing.Assignments);
+        }
+        finally { GraftPaths.ProfilesRootOverride = previous; }
+    }
 }

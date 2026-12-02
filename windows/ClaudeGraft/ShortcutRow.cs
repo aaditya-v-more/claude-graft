@@ -202,6 +202,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
         {
             nameof(FiveHour), nameof(FiveHourBarVisibility), nameof(Week), nameof(Fable), nameof(FiveHourText), nameof(WeekText),
             nameof(FiveHourBrush), nameof(WeekBrush), nameof(FableBrush),
+            nameof(FiveHourPercent), nameof(WeekPercent), nameof(FablePercent),
             nameof(FableText), nameof(BarsOpacity), nameof(StartEnabled), nameof(StartTooltip), nameof(FiveHourLeft), nameof(WeekLeft), nameof(FableLeft),
         }) Notify(name);
         NotifyStatus();
