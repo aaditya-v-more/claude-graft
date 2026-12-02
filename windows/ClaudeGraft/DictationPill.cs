@@ -11,7 +11,7 @@ namespace ClaudeGraft;
 internal sealed class DictationPill : Window
 {
     private readonly StackPanel _body = new() { Spacing = 6, Padding = new Thickness(16, 10, 16, 10) };
-    private readonly Border _surface = new() { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1) };
+    private readonly Border _surface = new();
     private readonly TextBlock _state = new() { TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly TextBlock _words = new() { TextWrapping = TextWrapping.Wrap };
     private readonly ProgressBar _level = new() { Width = 54, Height = 4, Minimum = 0, Maximum = 1 };
@@ -30,6 +30,10 @@ internal sealed class DictationPill : Window
         AppWindow.IsShownInSwitchers = false;
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         SetWindowLong(hwnd, -20, GetWindowLong(hwnd, -20) | 0x08000080);
+        // Rounded by the window itself: a rounded border inside it left the square's corners black.
+        _hwnd = hwnd;
+        Shape();
+        RemoveNonClientFrame();
         var heading = new Grid { ColumnSpacing = 10 };
         heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -53,10 +57,32 @@ internal sealed class DictationPill : Window
         Closed += (_, _) => App.SettingsChanged -= Colors;
     }
 
+    private readonly nint _hwnd;
+
+    // Showing the window resets its frame, so the shape is set again after each show.
+    private void Shape()
+    {
+        var round = 2;
+        DwmSetWindowAttribute(_hwnd, 33, ref round, sizeof(int));
+    }
+
+    // The light rim and dark band were the frame a borderless presenter still keeps;
+    // as the tray flyout does, the client area is made the whole window.
+    private SubclassProc? _subclass;
+
+    private void RemoveNonClientFrame()
+    {
+        _subclass = (h, msg, w, l, id, data) => msg == 0x0083 && w != 0 ? 0 : DefSubclassProc(h, msg, w, l);
+        SetWindowSubclass(_hwnd, _subclass, 1, 0);
+    }
+
+    private delegate nint SubclassProc(nint hwnd, uint msg, nint wParam, nint lParam, nuint id, nuint refData);
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(nint hwnd, SubclassProc proc, nuint id, nuint refData);
+    [DllImport("comctl32.dll")] private static extern nint DefSubclassProc(nint hwnd, uint msg, nint wParam, nint lParam);
+
     private void Colors()
     {
         _surface.Background = Themed.Brush("SolidBackgroundFillColorBaseBrush");
-        _surface.BorderBrush = Themed.Brush("DividerStrokeColorDefaultBrush");
         _surface.RequestedTheme = Appearance.ToElementTheme(App.Settings.Theme);
         _state.Foreground = _words.Foreground = Themed.Brush("TextFillColorPrimaryBrush");
     }
@@ -85,6 +111,7 @@ internal sealed class DictationPill : Window
         {
             _showing = true;
             AppWindow.Show(activateWindow: false);
+            Shape();
         }
         _scroll.ChangeView(null, _scroll.ScrollableHeight, null, disableAnimation: true);
     }
@@ -97,6 +124,7 @@ internal sealed class DictationPill : Window
         AppWindow.Hide();
     }
 
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(nint window, int index, int value);

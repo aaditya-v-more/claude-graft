@@ -510,7 +510,6 @@ public sealed partial class MainWindow : Window
     private FrameworkElement? CodeSection(string? tag) => tag switch
     {
         "pi" => Borrower(UsageSharing.PiKey, "pi"),
-        "dictation" => new DictationPage(),
         _ => null,
     };
 
@@ -528,7 +527,7 @@ public sealed partial class MainWindow : Window
         {
             "command-line" => typeof(CommandLinePage), "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage),
             "analytics" => typeof(AnalyticsPage), "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage),
-            "search" => typeof(SearchPage),
+            "search" => typeof(SearchPage), "dictation" => typeof(DictationPage),
             "settings" => typeof(SettingsPage), _ => null,
         };
         if (section is not null)
