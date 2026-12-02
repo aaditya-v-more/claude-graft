@@ -655,7 +655,7 @@ internal sealed class TaskbarStrip : IDisposable
         return true;
     }
 
-    private static bool EnergySaverOn()
+    internal static bool EnergySaverOn()
     {
         try { return Microsoft.Windows.System.Power.PowerManager.EnergySaverStatus == Microsoft.Windows.System.Power.EnergySaverStatus.On; }
         catch { return false; }

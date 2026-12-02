@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 
 namespace ClaudeGraft;
@@ -14,7 +15,8 @@ internal sealed class DictationPill : Window
     private readonly Border _surface = new();
     private readonly TextBlock _state = new() { TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly TextBlock _words = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly ProgressBar _level = new() { Width = 54, Height = 4, Minimum = 0, Maximum = 1 };
+    private readonly Canvas _level = new() { Height = 18, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly List<double> _heard = [];
     private readonly ScrollViewer _scroll;
     private bool _showing;
     private nint _anchor;
@@ -36,8 +38,8 @@ internal sealed class DictationPill : Window
         RemoveNonClientFrame();
         var heading = new Grid { ColumnSpacing = 10 };
         heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         heading.Children.Add(new FontIcon { Glyph = "\uE720", FontSize = 14 });
         heading.Children.Add(_state);
         heading.Children.Add(_level);
@@ -90,7 +92,8 @@ internal sealed class DictationPill : Window
     public void Show(nint anchor, string state, string words, double? level)
     {
         _level.Visibility = level is null ? Visibility.Collapsed : Visibility.Visible;
-        _level.Value = Math.Clamp(((level ?? -60) + 60) / 55, 0, 1);
+        if (level is { } heard) Listen(Math.Clamp((heard + 60) / 55, 0, 1));
+        else StopDrawing();
         if (_showing && anchor == _anchor && _state.Text == state && _words.Text == words) return;
         _anchor = anchor;
         _state.Text = state;
@@ -116,11 +119,71 @@ internal sealed class DictationPill : Window
         _scroll.ChangeView(null, _scroll.ScrollableHeight, null, disableAnimation: true);
     }
 
+    // The voice as bars filling the bar's right side, newest entering at the right edge and
+    // fading out leftward so older sound recedes rather than ending at a hard line. Levels
+    // arrive with the controller's tick; the bars glide between them at the display's rate.
+    private const double BarWidth = 3, BarGap = 2, Pitch = BarWidth + BarGap;
+    private DateTime _heardAt, _drawnAt;
+    private double _spacing = 40;
+    private bool _drawing, _energySaver;
+
+    private void Listen(double loudness)
+    {
+        var now = DateTime.UtcNow;
+        if (_heard.Count > 0) _spacing = Math.Clamp((now - _heardAt).TotalMilliseconds, 15, 120);
+        _heardAt = now;
+        _heard.Add(loudness);
+        var keep = (int)(_level.ActualWidth / Pitch) + 2;
+        if (_heard.Count > keep) _heard.RemoveRange(0, _heard.Count - keep);
+        if (_drawing) return;
+        _drawing = true;
+        // Read once per recording, not per frame, as the taskbar strip does.
+        _energySaver = TaskbarStrip.EnergySaverOn();
+        CompositionTarget.Rendering += Draw;
+    }
+
+    private void StopDrawing()
+    {
+        if (!_drawing) return;
+        _drawing = false;
+        CompositionTarget.Rendering -= Draw;
+        _heard.Clear();
+    }
+
+    private void Draw(object? sender, object e)
+    {
+        var now = DateTime.UtcNow;
+        // Energy saver holds it near 60 a second, the taskbar strip's cap.
+        if (_energySaver && (now - _drawnAt).TotalMilliseconds < 15) return;
+        _drawnAt = now;
+        var width = _level.ActualWidth;
+        var height = _level.Height;
+        _level.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new(0, 0, width, height) };
+        var count = _heard.Count;
+        while (_level.Children.Count < count)
+            _level.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle { Width = BarWidth, RadiusX = 1.5, RadiusY = 1.5 });
+        while (_level.Children.Count > count) _level.Children.RemoveAt(_level.Children.Count - 1);
+        var glide = Math.Min(1, (now - _heardAt).TotalMilliseconds / _spacing);
+        for (var k = 0; k < count; k++)
+        {
+            var bar = (Microsoft.UI.Xaml.Shapes.Rectangle)_level.Children[k];
+            var age = count - 1 - k;
+            var x = width - Pitch * (age + glide);
+            var tall = Math.Max(3, _heard[k] * height);
+            bar.Fill = _state.Foreground;
+            bar.Height = tall;
+            bar.Opacity = width > 0 ? Math.Pow(Math.Clamp(x / width, 0, 1), 1.6) : 0;
+            Canvas.SetLeft(bar, x);
+            Canvas.SetTop(bar, (height - tall) / 2);
+        }
+    }
+
     public void Hide()
     {
         if (!_showing) return;
         _showing = false;
         _words.Text = "";
+        StopDrawing();
         AppWindow.Hide();
     }
 
