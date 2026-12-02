@@ -36,7 +36,7 @@ internal sealed class TaskbarStrip : IDisposable
     // buttons fade only the fill, linearly over 83 ms; their border swaps at once.
     private double _wash, _washFrom;
     private System.Diagnostics.Stopwatch? _washClock;
-    private const double WashMs = 83;
+    private static readonly double WashMs = Motion.Ms(83);
     private double _offset, _fromOffset;
     private DateTime _scrollFrom;
     // Scrolling moves by the clock, so a late tick catches up instead of slowing the title.
@@ -52,7 +52,7 @@ internal sealed class TaskbarStrip : IDisposable
     private Signal _dotFrom;
     private System.Diagnostics.Stopwatch? _titleClock, _dotClock, _iconClock, _usageClock;
     private readonly Dictionary<int, System.Diagnostics.Stopwatch> _ringClocks = [];
-    private const double SlideMs = 200, PopMs = 250, FadeMs = 150;
+    private static readonly double SlideMs = Motion.Ms(200), PopMs = Motion.Ms(250), FadeMs = Motion.Ms(150);
     private RECT _at;
     // From the timer's thread: 0 where Widgets is not beside the tray, -1 where it is
     // but could not be found, otherwise its left edge.

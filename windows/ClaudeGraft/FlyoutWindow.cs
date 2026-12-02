@@ -257,7 +257,7 @@ public sealed class FlyoutWindow : Window
             do
             {
                 if (id != Volatile.Read(ref _slideId)) return;
-                t = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / ms);
+                t = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / Motion.Ms(ms));
                 // Power-5 in or out, to match EverythingToolbar's feel.
                 var eased = easeIn ? Math.Pow(t, 5) : 1 - Math.Pow(1 - t, 5);
                 var dx = (int)Math.Round(from.X + (to.X - from.X) * eased);

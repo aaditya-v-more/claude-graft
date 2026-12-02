@@ -30,6 +30,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         RootGrid.SizeChanged += (_, e) =>
         {
+            if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
             var compact = e.NewSize.Height < 650;
             if (_compactRows == compact) return;
             _compactRows = compact;
@@ -143,23 +144,40 @@ public sealed partial class MainWindow : Window
         if (_paneMoving) return;
         _paneMoving = true;
         var opening = !_paneOpen;
+        // The footer goes first and comes back last, so the sliding icons never cross it.
+        if (opening) MovePane(true);
+        else FadeFooter(0, 80, () => MovePane(false));
+    }
+
+    private void MovePane(bool opening)
+    {
         // At the rail an open Claudes group leaves its rows' height as a gap under the icons,
         // so it folds with the pane and opens again as the pane does.
         if (!opening) { _claudesWereOpen = ClaudeGroup.IsExpanded; ClaudeGroup.IsExpanded = false; }
         else if (_claudesWereOpen) ClaudeGroup.IsExpanded = true;
+        PaneFooterPanel.Visibility = Visibility.Collapsed;
         if (Named<FrameworkElement>(Sections, "PaneContentGrid", _ => true) is { } items)
         {
             items.HorizontalAlignment = HorizontalAlignment.Left;
             _paneItems = items;
         }
+        if (!opening) _graftGap = RailGap();
         var started = DateTime.UtcNow;
         void Step(object? _, object __)
         {
-            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / 220);
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(220));
             var eased = 1 - Math.Pow(1 - t, 3);
             SetPane(RailWidth + (PaneWidth - RailWidth) * (opening ? eased : 1 - eased));
+            DropGraftItems(opening ? 1 - eased : eased);
             if (t < 1) return;
             CompositionTarget.Rendering -= Step;
+            if (opening)
+            {
+                PaneFooterPanel.Opacity = 0;
+                PaneFooterPanel.Visibility = Visibility.Visible;
+                FadeFooter(1, 150, null);
+            }
+            else SettleGraftGap();
             _paneOpen = opening;
             _paneMoving = false;
         }
@@ -167,6 +185,65 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _claudesWereOpen;
+
+
+    // At the rail Settings and the guide sit at the foot of the pane; open, they follow the list.
+    // A spacer in the list grows to push them down, so they move in the same layout pass as
+    // everything above them; moving them by measurement always ran a frame behind and shook.
+    private double _graftGap, _graftShare;
+
+    private ScrollViewer? MenuScroller => Named<ScrollViewer>(Sections, "MenuItemsScrollViewer", _ => true);
+
+    // The room left under the list at the rail: headings fold away there, and the Claudes are closed.
+    private double RailGap()
+    {
+        if (MenuScroller is not { } list) return 0;
+        Sections.UpdateLayout();
+        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        if (PaneExpansion > 0)
+            content -= Headers.Sum(h => h.ActualHeight + h.Margin.Top + h.Margin.Bottom);
+        return Math.Max(0, list.ViewportHeight - content);
+    }
+
+    private void DropGraftItems(double share)
+    {
+        _graftShare = share;
+        var height = Math.Round(_graftGap * share);
+        GraftGap.Height = height;
+        GraftGap.Visibility = height > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // The list's own extent stretches to fill the pane, so its content ends where its last row does.
+    private double ListBottom(ScrollViewer list) =>
+        Sections.MenuItems.OfType<NavigationViewItem>().LastOrDefault() is { } last
+            ? last.TransformToVisual(list).TransformPoint(default).Y + last.ActualHeight + last.Margin.Bottom
+            : 0;
+
+    // At rest the gap is measured outright, which also covers the window being resized at the rail.
+    private void SettleGraftGap()
+    {
+        if (_graftShare == 0 || MenuScroller is not { } list) return;
+        Sections.UpdateLayout();
+        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        _graftGap = Math.Max(0, list.ViewportHeight - content);
+        DropGraftItems(1);
+    }
+
+    private void FadeFooter(double to, double milliseconds, Action? then)
+    {
+        var from = PaneFooterPanel.Opacity;
+        var started = DateTime.UtcNow;
+        void Step(object? _, object __)
+        {
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(milliseconds));
+            PaneFooterPanel.Opacity = from + (to - from) * t;
+            if (t < 1) return;
+            CompositionTarget.Rendering -= Step;
+            then?.Invoke();
+        }
+        CompositionTarget.Rendering += Step;
+    }
+
 
     private void SetPane(double width)
     {
@@ -197,7 +274,7 @@ public sealed partial class MainWindow : Window
         }
         ClaudeCount.Opacity = shown;
         ClaudeCount.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var item in Sections.MenuItems.Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>())
+        foreach (var item in Sections.MenuItems.Concat(Sections.FooterMenuItems).Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>())
         {
             // WinUI's own fold drops the item's right-hand margin so the icon fills the highlight;
             // this fold never changes its state, so the margin goes with the width instead.

@@ -87,14 +87,16 @@
                                     AutomationProperties.AutomationId="sidebar.analytics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItemHeader x:Name="GraftGap" Visibility="Collapsed" MinHeight="0" Padding="0" Margin="0"
+                                          IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
                 <NavigationViewItemHeader x:Name="GraftHeader" local:Localized.Content="Claude Graft" />
-                <NavigationViewItem x:Name="SettingsItem" Tag="settings" local:Localized.Content="Settings" local:Localized.ToolTip="Settings"
-                                    AutomationProperties.AutomationId="sidebar.settings">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
                 <NavigationViewItem Tag="guide" local:Localized.Content="How to Use Graft" local:Localized.ToolTip="How to Use Graft"
                                     AutomationProperties.AutomationId="sidebar.guide">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE82D;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="SettingsItem" Tag="settings" local:Localized.Content="Settings" local:Localized.ToolTip="Settings"
+                                    AutomationProperties.AutomationId="sidebar.settings">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.PaneFooter>

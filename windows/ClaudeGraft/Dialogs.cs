@@ -41,7 +41,7 @@ public static class Dialogs
         void Add(DependencyObject target, string property, double from, double to, int ms, Microsoft.UI.Xaml.Media.Animation.EasingFunctionBase? easing)
         {
             var animation = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-                { From = from, To = to, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = easing };
+                { From = from, To = to, Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms)), EasingFunction = easing };
             Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(animation, target);
             Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(animation, property);
             story.Children.Add(animation);
