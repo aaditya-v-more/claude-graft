@@ -174,11 +174,14 @@ public sealed partial class FlyoutView : UserControl
         void ShowSource()
         {
             rows.Children.Clear();
-            var current = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
+            var currentSharing = UsageSharing.Load();
+            AddNextChoices(rows, currentSharing, _conversationSource);
+            var current = SharedChats.Build(App.SharingResult?.Status, currentSharing, ChatOnScreen.RecordFor,
                 null, null, ChatOnScreen.ExternalRecord);
-            foreach (var chat in SharedChats.Recent(current, _conversationSource, DateTimeOffset.UtcNow))
+            var recent = SharedChats.Recent(current, _conversationSource, DateTimeOffset.UtcNow);
+            foreach (var chat in recent)
                 rows.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
-            if (rows.Children.Count == 0) rows.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
+            if (recent.Count == 0) rows.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
         }
         picker.SelectionChanged += (_, _) =>
         {
@@ -190,16 +193,11 @@ public sealed partial class FlyoutView : UserControl
         ShowSource();
     }
 
-    private void ShowChats()
+    private static void AddNextChoices(StackPanel target, UsageSharing sharing, SharedChats.Source source)
     {
-        var front = FrontClaude.Profile;
-        var frontKey = KeyOf(front);
-        var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
-            frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front), ChatOnScreen.ExternalRecord);
-        ChatList.Children.Clear();
-        ConversationsButton.Visibility = App.Settings.ShowConversations ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var (sender, lenders) in UsageSharing.Load().Lenders.Where(p => p.Value.Count > 0))
+        foreach (var (sender, lenders) in sharing.Lenders.Where(p => p.Value.Count > 0))
         {
+            if (!SharedChats.Includes(source, sender)) continue;
             var waiting = App.SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == sender && n.Until > DateTimeOffset.Now);
             var menu = new MenuFlyout();
             void Choice(string label, string? account)
@@ -213,8 +211,19 @@ public sealed partial class FlyoutView : UserControl
             var button = new DropDownButton { Content = L10n.Format("Next conversation in {0}: {1}", NameOf(sender),
                 waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account)), Flyout = menu };
             AutomationProperties.SetAutomationId(button, "flyout.next." + sender);
-            ChatList.Children.Add(button);
+            target.Children.Add(button);
         }
+    }
+
+    private void ShowChats()
+    {
+        var front = FrontClaude.Profile;
+        var frontKey = KeyOf(front);
+        var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
+            frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front), ChatOnScreen.ExternalRecord);
+        ChatList.Children.Clear();
+        ConversationsButton.Visibility = App.Settings.ShowConversations ? Visibility.Visible : Visibility.Collapsed;
+        AddNextChoices(ChatList, UsageSharing.Load(), SharedChats.Source.All);
         Conversations.Visibility = !App.Settings.ShowConversations && chats.Count == 0 && ChatList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (chats.Count == 0 || App.Settings.ShowConversations) return;
         var inFront = chats[0].Claude == frontKey ? chats[0] : null;

@@ -177,6 +177,7 @@ public sealed class FlyoutWindow : Window
         {
             _shown = false;
             _view.OpenForUsage = false;
+            if (_conversations) _view.SetConversationView(false);
             _hiding = false;
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             // Order matters. First push the window right off every screen, so it is

@@ -126,7 +126,8 @@ public sealed class ChatFocus
         if (_shown.TryGetValue(store, out var shown))
         {
             var stillThere = records.Any(r => r.Session == shown.Session);
-            if (!stillThere && (best is null || best.FocusedAt <= shown.At))
+            var survivingPane = best is { Beside: { } beside } && beside == shown.Session && best.FocusedAt == shown.At;
+            if (!stillThere && !survivingPane && (best is null || best.FocusedAt <= shown.At))
             {
                 // One look can land while Claude rewrites the file; two cannot.
                 var missing = shown.Missing + 1;

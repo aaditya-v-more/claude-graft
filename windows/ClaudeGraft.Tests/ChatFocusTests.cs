@@ -30,14 +30,18 @@ public class ChatFocusTests
     public void SidePane()
     {
         var side = ChatFocus.Parse("""{"sessionId":"side","lastFocusedAt":300,"spawnedFrom":{"btw":true,"sessionId":"local_parent"}}"""u8, T0)!;
-        var files = new Dictionary<string, ChatFocus.Record> { ["local_parent.json"] = R("parent", 100), ["local_side.json"] = side };
+        var files = new Dictionary<string, ChatFocus.Record> { ["local_parent.json"] = R("local_parent", 100), ["local_side.json"] = side };
+        var focus = new ChatFocus();
         ChatFocus.FoldSideFocus(files);
         Assert.Equal(300, files["local_parent.json"].FocusedAt);
         Assert.Null(files["local_side.json"].FocusedAt);
+        Assert.Equal("local_parent", Look(focus, "main", ("main", files.Values.ToArray())));
         files.Remove("local_parent.json");
         files["local_side.json"] = side;
         ChatFocus.FoldSideFocus(files);
         Assert.Equal(300, files["local_side.json"].FocusedAt);
+        Look(focus, "main", ("main", files.Values.ToArray()));
+        Assert.Equal("side", focus.ShownSession("main"));
     }
 
     [Fact(DisplayName = "a focus the mirror copied into another Claude's store is not that Claude's")]

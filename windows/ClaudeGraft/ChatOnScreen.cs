@@ -44,6 +44,7 @@ public static class ChatOnScreen
     private static void TranscriptArrived()
     {
         lock (TranscriptGate) ReadTitles();
+        _debounce?.Change(0, Timeout.Infinite);
         _ui?.TryEnqueue(() => Changed?.Invoke());
     }
 
@@ -194,6 +195,8 @@ public static class ChatOnScreen
                     var shown = Focus.ShownSession(profile);
                     var record = records.FirstOrDefault(r => r.Session == shown);
                     var cli = record?.Cli;
+                    if (title is null && record is { Archived: false, FocusedAt: not null } && cli is not null)
+                        title = _transcripts.Titles.GetValueOrDefault(cli);
                     var turn = record is null || title is null ? (ChatFocus.Turn.None, null) : (ChatFocus.TurnOf(record, record.Cli is string c && Asking.TryGetValue(c, out var asked) ? asked : null), record.TurnEdgeAt);
                     if (Turns.GetValueOrDefault(profile) != turn) { Turns[profile] = turn; changed = true; }
                     if (OnScreenCli.GetValueOrDefault(profile) != cli) { OnScreenCli[profile] = cli; changed = true; }
