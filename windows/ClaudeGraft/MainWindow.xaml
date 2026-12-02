@@ -52,7 +52,7 @@
                 <NavigationViewItemHeader x:Name="ClaudeHeader" local:Localized.Content="Claude" />
                 <NavigationViewItem x:Name="ClaudeGroup" local:Localized.Content="Claudes" local:Localized.ToolTip="Claudes" SelectsOnInvoked="False"
                                     AutomationProperties.AutomationId="sidebar.claudes">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7C4;" /></NavigationViewItem.Icon>
                     <NavigationViewItem.InfoBadge><InfoBadge x:Name="ClaudeCount" Background="Transparent" FontSize="12" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" /></NavigationViewItem.InfoBadge>
                     <NavigationViewItem.MenuItems>
                         <NavigationViewItem x:Name="NewClaudeItem" local:Localized.Content="New Shortcut" Tag="new" SelectsOnInvoked="False"
@@ -81,7 +81,7 @@
                 </NavigationViewItem>
                 <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" local:Localized.ToolTip="Accounts"
                                     AutomationProperties.AutomationId="sidebar.accounts">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE77B;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" local:Localized.ToolTip="Analytics"
                                     AutomationProperties.AutomationId="sidebar.analytics">
