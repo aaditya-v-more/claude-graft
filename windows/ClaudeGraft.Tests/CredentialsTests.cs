@@ -24,6 +24,14 @@ public class CredentialCryptoTests
         return blob;
     }
 
+    [Fact(DisplayName = "a login in the selected organization wins over a later expiry elsewhere")]
+    public void SelectsTheActiveOrganization()
+    {
+        var json = System.Text.Encoding.UTF8.GetBytes("""{"user:work:https://api.anthropic.com:user:profile":{"token":"work","expiresAt":4102444700000},"acct:a|user:home:https://api.anthropic.com:user:profile":{"token":"home","expiresAt":4102444800000}}""");
+        Assert.Equal("work", ClaudeCredentials.BestToken(json, ["user:profile"], "WORK")?.Value);
+        Assert.Equal("home", ClaudeCredentials.BestToken(json, ["user:profile"], null)?.Value);
+    }
+
     [Fact(DisplayName = "a v10 blob round-trips through the same key it was sealed with")]
     public void RoundTrips()
     {

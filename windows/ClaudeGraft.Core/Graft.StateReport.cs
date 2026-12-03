@@ -35,6 +35,24 @@ public static partial class Graft
         return null;
     }
 
+    // Read only the account label for the interactive CLI page. The state report
+    // continues to use account and organization IDs without including email.
+    public static string? CommandLineEmail()
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(GraftPaths.ClaudeConfigFile));
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("oauthAccount", out var oauth) && oauth.ValueKind == JsonValueKind.Object
+                && oauth.TryGetProperty("emailAddress", out var email) && email.ValueKind == JsonValueKind.String)
+                return email.GetString()?.Trim();
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (JsonException) { }
+        return null;
+    }
+
     /// The device a profile registered as. Each profile has its own, so chats
     /// made under an earlier one show as from another device.
     public static string? DeviceIdentifier(string profile)

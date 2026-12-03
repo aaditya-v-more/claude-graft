@@ -38,6 +38,18 @@ public sealed class StateReportTests : IDisposable
     private void LogIn(string account) => File.WriteAllText(GraftPaths.ClaudeConfigFileOverride!,
         $"{{\"oauthAccount\":{{\"accountUuid\":\"{account}\",\"organizationUuid\":\"{Org}\",\"emailAddress\":\"{Email}\"}}}}");
 
+    [Fact]
+    public void CliPageReadsTheAccountLabelAgainAfterExternalLoginChanges()
+    {
+        Assert.Null(Graft.CommandLineEmail());
+        LogIn(Owner);
+        Assert.Equal(Email, Graft.CommandLineEmail());
+        File.WriteAllText(GraftPaths.ClaudeConfigFileOverride!, "{");
+        Assert.Null(Graft.CommandLineEmail());
+        File.Delete(GraftPaths.ClaudeConfigFileOverride!);
+        Assert.Null(Graft.CommandLineEmail());
+    }
+
     private string MakeProfile(string name, string account, params string[] chats)
     {
         var profile = Path.Combine(GraftPaths.ProfilesRoot, name);

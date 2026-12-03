@@ -1,6 +1,8 @@
 # Dictation
 
-A key held in any app, what is said typed where the cursor is. Read this before changing anything named `Dictation…` in `Sources/App`. It is on the Mac alone, and off until somebody turns it on, on its own page in the window.
+A key held in any app, what is said typed where the cursor is. Read this before changing dictation in `Sources/App` or `windows/ClaudeGraft`. The feature is off until somebody turns it on from its own page.
+
+On Windows the default is Right Ctrl. The permission link opens Windows microphone privacy settings. UI Automation checks the focused field before dictation sends audio and again before typing. History lives in the user's local app data. See the [Windows dictation case](../Tests/manual/windows-dictation.md).
 
 ## The service
 

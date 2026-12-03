@@ -4,12 +4,15 @@
 // only beside @gotgenes/pi-anthropic-auth, which shapes each request the way
 // the service takes it from a subscription login.
 import { connect } from "node:net";
+import { createHmac, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const PORT = 47823;
 const SOCKET = join(homedir(), "Library/Application Support/ClaudeGraft/pool/relay.sock");
+type WindowsControl = { pipe: string; key: string };
+const WINDOWS_CONTROL: WindowsControl | undefined = undefined;
 const SERVICE = "https://api.anthropic.com";
 const DOOR = `http://127.0.0.1:${PORT}/pi/`;
 // Pi keeps a conversation on the service as a thread, sending only what is new,
@@ -31,20 +34,25 @@ type Shared = typeof globalThis & { [VALVE]?: true; [PROBE]?: Promise<boolean> }
 function askRelay(): Promise<boolean> {
 	return new Promise((resolve) => {
 		let heard = "";
-		const socket = connect(SOCKET);
+		const control = WINDOWS_CONTROL as WindowsControl | undefined;
+		const challenge = control ? randomBytes(32).toString("hex") : undefined;
+		const socket = connect(control?.pipe ?? SOCKET);
 		const done = () => {
 			socket.destroy();
 			try {
-				resolve(JSON.parse(heard).pi === true);
+				const reply = JSON.parse(heard);
+				const proof = control && createHmac("sha256", Buffer.from(control.key, "hex")).update(challenge!).digest("hex");
+				resolve(reply.pi === true && (!control || reply.piProof === proof));
 			} catch {
 				resolve(false);
 			}
 		};
 		socket.setTimeout(2000, done);
 		socket.on("error", done);
-		socket.on("connect", () => socket.end("{}\n"));
+		socket.on("connect", () => socket.write(JSON.stringify({ piChallenge: challenge }) + "\n"));
 		socket.on("data", (chunk) => {
 			heard += chunk;
+			if (heard.includes("\n") || heard.length > 2_000_000) done();
 		});
 		socket.on("end", done);
 	});

@@ -76,8 +76,9 @@ public class TrayLifetimeTests
         InOrder(shutdown, "_quitting = true;", "_strip?.Dispose();", "await _flyout.PrepareForExitAsync();", "_window?.CloseForExit();", "_flyout?.Close();", "Exit();");
         var flyout = AppSource("FlyoutWindow.cs");
         var teardown = flyout[flyout.IndexOf("internal async Task PrepareForExitAsync()", StringComparison.Ordinal)..];
-        InOrder(teardown, "Interlocked.Increment(ref _slideId);", "await _slide;", "ReleaseBackdrop();");
-        InOrder(teardown, "private void ReleaseBackdrop()", "controller.RemoveAllSystemBackdropTargets();", "controller.Dispose();");
+        InOrder(teardown, "Interlocked.Increment(ref _slideId);", "await _slide;", "_view.ReleaseMaterial();");
+        var view = AppSource("FlyoutView.xaml.cs");
+        InOrder(view[view.IndexOf("public void ReleaseMaterial()", StringComparison.Ordinal)..], "MaterialSurface.SystemBackdrop = null;");
     }
 
     private static void InOrder(string source, params string[] steps)

@@ -52,7 +52,9 @@ public sealed partial class FlyoutView : UserControl
     public FlyoutView()
     {
         InitializeComponent();
-        App.UpdateProgressChanged += ReflectUpdate;
+        DrawPanelEdges();
+        ClipMaterial();
+        Body.SizeChanged += (_, _) => FollowBody();        App.UpdateProgressChanged += ReflectUpdate;
         Setup.RecheckRequested += Reload;
         Staging.Changed += Reload;
         Setup.Acted += () => DismissRequested?.Invoke();
@@ -70,16 +72,55 @@ public sealed partial class FlyoutView : UserControl
             UpdateRefreshButton();
         };
         _clock.Start();
-        App.SharingChanged += () => { ShowChats(); LayoutChanged?.Invoke(); };
+        App.FlyoutLayoutChanged += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            foreach (var row in Rows) row.LayoutSettingChanged();
+            ShowChats();
+            LayoutChanged?.Invoke();
+        });
+        App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); ShowChats(); LayoutChanged?.Invoke(); };
         App.RecoveredChanged += () => { ShowRecovered(); LayoutChanged?.Invoke(); };
+        // Rows fill in after they are added (titles, pickers); the popup grows in the same pass rather than scrolling.
+        DirectList.SizeChanged += (_, e) => { if (_direct && e.NewSize.Height > e.PreviousSize.Height + 0.5) LayoutChanged?.Invoke(); };
         ChatOnScreen.Changed += ShowChats;
     }
 
-    /// Paints the flyout's own surface opaque, for the Solid backdrop where there
-    /// is no material behind it, or leaves it transparent so a material shows
-    /// through. The window's mica is what the transparent case reveals.
-    public void SetOpaqueSurface(bool opaque) =>
-        OpaqueSurface.Visibility = opaque ? Visibility.Visible : Visibility.Collapsed;
+    /// The panel's material, from the settings; None, or a machine that cannot render one, gets the
+    /// opaque fill.
+    public void SetMaterial(Func<Microsoft.UI.Xaml.Media.SystemBackdrop?> make)
+    {
+        _material = make;
+        var material = make();
+        var swap = ++_materialSwap;
+        OpaqueSurface.Visibility = material is null ? Visibility.Visible : Visibility.Collapsed;
+        // A backdrop replaced while still connected is called back for a target it has lost, and throws;
+        // the old one is let go first and the new one attached once it has disconnected.
+        MaterialSurface.SystemBackdrop = null;
+        if (material is null) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (swap == _materialSwap) MaterialSurface.SystemBackdrop = material;
+        });
+    }
+    private int _materialSwap;
+    private Func<Microsoft.UI.Xaml.Media.SystemBackdrop?>? _material;
+
+    /// Detaching the material needs XAML still running, so it happens before exit, not on close.
+    public void ReleaseMaterial()
+    {
+        _material = null;
+        _materialSwap++;
+        MaterialSurface.SystemBackdrop = null;
+    }
+
+    private void ClipMaterial()
+    {
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(MaterialClip);
+        var shape = visual.Compositor.CreateRoundedRectangleGeometry();
+        shape.CornerRadius = new System.Numerics.Vector2(8, 8);
+        visual.Clip = visual.Compositor.CreateGeometricClip(shape);
+        MaterialClip.SizeChanged += (_, e) => shape.Size = new System.Numerics.Vector2((float)e.NewSize.Width, (float)e.NewSize.Height);
+    }
 
     /// Rebuilds the list and refreshes usage. Called each time the flyout opens,
     /// but not as a press: the endpoint rate-limits hard, and someone who opens
@@ -107,6 +148,7 @@ public sealed partial class FlyoutView : UserControl
             if (!keep) Rows.Add(row);
             _ = LoadUsage(row);
         }
+        UpdateGroups();
         ReflectUpdate();
         ShowChats();
         ShowRecovered();
@@ -137,15 +179,413 @@ public sealed partial class FlyoutView : UserControl
     /// The conversation on screen in the Claude in front comes first and alone;
     /// the rest wait behind a line saying how many, so they never push the
     /// figures off a short screen.
+    private SharedChats.Source _conversationSource;
+
+    public void SetConversationView(bool direct)
+    {
+        _direct = direct;
+        Host.MinHeight = HeldHeight;
+        Place(_dayShown);
+        DirectScroller.Visibility = direct ? Visibility.Visible : Visibility.Collapsed;
+        UsagePanel.Visibility = direct ? Visibility.Collapsed : Visibility.Visible;
+        if (direct) PopulateConversations(DirectList, withNext: true);
+        else DirectList.Children.Clear();
+    }
+
+
+    /// The panel's shadow is a composition drop shadow shaped by the rounded rectangle under the panel; the
+    /// XAML shadow draws nothing on a clear window.
+    private void DrawPanelEdges()
+    {
+        Microsoft.UI.Composition.SpriteVisual? sprite = null;
+        ShadowHost.SizeChanged += (_, e) =>
+        {
+            if (sprite is null)
+            {
+                var compositor = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(ShadowHost).Compositor;
+                var shadow = compositor.CreateDropShadow();
+                shadow.BlurRadius = 24;
+                shadow.Opacity = 0.35f;
+                shadow.Offset = new System.Numerics.Vector3(0, 4, 0);
+                shadow.Color = Microsoft.UI.Colors.Black;
+                shadow.Mask = ShadowHost.GetAlphaMask();
+                sprite = compositor.CreateSpriteVisual();
+                sprite.Shadow = shadow;
+                Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(ShadowHost, sprite);
+            }
+            sprite.Size = new System.Numerics.Vector2((float)e.NewSize.Width, (float)e.NewSize.Height);
+        };
+    }
+
+    public void HoldScrollBar(bool hold)
+    {
+        if (hold) DirectScroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        else DirectScroller.ClearValue(ScrollViewer.VerticalScrollBarVisibilityProperty);
+    }
+
+    /// A window hidden under the pointer never tells its buttons the pointer left, so they reopen lit.
+    public void ResetPointerStates() => ResetPointerStates(this);
+
+    private static void ResetPointerStates(DependencyObject parent)
+    {
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is Control { IsEnabled: true } control and (Button or DropDownButton or HyperlinkButton))
+                VisualStateManager.GoToState(control, "Normal", false);
+            ResetPointerStates(child);
+        }
+    }
+
+    private bool _direct;    private double Spare => _direct ? 0 : Reserve;
+
+    private bool _dayOpen;
+    private EventHandler<object>? _dayStep;
+    private double _dayShown;   // 0 closed, 1 open, between while moving
+
+    /// The height the open list adds, in DIPs. The window is always this much taller than the closed
+    /// flyout, so opening or closing never resizes it: only composition properties and the window's
+    /// region move.
+    public double Reserve { get; private set; }
+
+    /// The clear margin around the panel that its shadow falls in, in DIPs; the XAML pads by the same.
+    public const double ShadowMargin = 24;
+
+    /// Whether the flyout hangs from the top of the screen, so the list grows downward.
+    public bool TopAnchored
+    {
+        get => _topAnchored;
+        set { if (_topAnchored == value) return; _topAnchored = value; Place(_dayShown); }
+    }
+    private bool _topAnchored;
+
+    /// How much of the reserve is not yet open, in DIPs; what the window region leaves out.
+    public double Hidden => Spare * (1 - _dayShown) + _groupSlack;
+
+    /// How much shorter the body is than the window holds room for; the panel is cut short by this much.
+    private double _groupSlack;
+
+    /// The panel's edge follows the body as it resizes, in the same layout pass, so they never part.
+    private void FollowBody(bool settle = false)
+    {
+        var room = Host.MinHeight - 2 * ShadowMargin;
+        var slack = room > 0 ? Math.Max(0, room - Body.ActualHeight) : 0;
+        // A rebuilt list is short for a pass or two while its rows are realised; a shrink that does not
+        // last is that, and following it showed as the panel's top flickering.
+        if (_measuring) return;
+        if (slack > _groupSlack + 0.5 && !IsMoving && !settle)
+        {
+            _shrink ??= DispatcherQueue.CreateTimer();
+            _shrink.Interval = TimeSpan.FromMilliseconds(100);
+            _shrink.IsRepeating = false;
+            _shrink.Tick -= ShrinkSettled;
+            _shrink.Tick += ShrinkSettled;
+            _shrink.Start();
+            return;
+        }
+        _shrink?.Stop();
+        _groupSlack = slack;
+        Place(_dayShown);
+        RegionChanged?.Invoke();
+    }
+
+    /// Laid out inside the window the body's measure is capped at the window's height, which is what is
+    /// being decided; measured without a cap it says what it needs.
+    private double NaturalBodyHeight()
+    {
+        Body.Measure(new Windows.Foundation.Size(Body.ActualWidth, double.PositiveInfinity));
+        return Body.DesiredSize.Height;
+    }
+
+    private double _groupingsHeight, _held;
+
+    // The groupings' height belongs to the usage view; the conversations view has none to hold.
+    private double HeldHeight => _held > 0 ? _held : (_direct ? 0 : _groupingsHeight);
+
+    /// Keeps the view at least this tall, in DIPs, so the window it fills need not shrink while shown;
+    /// 0 lets it go.
+    public void HoldAt(double height)
+    {
+        _held = height;
+        Host.MinHeight = HeldHeight;
+        // Letting go settles at once; holding follows the body like any other change, transient states deferred.
+        FollowBody(settle: height == 0);
+    }
+
+    /// What the body needs with nothing held, padding included, in DIPs.
+    public double BodyNeed() => NaturalBodyHeight() + 2 * ShadowMargin;
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _shrink;
+    private bool _measuring;
+
+    private void ShrinkSettled(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        var room = Host.MinHeight - 2 * ShadowMargin;
+        _groupSlack = room > 0 ? Math.Max(0, room - Body.ActualHeight) : 0;
+        Place(_dayShown);
+        RegionChanged?.Invoke();
+    }
+
+    /// Holds the window at the taller of the two groupings, so switching between them never resizes it.
+    /// Returns whether that height changed.
+    public bool MeasureGroupings()
+    {
+        var was = Host.MinHeight;
+        _measuring = true;
+        if (GroupChoice.Visibility == Visibility.Visible && _groupStep is null)
+        {
+            Host.MinHeight = 0;
+            Body.UpdateLayout();
+            var tallest = NaturalBodyHeight();
+            App.Settings.UsageByAccount = !App.Settings.UsageByAccount;
+            UpdateGroups(placePill: false);
+            // Rows nested in new rows are templated a pass later, so one pass measures them short.
+            Body.UpdateLayout();
+            Body.UpdateLayout();
+            tallest = Math.Max(tallest, NaturalBodyHeight());
+            App.Settings.UsageByAccount = !App.Settings.UsageByAccount;
+            UpdateGroups(placePill: false);
+            _groupingsHeight = tallest + 2 * ShadowMargin;
+            Host.MinHeight = HeldHeight;
+            Body.UpdateLayout();
+            Body.UpdateLayout();
+        }
+        else { _groupingsHeight = 0; Host.MinHeight = HeldHeight; }
+        _measuring = false;
+        FollowBody(settle: true);
+        return Math.Abs(Host.MinHeight - was) > 0.5;
+    }
+
+    /// Whether the panel's height is animating.
+    public bool IsMoving => _dayStep is not null || _groupStep is not null;
+
+    /// The visible part of the window changed; it is for the window to cut its region to it.
+    public event Action? RegionChanged;
+
+    private void Conversations_Click(object sender, RoutedEventArgs e)
+    {
+        _dayOpen = !_dayOpen;
+        ConversationsChevron.Glyph = _dayOpen ? "" : "";
+        if (_dayStep is not null) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _dayStep;
+        _dayStep = null;
+        if (_dayOpen)
+        {
+            App.Instance.SyncSharingSoon();
+            SetDayListReachable(true);
+        }
+        var from = _dayShown;
+        var to = _dayOpen ? 1.0 : 0.0;
+        var started = DateTime.UtcNow;
+        _dayStep = (_, _) =>
+        {
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(200));
+            _dayShown = from + (to - from) * (1 - Math.Pow(1 - t, 3));
+            Place(_dayShown);
+            RegionChanged?.Invoke();
+            if (t < 1) return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _dayStep;
+            _dayStep = null;
+            RegionChanged?.Invoke();
+            if (!_dayOpen) SetDayListReachable(false);
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _dayStep;
+    }
+
+    private bool _translating;
+
+    private void EnableTranslation()
+    {
+        if (_translating) return;
+        _translating = true;
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(UsagePanel, true);
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(Footer, true);
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(DirectScroller, true);
+    }
+
+    /// Everything above the list rides with the open part of the window, and the footer is held where it
+    /// sits, so the list is revealed between them. Which way "with the window" points depends on the edge.
+    private void Place(double shown)
+    {
+        EnableTranslation();
+        var behind = 1 - shown;
+        var above = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(UsagePanel);
+        var foot = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(Footer);
+        var panel = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(DayPanel);
+        var hidden = (float)(Spare * behind);
+        // The grouping's slack is room the content has given up, so from the bottom everything moves down by it.
+        var slack = TopAnchored ? 0 : (float)_groupSlack;
+        above.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0, TopAnchored ? 0 : hidden + slack, 0));
+        foot.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0, -hidden, 0));
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(DirectScroller).Properties.InsertVector3("Translation", new System.Numerics.Vector3(0, slack, 0));
+        panel.Opacity = (float)shown;
+        var cut = hidden + _groupSlack;
+        Frame.Margin = new Thickness(0, TopAnchored ? 0 : cut, 0, TopAnchored ? cut : 0);
+        panel.Clip = hidden > 0 ? panel.Compositor.CreateInsetClip(0, 0, 0, hidden) : null;
+    }
+
+    /// A list at no visibility is still laid out, so opening it needs no build; keeping it out of focus and
+    /// of the accessibility tree is what stands in for Collapsed.
+    private void SetDayListReachable(bool reachable)
+    {
+        DayPanel.IsEnabled = reachable;
+        AutomationProperties.SetAccessibilityView(DayPanel, reachable ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+    }
+
+    private static bool DayListShown => App.ConversationsInFlyout;
+
+    private void KeepDayListBuilt()
+    {
+        if (!DayListShown)
+        {
+            _dayOpen = false;
+            _dayShown = 0;
+            ConversationsChevron.Glyph = "";
+            DayPanel.Height = 0;
+            DayPanel.Margin = new Thickness(0, -2, 0, 0);
+            DayList.Children.Clear();
+            Reserve = 0;
+            Place(0);
+            return;
+        }
+        if (_dayOpen || _dayStep is not null) return;
+        SetDayListReachable(false);
+        PopulateConversations(DayList, withNext: false, sync: false);
+        RemeasureDayList();
+    }
+
+    /// Fixes the list's height at what it lays out to. Its dropdown has no template until a real layout
+    /// pass, and measured before that the list comes out about twice as tall, so the window calls this
+    /// again once it is on screen. Returns whether the reserve changed.
+    public bool RemeasureDayList()
+    {
+        if (!DayListShown || _dayOpen || _dayStep is not null) return false;
+        DayPanel.Margin = new Thickness(0);
+        DayPanel.Height = double.NaN;
+        DayPanel.UpdateLayout();
+        var natural = DayPanel.ActualHeight;
+        DayPanel.Height = natural;
+        var reserve = natural + 2;   // the stack's spacing above the list
+        var changed = Math.Abs(reserve - Reserve) > 0.5;
+        Reserve = reserve;
+        Place(_dayShown);
+        return changed;
+    }
+
+    // The next-conversation rows already sit in the flyout's own section, so only the direct view repeats them.
+    private void PopulateConversations(StackPanel list, bool withNext, bool sync = true)
+    {
+        if (sync) App.Instance.SyncSharingSoon();
+        list.Children.Clear();
+        var sharing = UsageSharing.Load();
+        var chats = SharedChats.Build(App.SharingResult?.Status, sharing, ChatOnScreen.RecordFor, null, null, ChatOnScreen.ExternalRecord);
+        var now = DateTimeOffset.UtcNow;
+        var picker = new ComboBox();
+        AutomationProperties.SetName(picker, L10n.Text("Conversations"));
+        AutomationProperties.SetAutomationId(picker, "conversations.source");
+        picker.Items.Add(L10n.Text("All"));
+        picker.Items.Add(L10n.Text("Desktop"));
+        picker.Items.Add(L10n.Text("CLI"));
+        if (SharedChats.Recent(chats, SharedChats.Source.Pi, now).Count > 0 ||
+            sharing.Lenders.GetValueOrDefault(UsageSharing.PiKey) is { Count: > 0 })
+            picker.Items.Add(L10n.Text("Pi"));
+        if ((int)_conversationSource >= picker.Items.Count) _conversationSource = SharedChats.Source.All;
+        picker.SelectedIndex = (int)_conversationSource;
+        list.Children.Add(picker);
+        var rows = new StackPanel { Spacing = 6 };
+        list.Children.Add(rows);
+        void ShowSource()
+        {
+            rows.Children.Clear();
+            var currentSharing = UsageSharing.Load();
+            if (withNext) AddNextChoices(rows, currentSharing, _conversationSource);
+            var current = SharedChats.Build(App.SharingResult?.Status, currentSharing, ChatOnScreen.RecordFor,
+                null, null, ChatOnScreen.ExternalRecord);
+            var recent = SharedChats.Recent(current, _conversationSource, DateTimeOffset.UtcNow);
+            foreach (var chat in recent)
+                rows.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
+            if (recent.Count == 0) rows.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
+        }
+        picker.SelectionChanged += (_, _) =>
+        {
+            _conversationSource = (SharedChats.Source)picker.SelectedIndex;
+            ShowSource();
+        };
+        // Conversations arrive after launch while the list is on screen; the window must grow with them, not at the next refresh.
+        void Refresh() { ShowSource(); LayoutChanged?.Invoke(); }
+        rows.Loaded += (_, _) => { App.SharingChanged += Refresh; ChatOnScreen.Changed += Refresh; };
+        rows.Unloaded += (_, _) => { App.SharingChanged -= Refresh; ChatOnScreen.Changed -= Refresh; };
+        ShowSource();
+    }
+
+    /// The Mac's borderless menu: only the value shows, and the row it sits in says what it is for.
+    private static DropDownButton QuietDropDown(string value, MenuFlyout menu) => new()
+    {
+        Content = value, Flyout = menu, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        Padding = new Thickness(8, 3, 8, 3), MinHeight = 0, CornerRadius = new CornerRadius(5),
+    };
+
+    private static void AddNextChoices(StackPanel target, UsageSharing sharing, SharedChats.Source source)
+    {
+        foreach (var (sender, lenders) in sharing.Lenders.Where(p => p.Value.Count > 0))
+        {
+            if (!SharedChats.Includes(source, sender)) continue;
+            var waiting = App.SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == sender && n.Until > DateTimeOffset.Now);
+            var menu = new MenuFlyout();
+            // Marked as it opens, from the choice as it stands then: a radio item set before it is in a
+            // menu loses its check, and the choice can change elsewhere after the menu is built.
+            menu.Opening += (_, _) =>
+            {
+                var chosen = App.SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == sender && n.Until > DateTimeOffset.Now)?.Account;
+                foreach (var item in menu.Items.OfType<ToggleMenuFlyoutItem>()) item.IsChecked = Equals(item.Tag, chosen);
+            };
+            void Choice(string label, string? account)
+            {
+                var item = new ToggleMenuFlyoutItem { Text = label, Tag = account };
+                item.Click += async (_, _) => await App.ChooseNext(sender, account);
+                menu.Items.Add(item);
+            }
+            Choice(L10n.Text("Automatic"), null);
+            foreach (var key in lenders.Prepend(sender).Distinct()) Choice(NameOf(key), key);
+            if (target.Children.OfType<TextBlock>().All(t => !Equals(t.Tag, "next")))
+                target.Children.Add(new TextBlock
+                {
+                    Text = L10n.Text("Next conversation"), Tag = "next",
+                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                    Foreground = Themed.Brush("TextFillColorSecondaryBrush"),
+                });
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var asked = L10n.Format("Next conversation in {0}", NameOf(sender));
+            row.Children.Add(new TextBlock { Text = NameOf(sender), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            var button = QuietDropDown(waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account), menu);
+            Grid.SetColumn(button, 1);
+            row.Children.Add(button);
+            AutomationProperties.SetName(button, asked);
+            AutomationProperties.SetItemStatus(button, waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account));
+            AutomationProperties.SetAutomationId(button, "flyout.next." + sender);
+            target.Children.Add(row);
+        }
+    }
+
     private void ShowChats()
     {
         var front = FrontClaude.Profile;
         var frontKey = KeyOf(front);
         var chats = SharedChats.Build(App.SharingResult?.Status, UsageSharing.Load(), ChatOnScreen.RecordFor,
-            frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front));
+            frontKey, front is null ? null : ChatOnScreen.OnScreenSession(front), ChatOnScreen.ExternalRecord);
         ChatList.Children.Clear();
-        Conversations.Visibility = chats.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (chats.Count == 0) return;
+        ConversationsButton.Visibility = DayListShown ? Visibility.Visible : Visibility.Collapsed;
+        KeepDayListBuilt();
+        // Conversations asked for in the tray live there with their next-conversation choices; the flyout
+        // then has no section for them.
+        var inFlyout = App.ConversationsInFlyout;
+        if (inFlyout) AddNextChoices(ChatList, UsageSharing.Load(), SharedChats.Source.All);
+        Conversations.Visibility = inFlyout ? Visibility.Visible : Visibility.Collapsed;
+        // In the flyout they are the expandable day list, not rows here.
+        if (chats.Count == 0 || !inFlyout || DayListShown) return;
         var inFront = chats[0].Claude == frontKey ? chats[0] : null;
         var others = chats.Where(c => c != inFront).Take(8).ToList();
         var showClaude = chats.Select(c => c.Claude).Distinct().Count() > 1;
@@ -184,7 +624,7 @@ public sealed partial class FlyoutView : UserControl
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock
         {
-            Text = title, TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = title, TextWrapping = TextWrapping.Wrap,
             FontWeight = emphasised ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         });
         string? detail = chat.PassedOver && chat.Assigned is string a ? L10n.Format("{0} had no room", NameOf(a))
@@ -208,7 +648,7 @@ public sealed partial class FlyoutView : UserControl
         }
         Add(chat.ServedBy is string served && chat.Assigned is null ? L10n.Format("Automatic · now {0}", NameOf(served)) : L10n.Text("Automatic"), null);
         foreach (var choice in chat.Choices) Add(NameOf(choice), choice);
-        var button = new DropDownButton { Content = label, Flyout = menu, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var button = QuietDropDown(label, menu);
         // Several reading "Claude 2" would not say which conversation each moves.
         AutomationProperties.SetName(button, L10n.Format("Account answering “{0}”", title));
         AutomationProperties.SetAutomationId(button, $"flyout.conversation.{chat.Id}.account");
@@ -390,10 +830,15 @@ public sealed partial class FlyoutView : UserControl
     /// Shows up to three Claudes in full before the list scrolls, and never runs the flyout off the screen.
     public void FitTo(double height)
     {
+        if (DirectScroller.Visibility == Visibility.Visible)
+        {
+            DirectScroller.MaxHeight = Math.Max(1, height - 2);
+            return;
+        }
         ProfileScroller.MaxHeight = double.PositiveInfinity;
         Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
         var cap = double.PositiveInfinity;
-        if (Rows.Count > RowsBeforeScrolling)
+        if (Listed.Count > RowsBeforeScrolling)
         {
             cap = 0;
             for (var i = 0; i < RowsBeforeScrolling; i++)

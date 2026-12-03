@@ -26,6 +26,8 @@ if (args.Length == 1 && args[0] == "--stop-sharing")
 {
     // Graft going takes its hook out of Claude Code's settings with it.
     ChimeHook.Remove(ChimeHook.SettingsFile);
+    CommandLineEnvironment.Settle(wanted: false, relayReady: false);
+    if (PiHarness.WasConfigured) PiHarness.RemoveAddOn();
     foreach (var path in PoolEnvironment.TakeOutLines(null, ClaudeProcesses.IsRunning))
         Console.WriteLine($"still open, or changed since Graft read it: {path}");
     return 0;

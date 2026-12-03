@@ -16,6 +16,14 @@ public class PoolPolicyTests
     private static PoolLimits L(double five = 0.1, TimeSpan? fiveReset = null, double week = 0.1, TimeSpan? weekReset = null, TimeSpan? refused = null) =>
         new() { FiveHour = five, FiveHourReset = Now + fiveReset, Week = week, WeekReset = Now + weekReset, RefusedUntil = Now + refused, Observed = Now };
 
+    [Fact(DisplayName = "a full account shows the last blocking reset, and no time when a blocking reset is unknown")]
+    public void ShowsTheBlockingReset()
+    {
+        Assert.Equal(Now + Day, PoolPolicy.FullUntil(L(five: 1, fiveReset: Hour, week: 1, weekReset: Day), Now));
+        Assert.Null(PoolPolicy.FullUntil(L(five: 1, fiveReset: Hour, week: 1), Now));
+        Assert.Null(PoolPolicy.FullUntil(L(weekReset: Day), Now));
+    }
+
     private static List<string> Order(IReadOnlyList<PoolPolicy.Account> accounts, params string[] prefer) =>
         PoolPolicy.Order("own", accounts, prefer, Now);
 
@@ -53,6 +61,40 @@ public class PoolPolicyTests
         Assert.Equal(0.71, p.Week, 9);
     }
 
+    [Theory(DisplayName = "only the service's credit error code or credit requirement message identifies this refusal")]
+    [InlineData("""{"error":{"message":"Extra usage is required for this model"}}""", true)]
+    [InlineData("""{"error":{"message":"USAGE CREDITS ARE REQUIRED"}}""", true)]
+    [InlineData("""{"error":{"details":{"error_code":"credits_required"}}}""", true)]
+    [InlineData("""{"error":{"message":"service is busy","details":"credits_required"}}""", false)]
+    [InlineData("""{"other":{"message":"usage credits are required"}}""", false)]
+    [InlineData("""{"error":null}""", false)]
+    [InlineData("not JSON", false)]
+    public void ClassifiesCreditRefusals(string body, bool credits) => Assert.Equal(credits, PoolRequest.WantsCredits(B(body)));
+
+    [Fact(DisplayName = "a scoped limit lasts until its reset and a later success clears only that family's refusal")]
+    public void ModelWindowsAndRefusals()
+    {
+        var headers = new (string, string)[] { (P + "status", "rejected"), (P + "representative-claim", "seven_day_opus"), (P + "reset", Stamp(Hour)) };
+        Assert.Null(PoolLimits.Parse(headers, Now)!.RefusedUntil);
+        var scoped = Assert.IsType<PoolPolicy.Outcome.ModelExhausted>(PoolPolicy.OutcomeOf(429, headers, true, Now));
+        Assert.Equal(Now + Hour, scoped.Until);
+        var limits = PoolLimits.FromUsage(new Usage { FiveHour = 10, Week = 5, Fable = 100, FableReset = Now + Day, Sampled = Now }, Now);
+        var state = new PoolState();
+        state.Configure(new PoolConfiguration { Enabled = true, Order = ["loan"], Members = [
+            new() { Id = "home", BorrowsFrom = ["loan"] }, new() { Id = "loan", Token = "test", Limits = limits }] }, Now);
+        string? First(string family, DateTimeOffset now) => state.Plan("home", null, false, at: now, family: family)[0].Member;
+        state.Apply(scoped, "loan", Now, "opus");
+        state.Observe("loan", [(P + "5h-utilization", "0.2")], Now);
+        Assert.Equal("home", First("fable", Now));
+        Assert.Equal("home", First("opus", Now));
+        Assert.Equal("loan", First("sonnet", Now));
+        Assert.Equal("loan", First("opus", Now + Hour));
+        state.Served("loan", "home", null, 200, [], "claude-opus-5", PoolPolicy.ShortCache, at: Now);
+        Assert.Equal("loan", First("opus", Now));
+        Assert.Equal("home", First("fable", Now));
+        Assert.Equal("loan", First("fable", Now + Day));
+    }
+
     [Fact(DisplayName = "the account whose week resets soonest is asked first, its own included")]
     public void SoonestFirst() => Assert.Equal(["soon", "own", "later"], Order([Later, Own, Soon]));
 
@@ -88,6 +130,45 @@ public class PoolPolicyTests
         Assert.Equal("later", Order([Later, Own, Soon], "later")[0]);
         Assert.Equal("own", Order([Own, Spent, Later], "soon")[0]);
         Assert.Equal(["own", "later", "soon"], Order([Later, Own, Soon], "own", "later"));
+    }
+
+    [Fact(DisplayName = "manual order starts a new conversation and a later change of order leaves it on its account")]
+    public void KeepsTheAnsweringAccount()
+    {
+        var state = new PoolState();
+        var config = new PoolConfiguration { Enabled = true, Order = ["other", "own"], Members = [
+            new() { Id = "own", Name = "Own", BorrowsFrom = ["other"] },
+            new() { Id = "other", Name = "Other", Token = "test" }
+        ] };
+        state.Configure(config, Now);
+        Assert.Equal("other", state.Plan("own", "chat", false, at: Now)[0].Member);
+        state.Served("other", "own", "chat", 200, [], null, PoolPolicy.ShortCache, at: Now);
+        state.Configure(config with { Order = ["own", "other"] }, Now + Hour);
+        Assert.Equal("other", state.Plan("own", "chat", false, at: Now + Hour)[0].Member);
+    }
+
+    [Fact(DisplayName = "the next account skips a fork, a continuation and expires after ten minutes")]
+    public void ChoosesOneNewConversation()
+    {
+        var state = new PoolState();
+        state.Configure(new() { Enabled = true, Members = [
+            new() { Id = "own", BorrowsFrom = ["other"] }, new() { Id = "other", Token = "test" }
+        ] }, Now);
+        state.ChooseNext("own", "other", Now);
+        Assert.Equal("own", state.Plan("own", "fork", false, at: Now, begins: true, parents: ["parent"])[0].Member);
+        Assert.Equal("own", state.Plan("own", "continued", false, bound: true, at: Now, begins: true)[0].Member);
+        Assert.Equal("other", state.Plan("own", "new", false, at: Now, begins: true)[0].Member);
+        Assert.Equal("own", state.Plan("own", "another", false, at: Now, begins: true)[0].Member);
+        state.ChooseNext("own", "other", Now);
+        Assert.Equal("own", state.Plan("own", "later", false, at: Now.AddMinutes(10), begins: true)[0].Member);
+    }
+
+    [Fact(DisplayName = "only a launch record for this session identifies its parent")]
+    public void FindsForkParent()
+    {
+        var line = """{"type":"derived-from","sessionId":"child","sessions":[{"via":"launch","started":"child","id":"parent"}]}""";
+        Assert.Equal(["parent"], SessionLineage.Parents("child", line));
+        Assert.Empty(SessionLineage.Parents("other", line));
     }
 
     [Fact(DisplayName = "an hour of cache asked for holds a conversation an hour, otherwise five minutes")]

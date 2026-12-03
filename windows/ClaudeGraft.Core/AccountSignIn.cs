@@ -30,7 +30,7 @@ public static class AccountSignIn
 
     /// The account on success; throws Failure with a sentence for the person,
     /// or OperationCanceledException when they cancelled.
-    public static async Task<PoolAccount> Run(string? ownAccount, Action<string> openBrowser, CancellationToken cancel)
+    public static async Task<PoolAccount> Run(string? ownAccount, Action<string> openBrowser, CancellationToken cancel, string? ownOrganization = null)
     {
         // localhost is whichever of the two a browser tries first.
         var v4 = new TcpListener(IPAddress.Loopback, 0);
@@ -89,7 +89,7 @@ public static class AccountSignIn
                 }
                 try
                 {
-                    var account = await Finish(code, redirect, verifier, state, ownAccount, cancel);
+                    var account = await Finish(code, redirect, verifier, state, ownAccount, ownOrganization, cancel);
                     await Respond(stream, 200, Page(L10n.Format("{0} is signed in. You can close this tab and go back to Claude Graft.", account.Name)));
                     return account;
                 }
@@ -107,7 +107,8 @@ public static class AccountSignIn
         }
     }
 
-    private static async Task<PoolAccount> Finish(string code, string redirect, string verifier, string state, string? ownAccount, CancellationToken cancel)
+    private static async Task<PoolAccount> Finish(string code, string redirect, string verifier, string state,
+        string? ownAccount, string? ownOrganization, CancellationToken cancel)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, object>
         {
@@ -135,13 +136,17 @@ public static class AccountSignIn
         JsonElement? account = root?.TryGetProperty("account", out var a) == true ? a : null;
         JsonElement? organization = root?.TryGetProperty("organization", out var o) == true ? o : null;
         var uuid = Str(account, "uuid");
-        if (uuid is not null && uuid == ownAccount)
+        var org = Str(organization, "uuid");
+        if (uuid is not null && uuid.Equals(ownAccount, StringComparison.OrdinalIgnoreCase)
+            && (org is null || ownOrganization is null || org.Equals(ownOrganization, StringComparison.OrdinalIgnoreCase)))
             throw new Failure(L10n.Text("That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again."));
         var lifetime = root?.TryGetProperty("expires_in", out var x) == true && x.TryGetDouble(out var seconds) ? seconds : Lifetime;
+        var id = uuid is null ? Guid.NewGuid().ToString() : org is null ? uuid : uuid + "/" + org;
         return new PoolAccount
         {
-            Id = PoolAccount.Prefix + (uuid ?? Guid.NewGuid().ToString()),
+            Id = PoolAccount.Prefix + id,
             AccountUuid = uuid,
+            OrganizationUuid = org,
             Email = Str(account, "email_address"),
             OrganizationName = Str(organization, "name"),
             Scopes = Str(root, "scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [Scope],

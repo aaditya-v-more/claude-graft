@@ -8,6 +8,19 @@ public class SharedChatsTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
 
+    [Fact]
+    public void SourceFiltersOnlyIncludeTheFiftyMostRecentConversationsInTheLastDay()
+    {
+        SharedChats.Chat Chat(string id, string sender, int minutes) => new() { Id = id, Claude = sender, LastAt = Now.AddMinutes(minutes) };
+        var chats = Enumerable.Range(1, 49).Select(i => Chat(i.ToString(), "main", -i))
+            .Append(Chat("cli", "cli", 0)).Append(Chat("pi", "pi", -60)).Append(Chat("old", "cli", -1500)).ToList();
+        Assert.Equal(50, SharedChats.Recent(chats, SharedChats.Source.All, Now).Count);
+        Assert.Equal(49, SharedChats.Recent(chats, SharedChats.Source.Desktop, Now).Count);
+        Assert.Equal("cli", Assert.Single(SharedChats.Recent(chats, SharedChats.Source.Cli, Now)).Id);
+        Assert.Empty(SharedChats.Recent(chats, SharedChats.Source.Pi, Now));
+        Assert.Single(SharedChats.Recent(chats.Skip(1), SharedChats.Source.Pi, Now));
+    }
+
     private static UsageSharing Sharing(Dictionary<string, string>? assignments = null) => new()
     {
         Lenders = new() { ["two"] = ["main"] },
@@ -34,6 +47,16 @@ public class SharedChatsTests
         var chats = SharedChats.Build(Status(S("a", "two", "two", 1), S("b", "two", "two", 2)), Sharing(),
             id => id == "a" ? new SharedChats.Record("Fix it", false) : new SharedChats.Record("Old", true), "two", null);
         Assert.Equal("Fix it", Assert.Single(chats).Title);
+    }
+
+    [Fact(DisplayName = "a conversation a new relay has not heard from is answered by the account chosen for it")]
+    public void ChosenBeforeHeard()
+    {
+        var sharing = Sharing(new() { ["a"] = "main" });
+        Assert.Equal("main", SharedChats.AnsweringKey(Status(), sharing, "two", "a"));
+        Assert.Null(SharedChats.AnsweringKey(Status(), sharing, "two", "b"));
+        Assert.Equal("two", SharedChats.AnsweringKey(Status(S("a", "two", "two", -1)), sharing, "two", "a"));
+        Assert.Null(SharedChats.AnsweringKey(null, sharing, "two", "a"));
     }
 
     [Fact(DisplayName = "a conversation moved by hand names where it was put, until another answered for want of room")]
@@ -87,7 +110,7 @@ public class SharedChatsTests
             new RelayStatus { Members = [new PoolMemberStatus { Id = "main", Limits = new PoolLimits { Week = 1, WeekReset = Now.AddDays(1), Observed = Now } }] },
             new Dictionary<string, ClaudeCodeEnvironment.State>(),
             new Dictionary<string, SharedUsage.Lending> { ["main"] = SharedUsage.Lending.Ready, ["x"] = SharedUsage.Lending.Expired }, null);
-        Assert.Equal("full", SharingText.Condition("main", result, false, Now));
+        Assert.Equal(L10n.Format("full until {0:t}", Now.AddDays(1).ToLocalTime()), SharingText.Condition("main", result, false, Now));
         Assert.StartsWith("login expired", SharingText.Condition("x", result, false, Now));
         Assert.StartsWith("same account", SharingText.Condition("main", result, true, Now));
     }

@@ -100,11 +100,11 @@ public sealed class ArtifactCenter
     public string NameOf(Guid id)
     {
         if (Account(id) is not { } account) return "";
-        if (account.AccountUuid is { } uuid && _claudeNames.TryGetValue(uuid, out var claude)) return claude;
+        if (ArtifactAccounts.ClaudeName(account, _claudeNames) is { } claude) return claude;
         return account.Email ?? L10n.Text("Signing in…");
     }
 
-    private Dictionary<string, string> _claudeNames = new();
+    private List<ArtifactAccounts.LocalClaude> _claudeNames = [];
 
     /// Requests under way, by action and artifact, so a control waits for its own.
     public HashSet<string> Busy { get; } = [];
@@ -145,18 +145,29 @@ public sealed class ArtifactCenter
     private void SignedIn(Guid id, ArtifactAPI.Identity identity)
     {
         _signIn = null;
-        var scopeChanged = Account(id) is { } before
-            && (before.AccountUuid != identity.AccountUuid || before.Org != identity.Org);
+        identity = ArtifactAccounts.Starting(identity, _claudeNames);
+        var before = Account(id);
         var (accounts, retired) = ArtifactAccounts.SignedIn(Accounts, id, identity);
         Accounts = accounts;
         SaveAccounts();
         foreach (var earlier in retired) Retire(earlier);
-        if (scopeChanged) _lists.Remove(id);
+        if (before is not null && (before.AccountUuid != identity.AccountUuid || before.Org != Account(id)?.Org)) _lists.Remove(id);
         Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
         if (retired.Count > 0) Status = L10n.Format("Signed in to {0} again", identity.Email);
         _sessions.GetValueOrDefault(id)?.Reset();
         LastSignIn = (id, DateTimeOffset.UtcNow);
         Changed?.Invoke();
+        _ = Load(id, again: true);
+    }
+
+    public void ChooseOrganization(Guid id, string org)
+    {
+        if (Account(id) is not { } account || account.Org == org || account.Organizations?.Any(o => o.Id == org) != true) return;
+        Accounts[Accounts.IndexOf(account)] = account with { Org = org };
+        SaveAccounts();
+        _lists.Remove(id);
+        Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
+        LastSignIn = (id, DateTimeOffset.UtcNow);
         _ = Load(id, again: true);
     }
 
@@ -209,13 +220,13 @@ public sealed class ArtifactCenter
     }
 
     /// Off the UI thread: each Claude's account is read out of its profile.
-    private static Dictionary<string, string> ClaudeNamesHere()
+    private static List<ArtifactAccounts.LocalClaude> ClaudeNamesHere()
     {
-        var names = new Dictionary<string, string>();
+        var names = new List<ArtifactAccounts.LocalClaude>();
         var claudes = new List<(string Profile, string Name)> { (GraftPaths.DefaultProfile, "Claude") };
         claudes.AddRange(new ShortcutStore().Shortcuts.Select(s => (s.ProfileDir, s.Name)));
         foreach (var (profile, name) in claudes)
-            if (Graft.Account(profile) is { } uuid) names.TryAdd(uuid, name);
+            if (Graft.Account(profile) is { } uuid) names.Add(new(name, uuid, Graft.UsageOf(profile)?.Organization));
         return names;
     }
 
@@ -467,13 +478,13 @@ public sealed class ArtifactCenter
     public async Task<string> OrganizationOf(Guid id)
     {
         var account = Account(id) ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.SignedOut);
-        if (account.Org is null || account.Email is null)
+        if (account.Org is null || account.Email is null || account.Organizations is null)
         {
-            var identity = await Session(id).Identity();
+            var identity = ArtifactAccounts.Starting(await Session(id).Identity(), _claudeNames);
             var current = Account(id) ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.SignedOut);
             if (!ReferenceEquals(account, current))
                 return current.Org ?? throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
-            account = account with { Email = identity.Email, AccountUuid = identity.AccountUuid, Org = identity.Org };
+            account = account with { Email = identity.Email, AccountUuid = identity.AccountUuid, Org = identity.Selected(account.Org), Organizations = identity.Organizations };
             var index = Accounts.FindIndex(a => a.Id == id);
             if (index >= 0)
             {

@@ -73,6 +73,16 @@ public sealed class HttpHead
     public string? Value(string name) =>
         Fields.FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 
+    public (HttpHead Head, byte[] Raw) AtService(string target)
+    {
+        var fields = Fields.Where(f => !f.Name.Equals("Host", StringComparison.OrdinalIgnoreCase)).ToList();
+        fields.Insert(0, ("Host", UsagePool.Host));
+        var rewritten = new HttpHead([Method, target, Version], fields);
+        var raw = new StringBuilder($"{Method} {target} {Version}\r\n");
+        foreach (var (name, value) in fields) raw.Append(name).Append(": ").Append(value).Append("\r\n");
+        return (rewritten, Encoding.Latin1.GetBytes(raw.Append("\r\n").ToString()));
+    }
+
     /// Every comma-separated token of a field, across however many lines it
     /// was sent on, lowercased.
     public IReadOnlyList<string> Tokens(string name) =>

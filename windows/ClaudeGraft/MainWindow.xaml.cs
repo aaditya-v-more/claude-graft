@@ -30,6 +30,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         RootGrid.SizeChanged += (_, e) =>
         {
+            if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
             var compact = e.NewSize.Height < 650;
             if (_compactRows == compact) return;
             _compactRows = compact;
@@ -64,9 +65,13 @@ public sealed partial class MainWindow : Window
 
         ApplyAppearance();
         App.SettingsChanged += ApplyAppearance;
+        App.SharingChanged += ShowPi;
         // The window only hides, so this outlives every close, but drop the
         // handler if it is ever truly closed rather than leak onto a dead window.
-        Closed += (_, _) => App.SettingsChanged -= ApplyAppearance;
+        Closed += (_, _) => { App.SettingsChanged -= ApplyAppearance; App.SharingChanged -= ShowPi; };
+        ShowPi();
+        // Pi is installed outside Graft, so look again whenever the window is brought back.
+        Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) ShowPi(); };
 
         var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         // Tall enough for two cards without scrolling, but never past a small or
@@ -112,9 +117,15 @@ public sealed partial class MainWindow : Window
         var tag = (Sections.SelectedItem as NavigationViewItem)?.Tag as string;
         (string Title, string Subtitle) heading = tag switch
         {
+            "accounts" => (L10n.Text("Accounts"), L10n.Text("Order of use")),
+            "command-line" => (L10n.Text("Claude Code CLI"), L10n.Text("Shared usage")),
+            "pi" => (L10n.Text("Pi"), L10n.Text("Shared usage")),
+            "analytics" => (L10n.Text("Analytics"), L10n.Text("Claude Code tokens on this PC")),
+            "dictation" => (L10n.Text("Dictation"), L10n.Text("Claude's built-in dictation, in any app")),
             "artifacts" => (L10n.Text("Artifacts"), L10n.Text("Every account")),
             "projects" => (L10n.Text("Projects"), L10n.Text("Every account")),
             "search" => (L10n.Text("Search Chats"), L10n.Text("Every account")),
+            "guide" => (L10n.Text("How to Use Graft"), "Claude Graft"),
             "settings" => (L10n.Text("Settings"), "Claude Graft"),
             _ => RootFrame.Content is MainPage page ? page.Heading : ("Claude", ""),
         };
@@ -129,7 +140,8 @@ public sealed partial class MainWindow : Window
     private bool _paneMoving, _paneOpen = true, _compactRows;
     private double PaneExpansion => Math.Clamp((Sections.OpenPaneLength - RailWidth) / (PaneWidth - RailWidth), 0, 1);
     private FrameworkElement? _paneItems;
-    private double _headerHeight;
+    private readonly Dictionary<NavigationViewItemHeader, double> _headerHeights = [];
+    private IEnumerable<NavigationViewItemHeader> Headers => (NavigationViewItemHeader[])[ClaudeHeader, EveryAccountHeader, GraftHeader];
 
     // The sidebar's width is walked frame by frame, both ways, so the page and the title
     // reflow with it; WinUI's own show slid the pane alone and dropped it on hide.
@@ -138,24 +150,107 @@ public sealed partial class MainWindow : Window
         if (_paneMoving) return;
         _paneMoving = true;
         var opening = !_paneOpen;
+        // The footer goes first and comes back last, so the sliding icons never cross it.
+        if (opening) MovePane(true);
+        else FadeFooter(0, 80, () => MovePane(false));
+    }
+
+    private void MovePane(bool opening)
+    {
+        // At the rail an open Claudes group leaves its rows' height as a gap under the icons,
+        // so it folds with the pane and opens again as the pane does.
+        if (!opening) { _claudesWereOpen = ClaudeGroup.IsExpanded; ClaudeGroup.IsExpanded = false; }
+        else if (_claudesWereOpen) ClaudeGroup.IsExpanded = true;
+        PaneFooterPanel.Visibility = Visibility.Collapsed;
         if (Named<FrameworkElement>(Sections, "PaneContentGrid", _ => true) is { } items)
         {
             items.HorizontalAlignment = HorizontalAlignment.Left;
             _paneItems = items;
         }
+        if (!opening) _graftGap = RailGap();
         var started = DateTime.UtcNow;
         void Step(object? _, object __)
         {
-            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / 220);
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(220));
             var eased = 1 - Math.Pow(1 - t, 3);
             SetPane(RailWidth + (PaneWidth - RailWidth) * (opening ? eased : 1 - eased));
+            DropGraftItems(opening ? 1 - eased : eased);
             if (t < 1) return;
             CompositionTarget.Rendering -= Step;
+            if (opening)
+            {
+                PaneFooterPanel.Opacity = 0;
+                PaneFooterPanel.Visibility = Visibility.Visible;
+                FadeFooter(1, 150, null);
+            }
+            else SettleGraftGap();
             _paneOpen = opening;
             _paneMoving = false;
         }
         CompositionTarget.Rendering += Step;
     }
+
+    private bool _claudesWereOpen;
+
+
+    // At the rail Settings and the guide sit at the foot of the pane; open, they follow the list.
+    // A spacer in the list grows to push them down, so they move in the same layout pass as
+    // everything above them; moving them by measurement always ran a frame behind and shook.
+    private double _graftGap, _graftShare;
+
+    private ScrollViewer? MenuScroller => Named<ScrollViewer>(Sections, "MenuItemsScrollViewer", _ => true);
+
+    // The room left under the list at the rail: headings fold away there, and the Claudes are closed.
+    private double RailGap()
+    {
+        if (MenuScroller is not { } list) return 0;
+        Sections.UpdateLayout();
+        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        if (PaneExpansion > 0)
+            content -= Headers.Sum(h => h.ActualHeight + h.Margin.Top + h.Margin.Bottom);
+        // A pixel's overshoot makes the list scrollable, and its scroll bar then shows at the rail.
+        return Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
+    }
+
+    private void DropGraftItems(double share)
+    {
+        _graftShare = share;
+        var height = Math.Round(_graftGap * share);
+        GraftGap.Height = height;
+        GraftGap.Visibility = height > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // The list's own extent stretches to fill the pane, so its content ends where its last row does.
+    private double ListBottom(ScrollViewer list) =>
+        Sections.MenuItems.OfType<NavigationViewItem>().LastOrDefault() is { } last
+            ? last.TransformToVisual(list).TransformPoint(default).Y + last.ActualHeight + last.Margin.Bottom
+            : 0;
+
+    // At rest the gap is measured outright, which also covers the window being resized at the rail.
+    private void SettleGraftGap()
+    {
+        if (_graftShare == 0 || MenuScroller is not { } list) return;
+        Sections.UpdateLayout();
+        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        _graftGap = Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
+        DropGraftItems(1);
+    }
+
+    private void FadeFooter(double to, double milliseconds, Action? then)
+    {
+        var from = PaneFooterPanel.Opacity;
+        var started = DateTime.UtcNow;
+        void Step(object? _, object __)
+        {
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(milliseconds));
+            PaneFooterPanel.Opacity = from + (to - from) * t;
+            if (t < 1) return;
+            CompositionTarget.Rendering -= Step;
+            then?.Invoke();
+        }
+        CompositionTarget.Rendering += Step;
+    }
+
 
     private void SetPane(double width)
     {
@@ -163,7 +258,7 @@ public sealed partial class MainWindow : Window
         Heading.Margin = new Thickness(width + 22, 0, 140, 0);
         // Headings and the footer would show cut off beside the icons, so they fade with the width.
         var shown = PaneExpansion;
-        ClaudesHeader.Opacity = ShortcutsHeader.Opacity = PaneFooterPanel.Opacity = SettingsRule.Opacity = shown;
+        PaneFooterPanel.Opacity = shown;
         PaneFooterPanel.IsHitTestVisible = shown > 0.99;
         Theming.SelectionFill(shown);
         // The items narrow with the pane, so a highlight stops short of the page as WinUI's does;
@@ -176,11 +271,17 @@ public sealed partial class MainWindow : Window
     private void FitSidebarRows()
     {
         var shown = PaneExpansion;
-        if (_headerHeight == 0) _headerHeight = ClaudesHeader.ActualHeight;
-        // At minimum height, keep the shortcut names and their Open buttons above the footer.
-        ClaudesHeader.Visibility = ShortcutsHeader.Visibility = _compactRows ? Visibility.Collapsed : Visibility.Visible;
-        ClaudesHeader.MaxHeight = ShortcutsHeader.MaxHeight = shown == 1 ? double.PositiveInfinity : _headerHeight * shown;
-        foreach (var item in Sections.MenuItems.Concat(Sections.FooterMenuItems).OfType<NavigationViewItem>())
+        foreach (var header in Headers)
+        {
+            if (!_headerHeights.TryGetValue(header, out var natural) || natural == 0) _headerHeights[header] = natural = header.ActualHeight;
+            // At minimum height, keep the shortcut names and their Open buttons above the footer.
+            header.Visibility = _compactRows || shown == 0 ? Visibility.Collapsed : Visibility.Visible;
+            header.MaxHeight = shown == 1 ? double.PositiveInfinity : natural * shown;
+            header.Opacity = shown;
+        }
+        ClaudeCount.Opacity = shown;
+        ClaudeCount.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var item in Sections.MenuItems.Concat(Sections.FooterMenuItems).Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>())
         {
             // WinUI's own fold drops the item's right-hand margin so the icon fills the highlight;
             // this fold never changes its state, so the margin goes with the width instead.
@@ -263,6 +364,7 @@ public sealed partial class MainWindow : Window
             _rebuilding = false;
         }
         else if (!page.Drafting && Sections.SelectedItem is null) SelectFocused(page);
+        ClaudeCount.Value = page.Rows.Count;
         // Entries made afresh have no indicator to slide from, so a choice that
         // changed no Claude leaves them where they are.
         var signature = string.Join("\n", page.Rows.Select(r => $"{r.Key}|{r.Name}|{r.SourceLabel}|{r.Shortcut?.Source.Kind}|{r.Shortcut?.InstalledName}"));
@@ -271,13 +373,10 @@ public sealed partial class MainWindow : Window
         _rebuilding = true;
         try
         {
-            var items = Sections.MenuItems;
+            var items = ClaudeGroup.MenuItems;
             foreach (var old in items.OfType<NavigationViewItem>().Where(i => ((string?)i.Tag)?.StartsWith("claude:") == true).ToList())
                 items.Remove(old);
             var showingClaude = Sections.SelectedItem is not NavigationViewItem { Tag: string t } || t.StartsWith("claude:");
-            // Claude heads the first section, as on the Mac; the shortcuts have their own.
-            var mainAt = items.IndexOf(ClaudesHeader) + 1;
-            var shortcutAt = items.IndexOf(ShortcutsHeader) + 1;
             foreach (var row in page.Rows.ToList())
             {
                 var line = row.Shortcut is null ? L10n.Text("Installed normally")
@@ -324,12 +423,8 @@ public sealed partial class MainWindow : Window
                 AutomationProperties.SetName(item, $"{row.Name}, {line}");
                 ToolTipService.SetToolTip(item, $"{row.Name}, {line}");
                 AutomationProperties.SetAutomationId(item, "sidebar." + row.Key);
-                if (row.Shortcut is null)
-                {
-                    items.Insert(mainAt, item);
-                    shortcutAt++;
-                }
-                else items.Insert(shortcutAt++, item);
+                // New Shortcut stays last, under the Claudes it adds to.
+                items.Insert(items.IndexOf(NewClaudeItem), item);
                 if (showingClaude && row.Key == page.Focused) Sections.SelectedItem = item;
             }
             FitSidebarRows();
@@ -357,7 +452,7 @@ public sealed partial class MainWindow : Window
     private void SelectFocused(MainPage page)
     {
         var tag = "claude:" + page.Focused;
-        if (Sections.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == tag) is { } item)
+        if (ClaudeGroup.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == tag) is { } item)
         {
             _rebuilding = true;
             Sections.SelectedItem = item;
@@ -367,6 +462,17 @@ public sealed partial class MainWindow : Window
 
     private async void Sections_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
+        // At the rail the Claudes' rows have no room, so opening the group opens the pane with it.
+        if (args.InvokedItemContainer == ClaudeGroup && !_paneOpen && !_paneMoving)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                ClaudeGroup.IsExpanded = false;
+                _claudesWereOpen = true;
+                AppTitleBar_PaneToggleRequested(AppTitleBar, EventArgs.Empty);
+            });
+            return;
+        }
         var tag = (args.InvokedItemContainer as NavigationViewItem)?.Tag as string;
         if (RootFrame.Content is not MainPage page) return;
         if (tag == "new")
@@ -393,13 +499,41 @@ public sealed partial class MainWindow : Window
         RootFrame.Opacity = claudes ? 1 : 0;
         RootFrame.IsHitTestVisible = RootFrame.IsEnabled = claudes;
         AutomationProperties.SetAccessibilityView(RootFrame, claudes ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        SectionFrame.Visibility = claudes ? Visibility.Collapsed : Visibility.Visible;
-        // Navigated every time, to pages the Frame keeps, so each visit plays the opening
-        // transition and a page comes back as it was left; loading again refreshes it.
-        var section = tag switch { "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage), "search" => typeof(SearchPage), "settings" => typeof(SettingsPage), _ => null };
+        var view = CodeSection(tag);
+        SectionView.Content = view;
+        SectionView.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
+        SectionFrame.Visibility = claudes || view is not null ? Visibility.Collapsed : Visibility.Visible;
+        if (view is null) NavigateSection(tag, claudes);
+        _leftClaudes = !claudes;
+    }
+
+    // Frame.Navigate resolves a managed page through WinRT activation, whose
+    // type lookup can fault for code-only views.
+    private FrameworkElement? CodeSection(string? tag) => tag switch
+    {
+        "pi" => new CommandLinePage(UsageSharing.PiKey) { Manager = RootFrame.Content as MainPage, ChangeOrder = ShowAccounts },
+        _ => null,
+    };
+
+    private void ShowAccounts() => Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().First(item => Equals(item.Tag, "accounts"));
+
+    private void NavigateSection(string? tag, bool claudes)
+    {
+        var section = tag switch
+        {
+            "command-line" => typeof(CommandLinePage), "guide" => typeof(GuidePage), "accounts" => typeof(AccountsPage),
+            "analytics" => typeof(AnalyticsPage), "artifacts" => typeof(ArtifactsPage), "projects" => typeof(ProjectsPage),
+            "search" => typeof(SearchPage), "dictation" => typeof(DictationPage),
+            "settings" => typeof(SettingsPage), _ => null,
+        };
         if (section is not null)
         {
             SectionFrame.Navigate(section, null, new Microsoft.UI.Xaml.Media.Animation.EntranceNavigationTransitionInfo());
+            if (SectionFrame.Content is CommandLinePage cli)
+            {
+                cli.Manager = RootFrame.Content as MainPage;
+                cli.ChangeOrder = ShowAccounts;
+            }
             SectionFrame.BackStack.Clear();
         }
         else if (claudes && !_rebuilding && _leftClaudes && RootFrame.Content is MainPage back)
@@ -410,13 +544,61 @@ public sealed partial class MainWindow : Window
             SectionFrame.Navigate(typeof(ClaudeHostPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
             SectionFrame.BackStack.Clear();
         }
-        _leftClaudes = !claudes;
     }
 
     private bool _leftClaudes;
 
+    private void ShowPi()
+    {
+        var visible = PiHarness.Installed
+            || UsageSharing.Load().Lenders.GetValueOrDefault(UsageSharing.PiKey) is { Count: > 0 }
+            || ReferenceEquals(Sections.SelectedItem, PiItem) ? Visibility.Visible : Visibility.Collapsed;
+        if (PiItem.Visibility == visible) return;
+        PiItem.Visibility = visible;
+        // At the rail the row moves where Settings and the guide are pushed to.
+        if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
+    }
+
     // Graft is one author's app carried to Windows by another; a tip can go to either.
     private void Donate_Click(object sender, RoutedEventArgs e) => ShowSupport();
+
+    private bool _showingNews;
+    internal async void ShowWhatsNew()
+    {
+        if (_showingNews) return;
+        _showingNews = true;
+        try
+        {
+            Show();
+            if (Content is FrameworkElement root && root.XamlRoot == null)
+            {
+                var loaded = new TaskCompletionSource();
+                root.Loaded += (_, _) => loaded.TrySetResult();
+                await loaded.Task;
+            }
+            var line = WhatsNew.Line(Updater.Current);
+            if (line != "2.3") { await Windows.System.Launcher.LaunchUriAsync(new Uri(Links.Releases)); return; }
+            var list = new StackPanel { Spacing = 8 };
+            foreach (var item in new[] { L10n.Text("A page for every account"), L10n.Text("Auto-start"),
+                L10n.Text("A conversation stays on its account"), L10n.Text("More than one organization") })
+                list.Children.Add(new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap });
+            list.Children.Add(new HyperlinkButton { Content = L10n.Text("All Release Notes"), NavigateUri = new Uri(Links.Releases) });
+            var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = L10n.Text("What’s New in Claude Graft"),
+                Content = list, PrimaryButtonText = L10n.Text("Continue"), SecondaryButtonText = L10n.Text("Donate") };
+            var result = await dialog.ShowAsync();
+            var news = WhatsNew.Load();
+            (news with { Seen = line, Asked = line }).Save();
+            if (result == ContentDialogResult.Secondary) ShowSupport();
+            else if (news.Asked != line)
+            {
+                var ask = new ContentDialog { XamlRoot = Content.XamlRoot, Title = L10n.Text("Support Claude Graft"),
+                    Content = L10n.Text("Graft is free. A tip on Ko-fi keeps it worked on."), PrimaryButtonText = L10n.Text("Donate"), CloseButtonText = L10n.Text("Not Now") };
+                if (await ask.ShowAsync() == ContentDialogResult.Primary) ShowSupport();
+            }
+        }
+        catch (System.Runtime.InteropServices.COMException) { }
+        finally { _showingNews = false; }
+    }
 
     public async void ShowSupport()
     {
@@ -490,8 +672,8 @@ public sealed partial class MainWindow : Window
     {
         if (Sections.SelectedItem is NavigationViewItem { Tag: string tag } && tag.StartsWith("claude:")) return;
         var focused = RootFrame.Content is MainPage page ? "claude:" + page.Focused : "claude:main";
-        Sections.SelectedItem = Sections.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == focused)
-            ?? Sections.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => ((string?)i.Tag)?.StartsWith("claude:") == true);
+        Sections.SelectedItem = ClaudeGroup.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string?)i.Tag == focused)
+            ?? ClaudeGroup.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => ((string?)i.Tag)?.StartsWith("claude:") == true);
     }
 
     private bool _closing, _closed, _shown;
