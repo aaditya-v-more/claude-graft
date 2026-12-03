@@ -279,7 +279,11 @@ public partial class App : Application
         FrontClaude.Start(_ui);
         // A Claude in front is spending its figure, so it is asked after more
         // often than the five minutes the rest get.
-        _frontTimer = new Timer(_ => { if (FrontClaude.Profile is string front) _ = RefreshFront(front); },
+        _frontTimer = new Timer(_ =>
+            {
+                if (FrontClaude.Profile is string front) _ = RefreshFront(front);
+                if (_answeringProfile is string answering) _ = RefreshFront(answering);
+            },
             null, TimeSpan.FromSeconds(30), UsageMonitor.OpenProfileTtl);
 
         RegisterNotifications();
@@ -551,10 +555,41 @@ public partial class App : Application
         UpdateProgressChanged?.Invoke();
     }
 
-    /// Another account answering the conversation on screen, by name; null
-    /// when it is this Claude's own or nothing says.
-    private static string? AnsweredBy(string front, Shortcut? shortcut) =>
-        AnsweringKey(front, shortcut) is string by && by != (shortcut?.Id.ToString() ?? UsageSharing.MainKey) ? SharingName(by) : null;
+    private static Allowance? AllowanceOf(string key)
+    {
+        if (MainPage.ProfileOf(key) is string profile) return Allowance.ForProfile(profile);
+        var account = PoolAccounts.Load().FirstOrDefault(a => a.Id == key);
+        return Allowance.For(account?.AccountUuid, account?.OrganizationUuid);
+    }
+
+    // Read on the timer's thread as well as the UI's.
+    private volatile string? _answeringProfile;
+
+    /// The account whose figure the bar and tray give: the one waiting for the next
+    /// conversation, else answering the one on screen, else the Claude's own.
+    private (string Key, string Answering, Usage? Usage, List<string> Members, string? Next) Headline(string front, Shortcut? shortcut)
+    {
+        var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
+        var members = (UsageSharing.Load().Lenders.GetValueOrDefault(key) ?? new List<string>()).Where(l => l != key).Prepend(key).ToList();
+        var next = SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == key && n.Until > DateTimeOffset.UtcNow)?.Account;
+        var answering = members.Count == 1 ? key : AnsweringAccount.Among(next ?? AnsweringKey(front, shortcut), members, AllowanceOf) ?? key;
+        var profile = answering == key ? front : MainPage.ProfileOf(answering);
+        // Fetched when the answering account changes, not on every redraw: the redraw a read ends in finds it unchanged.
+        var other = answering == key ? null : profile;
+        if (other != _answeringProfile)
+        {
+            _answeringProfile = other;
+            if (other is not null) _ = RefreshFront(other);
+        }
+        // An account's figure that has not arrived is none, never the front Claude's in its place.
+        var usage = profile is not null
+            ? _frontUsage.GetValueOrDefault(profile)
+            : SharingResult?.Status?.Members.FirstOrDefault(m => m.Id == answering)?.Limits is { } limits ? AnsweringAccount.FromLimits(limits) : null;
+        return (key, answering, usage, members, next);
+    }
+
+    private static string? TitleOnBar(string front, string? next) =>
+        next is null ? ChatOnScreen.TitleFor(front) : L10n.Format("Next: {0}", SharingName(next));
 
     private static string? AnsweringKey(string front, Shortcut? shortcut)
     {
@@ -608,14 +643,11 @@ public partial class App : Application
         front = _stripProfile ??= GraftPaths.DefaultProfile;
         shortcut = Store.Shortcuts.FirstOrDefault(s => Fs.SamePath(s.ProfileDir, front));
         if (!_frontUsage.ContainsKey(front)) { _frontUsage[front] = null; _ = RefreshFront(front); }
-        var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
-        var lenders = UsageSharing.Load().Lenders.GetValueOrDefault(key) ?? new List<string>();
-        var next = SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == key && n.Until > DateTimeOffset.UtcNow);
-        var answering = lenders.Count == 0 ? null : next?.Account ?? AnsweringKey(front, shortcut) ?? key;
+        var (_, answering, reading, members, next) = Headline(front, shortcut);
         var accounts = PoolAccounts.Load();
-        var marks = new[] { key }.Concat(lenders.Where(l => l != key))
-            .Select(k => new TaskbarStrip.Mark(ShortcutIcons.Preview(MainPage.PresetOf(k, accounts)), k == answering)).ToList();
-        var usage = _frontUsage.GetValueOrDefault(front) is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null;
+        var marks = members
+            .Select(k => new TaskbarStrip.Mark(ShortcutIcons.Preview(MainPage.PresetOf(k, accounts)), members.Count > 1 && k == answering)).ToList();
+        var usage = reading is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null;
         // No five-hour limit is not 0%: such an account shows its week, marked as one.
         var figure = usage is null ? null : usage.FiveHour is int five ? $"{five}%" : L10n.Format("W {0}%", usage.Week);
         var signal = BadgeFor(front, claudeInFront) switch
@@ -625,7 +657,7 @@ public partial class App : Application
             _ => TaskbarStrip.Signal.None,
         };
         var name = Settings.FrontName ? shortcut?.Name ?? "Claude" : null;
-        _strip.Show(new TaskbarStrip.Face(Settings.FrontIcon ? marks : new List<TaskbarStrip.Mark>(), figure, next == null ? ChatOnScreen.TitleFor(front) : L10n.Format("Next: {0}", SharingName(next.Account)), signal, name, front));
+        _strip.Show(new TaskbarStrip.Face(Settings.FrontIcon ? marks : new List<TaskbarStrip.Mark>(), figure, TitleOnBar(front, next), signal, name, front, answering));
     }
 
     /// The tray says which Claude is in front and what its account has spent,
@@ -638,9 +670,14 @@ public partial class App : Application
         if (UpdateDownload is { } f)
             _tray.ToolTipText = L10n.Format("Claude Graft — downloading update, {0}%", (int)Math.Round(f * 100));
         else if (front is not null)
-            _tray.ToolTipText = FrontLabel.Tooltip(shortcut?.Name ?? "Claude",
-                _frontUsage.GetValueOrDefault(front) is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null,
-                ChatOnScreen.TitleFor(front), AnsweredBy(front, shortcut));
+        {
+            var (key, answering, reading, _, next) = Headline(front, shortcut);
+            var usage = reading is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null;
+            // Another account's figure goes under its own name; until it is in hand the Claude's is not shown for it.
+            var theirs = answering != key;
+            _tray.ToolTipText = FrontLabel.Tooltip(theirs && usage is not null ? SharingName(answering) : shortcut?.Name ?? "Claude",
+                usage, TitleOnBar(front, next), theirs && usage is null && next is null ? SharingName(answering) : null);
+        }
         else
             _tray.ToolTipText = AvailableUpdate is { } ready ? L10n.Format("Claude Graft — update {0} ready", ready.Version) : "Claude Graft";
 

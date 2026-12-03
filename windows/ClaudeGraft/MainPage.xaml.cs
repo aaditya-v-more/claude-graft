@@ -458,7 +458,7 @@ public sealed partial class MainPage : Page
             : PresetIcons[preset] = ShortcutIcons.Preview(preset) is { } file
                 ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(file)) : null;
 
-    private static string? ProfileOf(string key) => key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
+    internal static string? ProfileOf(string key) => key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
         : App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.ProfileDir;
 
     private void RemoveLender_Click(object sender, RoutedEventArgs e)

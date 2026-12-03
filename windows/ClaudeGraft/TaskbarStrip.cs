@@ -19,7 +19,7 @@ internal sealed class TaskbarStrip : IDisposable
 {
     public sealed record Mark(string? IconFile, bool Answering);
     public enum Signal { None, Done, NeedsPerson }
-    public sealed record Face(IReadOnlyList<Mark> Marks, string? Usage, string? Title, Signal Signal = Signal.None, string? Name = null, string? Profile = null);
+    public sealed record Face(IReadOnlyList<Mark> Marks, string? Usage, string? Title, Signal Signal = Signal.None, string? Name = null, string? Profile = null, string? FigureOf = null);
 
     private readonly Action<Windows.Graphics.PointInt32> _click;
     private readonly TaskbarStripWindow _window;
@@ -101,7 +101,7 @@ internal sealed class TaskbarStrip : IDisposable
     }
 
     private static bool Same(Face a, Face b) =>
-        a.Name == b.Name && a.Profile == b.Profile && a.Usage == b.Usage && a.Title == b.Title && a.Signal == b.Signal && a.Marks.SequenceEqual(b.Marks);
+        a.Name == b.Name && a.Profile == b.Profile && a.FigureOf == b.FigureOf && a.Usage == b.Usage && a.Title == b.Title && a.Signal == b.Signal && a.Marks.SequenceEqual(b.Marks);
 
     // MARK: Placement
 
@@ -555,8 +555,8 @@ internal sealed class TaskbarStrip : IDisposable
         if (before.Usage is not null && now.Usage is not null && before.Usage != now.Usage)
         {
             _usageFrom = before.Usage;
-            // Only the same Claude's own figure falling slides down; another Claude comes in from below like the rest.
-            _usageFell = string.Equals(before.Profile, now.Profile, StringComparison.OrdinalIgnoreCase) && StripFace.UsageFell(before.Usage, now.Usage);
+            // Only the same account's figure falling slides down; another account's comes in from below like the rest.
+            _usageFell = string.Equals(before.Profile, now.Profile, StringComparison.OrdinalIgnoreCase) && before.FigureOf == now.FigureOf && StripFace.UsageFell(before.Usage, now.Usage);
             _usageClock = System.Diagnostics.Stopwatch.StartNew();
         }
         if (Animating) _clock.Start();
