@@ -49,6 +49,16 @@ public class SharedChatsTests
         Assert.Equal("Fix it", Assert.Single(chats).Title);
     }
 
+    [Fact(DisplayName = "a conversation a new relay has not heard from is answered by the account chosen for it")]
+    public void ChosenBeforeHeard()
+    {
+        var sharing = Sharing(new() { ["a"] = "main" });
+        Assert.Equal("main", SharedChats.AnsweringKey(Status(), sharing, "two", "a"));
+        Assert.Null(SharedChats.AnsweringKey(Status(), sharing, "two", "b"));
+        Assert.Equal("two", SharedChats.AnsweringKey(Status(S("a", "two", "two", -1)), sharing, "two", "a"));
+        Assert.Null(SharedChats.AnsweringKey(null, sharing, "two", "a"));
+    }
+
     [Fact(DisplayName = "a conversation moved by hand names where it was put, until another answered for want of room")]
     public void Answering()
     {

@@ -80,6 +80,15 @@ public static class SharedChats
     /// its place for want of room, and otherwise the one that answered last.
     public static string? AnsweringKey(Chat chat) => chat.PassedOver ? chat.ServedBy : chat.Assigned ?? chat.ServedBy;
 
+    /// The same for one conversation. A relay just replaced has heard of none, but
+    /// honours the account chosen for it, so that choice stands until it has.
+    public static string? AnsweringKey(RelayStatus? status, UsageSharing sharing, string claude, string session)
+    {
+        if (status is null) return null;
+        return Build(status, sharing, _ => null, claude, session).FirstOrDefault(c => c.Id == session) is { } chat
+            ? AnsweringKey(chat) : sharing.Assignments.GetValueOrDefault(session)?.To;
+    }
+
     /// Moving a conversation by hand; null leaves it to the ranking again.
     public static UsageSharing Assign(UsageSharing sharing, string session, string? to, DateTimeOffset now)
     {

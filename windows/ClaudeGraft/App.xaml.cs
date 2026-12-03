@@ -595,9 +595,7 @@ public partial class App : Application
     {
         var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
         var cli = ChatOnScreen.OnScreenSession(front);
-        if (cli is null || SharingResult?.Status?.Sessions.FirstOrDefault(s => s.Id == cli) is null) return null;
-        var chat = SharedChats.Build(SharingResult.Status, UsageSharing.Load(), _ => null, key, cli).FirstOrDefault(c => c.Id == cli);
-        return chat is null ? null : SharedChats.AnsweringKey(chat);
+        return cli is null ? null : SharedChats.AnsweringKey(SharingResult?.Status, UsageSharing.Load(), key, cli);
     }
 
     private TaskbarStrip? _strip;
