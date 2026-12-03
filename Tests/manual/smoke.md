@@ -18,7 +18,7 @@ Desktop installed and signed in. No other Graft running.
    page).
    Expect: each shows its account's plan usage or a one-line reason it has
    none, and Settings fits inside the window, including with the window
-   maximised. On Windows, visit all five Settings sections at both sizes. With
+   maximised. On Windows, open all five Settings categories from the hub at both sizes. With
    the usual two test shortcuts, run the read-only
    [manager fit check](../Layout/windows-manager.ps1) in the signed-in session
    with the sidebar expanded. Use `-Page Sidebar` on Claude's page and

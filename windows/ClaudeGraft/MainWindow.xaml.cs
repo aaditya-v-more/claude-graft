@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
             await Task.Delay(300);
             FinishClose();
         };
+        _historyButtons = new HistoryButtons(this, RootGrid, () => Walk(back: true), () => Walk(back: false));
         RootFrame.Navigate(typeof(MainPage));
         if (RootFrame.Content is MainPage page)
         {
@@ -474,6 +475,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         var tag = (args.InvokedItemContainer as NavigationViewItem)?.Tag as string;
+        // Selecting what is already selected raises no SelectionChanged, so Settings is taken back to its hub here.
+        if (tag == "settings" && SectionFrame.Content is SettingsPage settings) settings.ShowHub();
         if (RootFrame.Content is not MainPage page) return;
         if (tag == "new")
         {
@@ -503,7 +506,9 @@ public sealed partial class MainWindow : Window
         SectionView.Content = view;
         SectionView.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         SectionFrame.Visibility = claudes || view is not null ? Visibility.Collapsed : Visibility.Visible;
+        if (!_walking && tag is not null) _history.Visit(new Place(tag));
         if (view is null) NavigateSection(tag, claudes);
+        WatchSettings();
         _leftClaudes = !claudes;
     }
 
@@ -547,6 +552,45 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _leftClaudes;
+
+    private readonly NavigationHistory _history = new();
+    private HistoryButtons? _historyButtons;
+    private SettingsPage? _watchedSettings;
+    private bool _walking;
+
+    // Settings' categories are places of their own, so back from one lands on the hub.
+    private void WatchSettings()
+    {
+        if (SectionFrame.Content is not SettingsPage settings || ReferenceEquals(settings, _watchedSettings)) return;
+        _watchedSettings = settings;
+        settings.PlaceChanged += category =>
+        {
+            if (!_walking && (Sections.SelectedItem as NavigationViewItem)?.Tag is "settings") _history.Visit(new Place("settings", category));
+        };
+    }
+
+    private void Walk(bool back)
+    {
+        _walking = true;
+        try
+        {
+            Place place;
+            while (back ? _history.TryBack(out place) : _history.TryForward(out place))
+                if (Show(place)) break;
+        }
+        finally { _walking = false; }
+    }
+
+    // False for a place whose row is gone (a Claude removed since), so the walk goes on past it.
+    private bool Show(Place place)
+    {
+        var item = Sections.MenuItems.Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>()
+            .FirstOrDefault(i => (string?)i.Tag == place.Section && i.Visibility == Visibility.Visible);
+        if (item is null) return false;
+        if (!ReferenceEquals(Sections.SelectedItem, item)) Sections.SelectedItem = item;
+        if (place.Section == "settings" && SectionFrame.Content is SettingsPage settings) settings.ShowPlace(place.Detail);
+        return true;
+    }
 
     private void ShowPi()
     {
@@ -741,6 +785,7 @@ public sealed partial class MainWindow : Window
     {
         Show();
         Sections.SelectedItem = SettingsItem;
+        if (SectionFrame.Content is SettingsPage settings) settings.ShowHub();
     }
 
     /// Dresses the window from the current settings: theme on the content root,

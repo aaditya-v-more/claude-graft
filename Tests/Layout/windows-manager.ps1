@@ -57,7 +57,7 @@ foreach ($item in $items) {
 }
 
 if ($Page -ne 'Sidebar') {
-    $null = Read-Visible 'settings.section'
+    $null = Read-Visible 'settings.breadcrumb.home'   # Open the category from the Settings hub first.
     $controls = @{
         Appearance = @('theme', 'mode', 'backdrop')
         Startup = @('startWithWindows', 'startHidden')
