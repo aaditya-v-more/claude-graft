@@ -54,7 +54,9 @@ public sealed partial class FlyoutView : UserControl
         InitializeComponent();
         DrawPanelEdges();
         ClipMaterial();
-        Body.SizeChanged += (_, _) => FollowBody();        App.UpdateProgressChanged += ReflectUpdate;
+        Body.SizeChanged += (_, _) => FollowBody();
+        WatchSwipe();
+        App.UpdateProgressChanged += ReflectUpdate;
         Setup.RecheckRequested += Reload;
         Staging.Changed += Reload;
         Setup.Acted += () => DismissRequested?.Invoke();

@@ -24,8 +24,8 @@ not the strip procedure. The offset alone does not give the caller's stack.
 
 The flyout attaches its own backdrop controller to the XAML window. Releasing
 its targets clears their brushes and must happen while the window still exists,
-on its dispatcher. Quit also cancels and drains the slide before leaving XAML;
-an overlapping hide must not finish an old show against a closing window.
+on its dispatcher. Quit also stops the panel's compositor motion before leaving XAML;
+a hide still running must not finish against a closing window.
 Opening or refreshing the tray must not recreate the strip during that interval.
 
 [The real-window check](../../Tests/manual/windows-strip-lifetime.md) reads the
