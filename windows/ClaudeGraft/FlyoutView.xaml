@@ -145,9 +145,9 @@
             <local:SetupPrompt x:Name="Setup" Visibility="Collapsed" Padding="16,24,16,12" />
 
             <!-- Same fill as a Claude's header, so the band runs unbroken from the top section down into the first one. -->
-            <Border x:Name="GroupChoiceBand" Visibility="{x:Bind GroupChoice.Visibility, Mode=OneWay}" Padding="14,8,14,2"
-                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-            <Grid x:Name="GroupChoice" Visibility="Collapsed" ColumnSpacing="4">
+            <Grid x:Name="GroupChoiceBand" Visibility="{x:Bind GroupChoice.Visibility, Mode=OneWay}"
+                  Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+            <Grid x:Name="GroupChoice" Visibility="Collapsed" ColumnSpacing="4" Margin="14,8">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <!-- One highlight for both halves, so a change of choice slides it across. -->
                 <Border x:Name="Pill" CornerRadius="5" IsHitTestVisible="False"
@@ -157,7 +157,7 @@
                 <RadioButton x:Name="ByClaude" local:Localized.ToolTip="Lists each Claude with every account it draws on" Grid.Column="1" local:Localized.Content="By Claude" Click="Group_Click" Style="{StaticResource Choice}"
                              GroupName="flyoutGrouping" AutomationProperties.AutomationId="flyout.byClaude" />
             </Grid>
-            </Border>
+            </Grid>
             <TextBlock x:Name="NoProfiles" Visibility="Collapsed" Margin="14,10" local:Localized.Text="No Claude profiles yet"
                        Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" AutomationProperties.AutomationId="flyout.noProfiles" />
             <!-- Holds a picture of the list as it was while the regrouped one fades in over it; takes no room. -->
@@ -165,7 +165,8 @@
                 <Image x:Name="OldList" Stretch="Fill" Opacity="0" />
             </Canvas>
             <!-- Capped in code at three Claudes, or the screen's height if that is less. -->
-            <ScrollViewer x:Name="ProfileScroller" VerticalScrollBarVisibility="Auto"
+            <Grid>
+            <ScrollViewer x:Name="ProfileScroller" VerticalScrollBarVisibility="Auto" ViewChanging="ProfileScroller_ViewChanging" ViewChanged="ProfileScroller_ViewChanged" LayoutUpdated="ProfileScroller_LayoutUpdated"
                           HorizontalScrollMode="Disabled">
             <StackPanel>
             <ItemsControl x:Name="ProfileList" ItemsSource="{x:Bind Listed}">
@@ -341,20 +342,112 @@
                                        TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{StaticResource GraftSystemFillColorCautionBrush}" />
                         </StackPanel>
-                        <!-- Two to a row, so a short name and its figures do not leave the panel's right half empty. -->
-                        <ItemsRepeater ItemsSource="{x:Bind DrawnAccounts, Mode=OneWay}" ItemTemplate="{StaticResource LentAccount}">
-                            <ItemsRepeater.Layout>
-                                <UniformGridLayout MaximumRowsOrColumns="2" MinItemWidth="140" ItemsStretch="Fill" />
-                            </ItemsRepeater.Layout>
-                        </ItemsRepeater>
+                        <!-- Two to a row, so a short name and its figures do not leave the panel's right half empty. Its last row
+                             sits as far above the section's end as the usage line's text: its line runs taller than a figure's. -->
+                        <ItemsControl ItemsSource="{x:Bind DrawnAccounts, Mode=OneWay}" ItemTemplate="{StaticResource LentAccount}" IsTabStop="False"
+                                      Margin="0,0,0,6">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><local:TwoColumnPanel /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
                         <Border Style="{StaticResource Rule}" Margin="12,0" Visibility="{x:Bind FlyoutRule, Mode=OneWay}" />
                         </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <ItemsControl x:Name="ExtraAccounts" ItemTemplate="{StaticResource LentAccount}" />
+            <ItemsControl x:Name="ExtraAccounts" ItemsSource="{x:Bind _standalone}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:FlyoutStandalone">
+                        <StackPanel Spacing="4" Padding="12,7">
+                            <!-- Held to the height the profile rows' buttons give their header. -->
+                            <Border Margin="-12,-7,-12,4" Padding="12,7" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="10" MinHeight="30">
+                                    <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{x:Bind StatusBrush, Mode=OneWay}"
+                                             ToolTipService.ToolTip="{x:Bind StatusLabel, Mode=OneWay}" AutomationProperties.Name="{x:Bind StatusLabel, Mode=OneWay}" />
+                                    <Image Source="{x:Bind Icon}" Width="17" Height="17" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Text="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind SpokenName, Mode=OneWay}"
+                                               Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextLineBounds="Tight" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock local:Localized.Text="No usage reported yet" Style="{StaticResource Under}" Visibility="{x:Bind NoUsageVisibility, Mode=OneWay}" />
+                            <Grid Visibility="{x:Bind BarsVisibility, Mode=OneWay}">
+                            <Grid Margin="-5,0" Visibility="{x:Bind CompactVisibility, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="{x:Bind FiveHourColumn, Mode=OneWay}" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" Margin="5,0" Visibility="{x:Bind FiveHourVisibility, Mode=OneWay}">
+                                    <Grid>
+                                        <TextBlock local:Localized.Text="5 hours" Style="{StaticResource Under}" TextWrapping="NoWrap" />
+                                        <TextBlock Text="{x:Bind FiveHourPercent, Mode=OneWay}" HorizontalAlignment="Right" FontWeight="Medium" Foreground="{x:Bind FiveHourFigureBrush, Mode=OneWay}" />
+                                    </Grid>
+                                    <ProgressBar Maximum="100" Value="{x:Bind FiveHour, Mode=OneWay}" AutomationProperties.Name="{x:Bind FiveHourText, Mode=OneWay}" AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('flyout', Key, 'fiveHour')}" Style="{StaticResource UsageMeter}" Height="5" MinHeight="5" CornerRadius="2.5" Foreground="{x:Bind FiveHourBrush, Mode=OneWay}" local:BarPulse.Key="{x:Bind Pulse, Mode=OneWay}" />
+                                    <TextBlock Text="{x:Bind FiveHourLeft, Mode=OneWay}" Style="{StaticResource Under}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="2" Margin="5,0">
+                                    <Grid>
+                                        <TextBlock local:Localized.Text="Week" Style="{StaticResource Under}" TextWrapping="NoWrap" />
+                                        <TextBlock Text="{x:Bind WeekPercent, Mode=OneWay}" HorizontalAlignment="Right" FontWeight="Medium" Foreground="{x:Bind WeekFigureBrush, Mode=OneWay}" />
+                                    </Grid>
+                                    <ProgressBar Maximum="100" Value="{x:Bind Week, Mode=OneWay}" AutomationProperties.Name="{x:Bind WeekText, Mode=OneWay}" AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('flyout', Key, 'week')}" Style="{StaticResource UsageMeter}" Height="5" MinHeight="5" CornerRadius="2.5" Foreground="{x:Bind WeekBrush, Mode=OneWay}" local:BarPulse.Key="{x:Bind Pulse, Mode=OneWay}" />
+                                    <TextBlock Text="{x:Bind WeekLeft, Mode=OneWay}" Style="{StaticResource Under}" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnSpacing="12" Visibility="{x:Bind ComfortableVisibility, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" MinWidth="64" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="40" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock local:Localized.Text="5 hours" Style="{StaticResource Under}" TextWrapping="NoWrap" VerticalAlignment="Center" Visibility="{x:Bind FiveHourVisibility, Mode=OneWay}" />
+                                <ProgressBar Grid.Column="1" Maximum="100" Value="{x:Bind FiveHour, Mode=OneWay}" AutomationProperties.Name="{x:Bind FiveHourText, Mode=OneWay}" AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('flyout', Key, 'fiveHour')}" Style="{StaticResource UsageMeter}" Height="5" MinHeight="5" CornerRadius="2.5"
+                                             Foreground="{x:Bind FiveHourBrush, Mode=OneWay}" local:BarPulse.Key="{x:Bind Pulse, Mode=OneWay}" Visibility="{x:Bind FiveHourVisibility, Mode=OneWay}" />
+                                <TextBlock Grid.Column="2" Text="{x:Bind FiveHourPercent, Mode=OneWay}" HorizontalAlignment="Right" FontWeight="Medium" VerticalAlignment="Center"
+                                           Foreground="{x:Bind FiveHourFigureBrush, Mode=OneWay}" Visibility="{x:Bind FiveHourVisibility, Mode=OneWay}" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind FiveHourResets, Mode=OneWay}" Style="{StaticResource Under}"
+                                           Visibility="{x:Bind FiveHourResetsVisibility, Mode=OneWay}" Margin="0,0,0,4" />
+                                <TextBlock Grid.Row="2" local:Localized.Text="Week" Style="{StaticResource Under}" TextWrapping="NoWrap" VerticalAlignment="Center" />
+                                <ProgressBar Grid.Row="2" Grid.Column="1" Maximum="100" Value="{x:Bind Week, Mode=OneWay}" AutomationProperties.Name="{x:Bind WeekText, Mode=OneWay}" AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('flyout', Key, 'week')}" Style="{StaticResource UsageMeter}" Height="5" MinHeight="5" CornerRadius="2.5"
+                                             Foreground="{x:Bind WeekBrush, Mode=OneWay}" local:BarPulse.Key="{x:Bind Pulse, Mode=OneWay}" />
+                                <TextBlock Grid.Row="2" Grid.Column="2" Text="{x:Bind WeekPercent, Mode=OneWay}" HorizontalAlignment="Right" FontWeight="Medium" VerticalAlignment="Center"
+                                           Foreground="{x:Bind WeekFigureBrush, Mode=OneWay}" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind WeekResets, Mode=OneWay}" Style="{StaticResource Under}"
+                                           Visibility="{x:Bind WeekResetsVisibility, Mode=OneWay}" Margin="0,0,0,4" />
+                            </Grid>
+                            </Grid>
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ProgressRing IsActive="{x:Bind Fetching, Mode=OneWay}" Visibility="{x:Bind FetchingVisibility, Mode=OneWay}"
+                                              Width="12" Height="12" MinWidth="0" MinHeight="0" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind UsageStatusText, Mode=OneWay}" VerticalAlignment="Center" HorizontalAlignment="Right" TextAlignment="Right"
+                                           Visibility="{x:Bind UsageStatusVisibility, Mode=OneWay}" Style="{StaticResource Under}" />
+                                <Button Grid.Column="2" Click="Refresh_Click" Padding="4" MinHeight="0" MinWidth="0"
+                                        Style="{StaticResource SubtleButtonStyle}" Foreground="{StaticResource GraftTextFillColorTertiaryBrush}"
+                                        local:Localized.ToolTip="Refresh Usage" AutomationProperties.Name="{x:Bind local:Spoken.RefreshFor(Name)}" AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('flyout', Key, 'refresh')}">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="{x:Bind UsageStatusText, Mode=OneWay}" Visibility="{x:Bind UsageWarningVisibility, Mode=OneWay}"
+                                       TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{StaticResource GraftSystemFillColorCautionBrush}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
             </StackPanel>
             </ScrollViewer>
+            <!-- A rule, not a soft shadow: with HDR on, a translucent shadow over a header comes out lighter than it. -->
+            <Border x:Name="BandShadow" Opacity="0" Style="{StaticResource Rule}" VerticalAlignment="Top"
+                    Visibility="{x:Bind GroupChoice.Visibility, Mode=OneWay}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+            </Grid>
 
             <!-- Conversations from a Claude that draws on other accounts, each
                  with the account answering it; filled in code. -->

@@ -77,10 +77,11 @@ public sealed partial class FlyoutView : UserControl
         App.FlyoutLayoutChanged += () => DispatcherQueue.TryEnqueue(() =>
         {
             foreach (var row in Rows) row.LayoutSettingChanged();
+            foreach (var card in _standalone) card.LayoutSettingChanged();
             ShowChats();
             LayoutChanged?.Invoke();
         });
-        App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); ShowChats(); LayoutChanged?.Invoke(); };
+        App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); else ShowStandaloneQuietly(); ShowChats(); LayoutChanged?.Invoke(); };
         App.RecoveredChanged += () => { ShowRecovered(); LayoutChanged?.Invoke(); };
         // Rows fill in after they are added (titles, pickers); the popup grows in the same pass rather than scrolling.
         DirectList.SizeChanged += (_, e) => { if (_direct && e.NewSize.Height > e.PreviousSize.Height + 0.5) LayoutChanged?.Invoke(); };
@@ -275,7 +276,8 @@ public sealed partial class FlyoutView : UserControl
         // A rebuilt list is short for a pass or two while its rows are realised; a shrink that does not
         // last is that, and following it showed as the panel's top flickering.
         if (_measuring) return;
-        if (slack > _groupSlack + 0.5 && !IsMoving && !settle)
+        // A regrouping eases the list down on purpose, frame by frame; held back, its shrink landed all at once.
+        if (slack > _groupSlack + 0.5 && !IsMoving && !settle && _groupStep is null)
         {
             _shrink ??= DispatcherQueue.CreateTimer();
             _shrink.Interval = TimeSpan.FromMilliseconds(100);
@@ -344,9 +346,14 @@ public sealed partial class FlyoutView : UserControl
             // Rows nested in new rows are templated a pass later, so one pass measures them short.
             Body.UpdateLayout();
             Body.UpdateLayout();
+            // Measured under its own cap: the other grouping's three Claudes are not this one's.
+            FitTo(_fitHeight, regrouping: true);
+            Body.UpdateLayout();
             tallest = Math.Max(tallest, NaturalBodyHeight());
             App.Settings.UsageByAccount = !App.Settings.UsageByAccount;
             UpdateGroups(placePill: false);
+            Body.UpdateLayout();
+            FitTo(_fitHeight, regrouping: true);
             _groupingsHeight = tallest + 2 * ShadowMargin;
             Host.MinHeight = HeldHeight;
             Body.UpdateLayout();
@@ -801,8 +808,9 @@ public sealed partial class FlyoutView : UserControl
         try
         {
             var rows = Rows.ToList();
-            await Task.WhenAll(rows.Select(row => LoadUsage(row, interactive: true)));
+            await Task.WhenAll(rows.Select(row => LoadUsage(row, interactive: true)).Append(App.Sharing.RefreshAccountsAsync()));
             await MarkRunning(rows);
+            App.Instance.SyncSharingSoon();
         }
         finally
         {
@@ -828,10 +836,16 @@ public sealed partial class FlyoutView : UserControl
     private void Quit_Click(object sender, RoutedEventArgs e) => QuitRequested?.Invoke();
 
     private const int RowsBeforeScrolling = 3;
+    private double _fitHeight = double.PositiveInfinity;
 
     /// Shows up to three Claudes in full before the list scrolls, and never runs the flyout off the screen.
-    public void FitTo(double height)
+    public void FitTo(double height) => FitTo(height, regrouping: false);
+
+    private void FitTo(double height, bool regrouping)
     {
+        _fitHeight = height;
+        // A regrouping eases the list's height itself and refits when it ends; capped now, it snapped short.
+        if (_regrouping && !regrouping) return;
         if (DirectScroller.Visibility == Visibility.Visible)
         {
             DirectScroller.MaxHeight = Math.Max(1, height - 2);

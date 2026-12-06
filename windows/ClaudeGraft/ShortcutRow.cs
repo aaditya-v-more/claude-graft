@@ -291,7 +291,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     public Brush WeekFigureBrush => FigureBrush(Week);
     public Brush FableFigureBrush => FigureBrush(Fable);
 
-    private static Brush FigureBrush(int percent) =>
+    internal static Brush FigureBrush(int percent) =>
         UsageLevels.For(percent) == UsageLevel.Normal ? Themed.Brush("TextFillColorPrimaryBrush") : MeterBrush(percent);
 
     private Visibility _flyoutRule = Visibility.Visible;
@@ -305,7 +305,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
         Notify(nameof(FlyoutRule));
     }
 
-    private static Brush MeterBrush(int percent) => Themed.Brush(UsageLevels.For(percent) switch
+    internal static Brush MeterBrush(int percent) => Themed.Brush(UsageLevels.For(percent) switch
     {
         UsageLevel.Critical => "SystemFillColorCriticalBrush",
         UsageLevel.Warning => "SystemFillColorCautionBrush",
@@ -327,8 +327,8 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     public Visibility FiveHourResetsVisibility => FiveHourLeft.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility WeekResetsVisibility => WeekLeft.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FableResetsVisibility => FableLeft.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    private static string Resets(string left) => left.Length > 0 ? L10n.Format("Resets in {0}", left) : "";
-    private static string Left(DateTimeOffset? reset) => reset is DateTimeOffset r && Graft.Countdown(r) is string left ? left : "";
+    internal static string Resets(string left) => left.Length > 0 ? L10n.Format("Resets in {0}", left) : "";
+    internal static string Left(DateTimeOffset? reset) => reset is DateTimeOffset r && Graft.Countdown(r) is string left ? left : "";
 
     /// Created or not, and running or not, under the page's title, as the Mac's subtitle.
     public string StateLine => (Shortcut is null ? "" : (Shortcut.InstalledName is null ? L10n.Text("Not created yet") : L10n.Text("Created")) + " · ")

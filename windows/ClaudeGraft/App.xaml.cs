@@ -270,6 +270,7 @@ public partial class App : Application
         WindowIdentity.WindowsChanged += ShowTray;
         SharingChanged += ShowTray;
         SharingChanged += UpdateConversationsTray;
+        Sharing.AccountPollChanged += SyncSharingSoon;
         UpdateConversationsTray();
         ChatOnScreen.Start(_ui);
         Chime.Start(_ui);
