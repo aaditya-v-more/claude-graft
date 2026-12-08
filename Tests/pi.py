@@ -157,7 +157,7 @@ def control(command):
     return json.loads(data)
 
 control({"configure": {"enabled": True, "first": ["B"], "members": [
-    {"id": "P", "name": "Pi", "identify": [digest(PI_LOGIN)], "token": None, "borrowsFrom": ["B"]},
+    {"id": "pi", "name": "Pi", "identify": [digest(PI_LOGIN)], "token": None, "borrowsFrom": ["B"]},
     {"id": "B", "name": "B", "identify": [digest(LENT)], "token": LENT,
      "limits": {"fiveHour": 0.1, "week": 0.1, "observed": time.time() + 20 - 978307200,
                 "weekReset": time.time() + 86400 - 978307200}},
@@ -270,7 +270,7 @@ try:
         check(one.get("entrypoint") == "claude-desktop",
               f"pi-cold-compact's label went out with it ({one.get('entrypoint')})")
     recorded = sessions().get(first) or {}
-    check(recorded.get("from") == "P" and recorded.get("servedBy") == "B",
+    check(recorded.get("from") == "pi" and recorded.get("servedBy") == "B",
           "the relay records the conversation under Pi's own session id, as Pi's, answered by the lender")
     check(not any("api.anthropic.com" in line for line in outside),
           "nothing of Pi's went to the service directly while the relay took it")
@@ -301,7 +301,7 @@ try:
     check(second and second != first and len(went) == 1 and went[0].get("token") == LENT,
           "a new session in the same Pi is answered by the lender too")
     recorded = sessions().get(second) or {}
-    check(recorded.get("from") == "P" and recorded.get("servedBy") == "B",
+    check(recorded.get("from") == "pi" and recorded.get("servedBy") == "B",
           "under its own session id")
 
     relay.terminate()

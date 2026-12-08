@@ -912,7 +912,7 @@ check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everyt
 conn.close()
 
 # Pi reaches the relay as plain HTTP on its own port, at /pi/<session>/, through
-# the add-on Graft gives it. P borrows B and lends nothing; B ranks first.
+# the add-on Graft gives it. Pi shares a login with a saved account listed first.
 SHAPED = (b'{"model":"claude-test","messages":[],"system":[{"type":"text","text":'
           b'"x-anthropic-billing-header: cc_version=2.1.0.abc; cc_entrypoint=claude-desktop; cch=12345;"}]}')
 accounts["tok-P"] = {"5h": 0.10, "7d": 0.20, "7d-reset": now + 6 * 86400, "reject": False}
@@ -931,7 +931,9 @@ def door(token, session="pi-one", path="/v1/messages?beta=true", body=SHAPED, me
 
 check(control({}).get("pi") is True, "the relay says it takes Pi's requests, which an older one never says")
 control({"configure": {"enabled": True, "first": ["B"], "members": [
-    member("P", "tok-P", lend=False, borrows=["B"]),
+    member("saved", "tok-P", account="acct-P"),
+    member("pi", "tok-P", lend=False, account="acct-P", borrows=["saved", "B"]),
+    member("other", "tok-C", borrows=["B"]),
     dict(member("B", "tok-B"), limits=pushed(accounts["tok-B"]["7d-reset"]))]}})
 response, payload, went = door("tok-P")
 check(response.status == 200 and [w["token"] for w in went] == ["tok-B"],
@@ -940,8 +942,14 @@ check(went and went[0]["path"] == "/v1/messages?beta=true" and went[0]["host"] =
       "and reaches the service at the service's own path and name, the session taken off")
 check(payload == b"".join(STREAM), "and its answer streams back byte for byte")
 pi_session = next((s for s in control({})["sessions"] if s["id"] == "pi-one"), None)
-check(pi_session is not None and pi_session["from"] == "P" and pi_session.get("servedBy") == "B",
-      "the session in the address is the conversation the relay keeps where it was answered")
+check(pi_session is not None and pi_session["from"] == "pi" and pi_session.get("servedBy") == "B",
+      "the conversation belongs to Pi even when a saved account has the same login")
+tunnel = connection()
+response, payload, went = ask(tunnel, "tok-P", session="not-pi")
+tunnel.close()
+tunneled = next((s for s in control({})["sessions"] if s["id"] == "not-pi"), {})
+check([w["token"] for w in went] == ["tok-P"] and tunneled.get("from") == "saved",
+      "the same login in a tunnel still belongs to the original member")
 response, payload, went = door("tok-P", session="pi-named", path="/api.anthropic.com/v1/messages?beta=true")
 check(response.status == 200 and [(w["token"], w["path"]) for w in went] == [("tok-B", "/v1/messages?beta=true")],
       "an address naming the service after the session is lent the same, and reaches the service at its own path")
@@ -958,9 +966,14 @@ check([w["token"] for w in went] == ["tok-P"],
 response, payload, went = door("tok-P", path="/api/oauth/profile", method="GET")
 check([w["token"] for w in went] == ["tok-P"] and went[0]["path"] == "/api/oauth/profile",
       "what is not a model request passes through the door with its own login")
-response, payload, went = door("tok-stranger")
+response, payload, went = door("tok-C", session="pi-not-mine")
+check([w["token"] for w in went] == ["tok-C"],
+      "another borrower's login cannot borrow through Pi's address")
+response, payload, went = door("tok-stranger", session="pi-unknown")
 check([w["token"] for w in went] == ["tok-stranger"] and went[0]["path"] == "/v1/messages?beta=true",
       "a login the relay was not given passes through the door untouched")
+check(not any(s["from"] == "pi" and s["id"] in ("pi-not-mine", "pi-unknown") for s in control({})["sessions"]),
+      "neither a different borrower's login nor an unknown login creates a Pi conversation")
 response, payload, went = door("tok-P", host="pages.example:%d" % port)
 check(response.status == 404 and went == [],
       "a request naming another host, as a browser page aimed at loopback would, goes nowhere")
@@ -987,7 +1000,8 @@ accounts["tok-J"] = {"5h": 0.10, "7d": 0.20, "7d-reset": now + 2 * 86400, "rejec
 accounts["tok-K"] = {"5h": 0.10, "7d": 0.20, "7d-reset": now + 4 * 86400, "reject": False}
 def pi_pool(first, observed, lenders=("J", "K")):
     control({"configure": {"enabled": True, "first": list(first), "members": [
-        member("P", "tok-P", lend=False, borrows=list(lenders))] + [
+        member("saved", "tok-P", account="acct-P"),
+        member("pi", "tok-P", lend=False, account="acct-P", borrows=["saved", *lenders])] + [
         dict(member(id, "tok-" + id), limits=pushed(accounts["tok-" + id]["7d-reset"], observed)) for id in lenders]}})
 pi_pool(["J", "K"], 200)
 response, payload, went = door("tok-P", session="pi-held")
@@ -1004,6 +1018,9 @@ CONTINUED = (b'{"system":[{"type":"text","text":"x-anthropic-billing-header: cc_
 response, payload, went = door("tok-P", session="pi-thread", body=CONTINUED)
 check([w["token"] for w in went] == ["tok-J"],
       "and so does a thread follow-up carrying only the new turn, which pi-anthropic-auth shapes like any other")
+continued = next((s for s in control({})["sessions"] if s["id"] == "pi-thread"), {})
+check(continued.get("from") == "pi" and continued.get("servedBy") == "J" and continued.get("requests") == 2,
+      "both turns stay in the same Pi row under the account that answered")
 response, payload, went = door("tok-P", session="pi-new")
 check([w["token"] for w in went] == ["tok-K"], "while a Pi conversation begun then goes by the new order")
 accounts["tok-J"]["reject"] = True

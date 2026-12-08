@@ -22,6 +22,7 @@ enum UsagePool {
     /// it read when it started.
     static let port: UInt16 = 47823
     static let host = "api.anthropic.com"
+    static let piKey = "pi"
 
     /// Short on purpose: the control socket lives here, and a Unix socket path
     /// longer than 103 bytes cannot be bound at all.

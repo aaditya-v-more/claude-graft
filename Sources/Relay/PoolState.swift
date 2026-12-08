@@ -46,6 +46,7 @@ actor PoolState {
 
     private var configuration: PoolConfiguration?
     private var memberByDigest: [String: String] = [:]
+    private var piDigests: Set<String> = []
     private var lendingDigest: [String: String] = [:]
     private var runtime: [String: Runtime] = [:]
     /// By account rather than by member: two members on one account are one
@@ -71,9 +72,11 @@ actor PoolState {
     func configure(_ new: PoolConfiguration, now: Date = Date()) {
         configuration = new
         memberByDigest = [:]
+        piDigests.removeAll(keepingCapacity: true)
         lendingDigest = [:]
         var kept: [String: Runtime] = [:]
         for member in new.members {
+            if member.id == UsagePool.piKey { piDigests.formUnion(member.identify) }
             for digest in member.identify where memberByDigest[digest] == nil {
                 memberByDigest[digest] = member.id
             }
@@ -107,8 +110,11 @@ actor PoolState {
 
     /// Which member a token belongs to. Every request carrying one counts as
     /// that Claude being connected, whatever the request was for.
-    func member(for bearer: String, now: Date = Date()) -> String? {
-        guard let id = memberByDigest[UsagePool.digest(bearer)] else { return nil }
+    func member(for bearer: String, atPiDoor: Bool, now: Date = Date()) -> String? {
+        let digest = UsagePool.digest(bearer)
+        // Pi can use a saved account's exact token. Its door distinguishes the borrower, not the credential.
+        let member = atPiDoor ? (piDigests.contains(digest) ? UsagePool.piKey : nil) : memberByDigest[digest]
+        guard let id = member else { return nil }
         runtime[id, default: Runtime()].lastSeen = now
         return id
     }

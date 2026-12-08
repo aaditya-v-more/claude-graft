@@ -119,7 +119,7 @@ final class Exchange {
 
         var own: String?
         if let bearer = PoolRequest.bearer(in: head.pairs) {
-            own = await state.member(for: bearer)
+            own = await state.member(for: bearer, atPiDoor: door != nil)
         }
         // Only a model request from a Claude the pool knows can change
         // accounts, so only that one is ever taken apart. Remote Control's own

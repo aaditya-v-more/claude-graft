@@ -245,7 +245,7 @@ final class UsagePoolController: ObservableObject {
     static let commandLineKey = "cli"
     /// Pi, the coding agent, which borrows like the command line through an
     /// add-on Graft puts in its extensions folder.
-    static let piKey = "pi"
+    static let piKey = UsagePool.piKey
 
     enum PiState: Equatable {
         case off

@@ -61,7 +61,10 @@ seen, and the page asks for the global one.
 
 **Pi is known by the SHA-256 of its access token,** read from
 `~/.pi/agent/auth.json` (`anthropic`, type `oauth`) on each pass, so the relay
-makes no lookups of its own. The file names no account, so Graft asks
+makes no lookups of its own. At Pi's door only that digest identifies the
+borrower: Pi and a saved account can hold the very same token but have
+different lenders. Any other login passes through without borrowing.
+Tunnel requests still use the ordinary member lookup. The file names no account, so Graft asks
 `/api/oauth/profile` once per token, only while Pi borrows or once the page has
 been shown, for the "Signed in as" line and to mark a lender that is Pi's own
 account. A file caught mid-write is ignored for up to ten minutes, as a
