@@ -39,6 +39,31 @@ public static class UsageApi
     }
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient ProfileHttp = new(new SocketsHttpHandler
+    {
+        UseCookies = false, UseProxy = false, AllowAutoRedirect = false,
+    }) { Timeout = TimeSpan.FromSeconds(5) };
+
+    public static async Task<BorrowerAccount?> OwnerAsync(string token)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/api/oauth/profile");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Add("anthropic-beta", "oauth-2025-04-20");
+            using var response = await ProfileHttp.SendAsync(request).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("account", out var account)
+                || BorrowerAccount.Text(account, "uuid") is not { } id) return null;
+            doc.RootElement.TryGetProperty("organization", out var organization);
+            return new(id, BorrowerAccount.Text(organization, "uuid"),
+                BorrowerAccount.Text(account, "email") ?? BorrowerAccount.Text(account, "email_address"),
+                BorrowerAccount.Text(organization, "name"));
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or FormatException) { return null; }
+    }
 
     public static async Task<Reading> FetchAsync(string token, CancellationToken ct = default)
     {

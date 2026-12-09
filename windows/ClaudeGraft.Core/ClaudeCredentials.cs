@@ -43,6 +43,7 @@ public static class ClaudeCredentials
         /// An entry whose scopes could not be read from its cache key is not
         /// ruled out: the key's shape is Claude's to change, and the service
         /// refuses the request anyway if the token really is insufficient.
+        public string? Organization { get; init; }
         public bool Covers(IReadOnlyCollection<string> required) =>
             Scopes.Count == 0 || required.All(Scopes.Contains);
     }
@@ -74,7 +75,7 @@ public static class ClaudeCredentials
         var key = SafeStorageKeyGuarded(profile) ?? throw new CredentialException(Failure.NoKey);
         var plain = Decrypt(blob, key) ?? throw new CredentialException(Failure.NotSignedIn);
 
-        return BestToken(plain, required) ?? throw new CredentialException(Failure.Expired);
+        return BestToken(plain, required, Graft.UsageOf(profile)?.Organization) ?? throw new CredentialException(Failure.Expired);
     }
 
     /// Every token the profile's cache holds, current or not: a request is
@@ -109,6 +110,7 @@ public static class ClaudeCredentials
                 Expires = DateTimeOffset.FromUnixTimeMilliseconds((long)e.GetDouble()),
                 Plan = entry.TryGetProperty("subscriptionType", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null,
                 Scopes = ScopesIn(pair.Name),
+                Organization = OrganizationIn(pair.Name),
             });
         }
         return all;
@@ -116,34 +118,29 @@ public static class ClaudeCredentials
 
     /// The best current token in a decrypted cache, or null if none qualifies —
     /// pulled out so it can be tested without any live crypto.
-    public static Token? BestToken(byte[] plaintext, IReadOnlyList<string> required)
+    public static Token? BestToken(byte[] plaintext, IReadOnlyList<string> required, string? organization = null) =>
+        InUse(Entries(plaintext).Where(t => t.IsCurrent).ToList(), organization)
+            .Where(t => t.Covers(required)).MaxBy(t => t.Expires);
+
+    public static IReadOnlyList<Token> InUse(IReadOnlyList<Token> current, string? organization)
     {
-        // The document owns the memory its elements point into, so it is held
-        // alive for the whole walk — a RootElement outliving its JsonDocument
-        // reads freed buffers and finds nothing, nondeterministically.
-        using JsonDocument? doc = Parse(plaintext);
-        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        if (organization == null) return current;
+        var here = current.Where(t => t.Organization == null || string.Equals(t.Organization, organization, StringComparison.OrdinalIgnoreCase)).ToList();
+        return here.Count > 0 ? here : current;
+    }
 
-        Token? best = null;
-        foreach (var pair in doc.RootElement.EnumerateObject())
+    private static string? OrganizationIn(string composite)
+    {
+        if (composite.StartsWith("acct:", StringComparison.Ordinal))
         {
-            var entry = pair.Value;
-            if (entry.ValueKind != JsonValueKind.Object) continue;
-            if (!entry.TryGetProperty("token", out var t) || t.ValueKind != JsonValueKind.String) continue;
-            if (!entry.TryGetProperty("expiresAt", out var e) || e.ValueKind != JsonValueKind.Number) continue;
-
-            var candidate = new Token
-            {
-                Value = t.GetString()!,
-                Expires = DateTimeOffset.FromUnixTimeMilliseconds((long)e.GetDouble()),
-                Plan = entry.TryGetProperty("subscriptionType", out var s) && s.ValueKind == JsonValueKind.String
-                    ? s.GetString() : null,
-                Scopes = ScopesIn(pair.Name),
-            };
-            if (!candidate.IsCurrent || !candidate.Covers(required)) continue;
-            if (best is null || candidate.Expires > best.Expires) best = candidate;
+            var split = composite.IndexOf('|');
+            if (split < 0) return null;
+            composite = composite[(split + 1)..];
         }
-        return best;
+        var end = composite.IndexOf(":https://", StringComparison.Ordinal);
+        if (end < 0) return null;
+        var parts = composite[..end].Split(':');
+        return parts.Length == 2 && parts[1].Length > 0 ? parts[1].ToLowerInvariant() : null;
     }
 
     private static JsonDocument? Parse(byte[] data)

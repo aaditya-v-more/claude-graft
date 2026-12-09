@@ -26,6 +26,9 @@ public sealed class Relay
         public int? UpstreamLoopbackPort { get; init; }
         /// How often the relay looks for Graft's install; a test shortens it.
         public TimeSpan RemovalCheck { get; init; } = TimeSpan.FromMinutes(1);
+        public string? CommandLineSettings { get; init; }
+        public string? PiAgentDirectory { get; init; }
+        public bool FixtureCliPeer { get; init; }
     }
 
     private readonly Options _options;
@@ -137,7 +140,15 @@ public sealed class Relay
             var line = await reader.ReadLineAsync(timeout.Token);
             if (line is null) return;
             var command = JsonSerializer.Deserialize<RelayRequest>(line, RelayWire.Json) ?? new RelayRequest();
+            if (command.PiChallenge is { } challenge)
+            {
+                var probe = JsonSerializer.Serialize(new { pi = Volatile.Read(ref _quitting) == 0, piProof = PiHarness.Proof(challenge) });
+                await pipe.WriteAsync(Encoding.UTF8.GetBytes(probe + "\n"), timeout.Token);
+                return;
+            }
             if (command.Configure is { } configuration) _state.Configure(configuration);
+            if (command.ClearNext) _state.ClearNext();
+            if (command.ChooseNext is { } next) _state.ChooseNext(next.Sender, next.Account, DateTimeOffset.UtcNow);
             if (command.Quit == true) await StepAside();
             var reply = JsonSerializer.Serialize(Status(), RelayWire.Json) + "\n";
             await pipe.WriteAsync(Encoding.UTF8.GetBytes(reply), timeout.Token);
@@ -146,7 +157,7 @@ public sealed class Relay
         catch (Exception e) when (e is IOException or JsonException or OperationCanceledException) { }
     }
 
-    private RelayStatus Status() => _state.Status(_binary, Environment.ProcessId, _started);
+    private RelayStatus Status() => _state.Status(_binary, Environment.ProcessId, _started) with { Pi = Volatile.Read(ref _quitting) == 0 };
 
     /// The relay outlives Graft, so it is the one left to notice Graft has gone.
     /// It runs from a copy, so what it watches is the install's relay the
@@ -166,9 +177,16 @@ public sealed class Relay
                 continue;
             }
             if (++_missing < 2) continue;
-            if (_missing == 2) _state.Configure(new PoolConfiguration { Enabled = false });
+            if (_missing == 2)
+            {
+                _state.Configure(new PoolConfiguration { Enabled = false });
+                if (_options.UpstreamLoopbackPort is null || _options.PiAgentDirectory is not null)
+                    PiHarness.RemoveAddOn(_options.PiAgentDirectory);
+            }
+            if (_options.UpstreamLoopbackPort is null || _options.CommandLineSettings is not null)
+                CommandLineEnvironment.Settle(wanted: false, relayReady: false, _options.CommandLineSettings);
             var left = PoolEnvironment.TakeOutLines(_remembered, ClaudeProcesses.IsRunning);
-            if (left.Count > 0 || _state.InFlight > 0) continue;
+            if (left.Count > 0 || CommandLineEnvironment.MayBeInUse() || _state.InFlight > 0) continue;
             try { RelayCertificates.DeleteKey(_options.KeyName); } catch { }
             await StepAside();
             return;
@@ -221,8 +239,16 @@ public sealed class Relay
                     await Refuse(inbound, 400, "Bad Request", "The relay could not read that address.");
                     return;
                 }
-                if (RelayWire.Intercepts(host, port)) await Open(inbound);
+                var peer = !RelayWire.Intercepts(host, port) ? CodeProcess.Kind.Other
+                    : _options.UpstreamLoopbackPort is not null
+                        ? _options.FixtureCliPeer ? CodeProcess.Kind.Cli : CodeProcess.Kind.Desktop
+                        : ProxyPeer.Of(client.Client);
+                if (peer != CodeProcess.Kind.Other) await Open(inbound, peer);
                 else await Tunnel(inbound, host, port, null);
+            }
+            else if (parts[1].StartsWith(PiDoor.Prefix, StringComparison.Ordinal) && HttpHead.Parse(raw) is { } pi)
+            {
+                await new Exchange(new Wire(inbound), _state, _upstream, UsageSharing.PiKey, _options.Port).Run((pi, raw));
             }
             else if (Uri.TryCreate(parts[1], UriKind.Absolute, out var url) && url.Scheme == "http")
             {
@@ -230,7 +256,8 @@ public sealed class Relay
             }
             else await Refuse(inbound, 400, "Bad Request", "The relay only forwards CONNECT.");
         }
-        catch (Exception e) when (e is IOException or SocketException or System.Security.Authentication.AuthenticationException or ObjectDisposedException) { }
+        catch (Exception e) when (e is IOException or SocketException or System.Security.Authentication.AuthenticationException
+            or ObjectDisposedException or OperationCanceledException) { }
     }
 
     /// Anything but the service goes through as bytes; an http:// request in
@@ -252,7 +279,7 @@ public sealed class Relay
 
     /// The service's TLS is taken apart here, and each request in it is
     /// spoken again to the service under whichever account answers it.
-    private async Task Open(NetworkStream inbound)
+    private async Task Open(NetworkStream inbound, CodeProcess.Kind peer)
     {
         await inbound.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray());
         var tls = new SslStream(inbound, leaveInnerStreamOpen: false);
@@ -262,7 +289,7 @@ public sealed class Relay
             ServerCertificate = _identity,
             ApplicationProtocols = [SslApplicationProtocol.Http11],
         }, timeout.Token);
-        await new Exchange(new Wire(tls), _state, _upstream).Run();
+        await new Exchange(new Wire(tls), _state, _upstream, peer == CodeProcess.Kind.Cli ? UsageSharing.CliKey : null).Run();
     }
 
     private static async Task Splice(Stream a, Stream b)
@@ -318,6 +345,9 @@ public static class Program
                 case "--key-name" when next is not null: options = options with { KeyName = next }; i++; break;
                 case "--support" when next is not null: GraftPaths.ProfilesRootOverride = next; i++; break;
                 case "--upstream-loopback-port" when int.TryParse(next, out var up): options = options with { UpstreamLoopbackPort = up }; i++; break;
+                case "--command-line-settings" when next is not null: options = options with { CommandLineSettings = next }; i++; break;
+                case "--pi-agent" when next is not null: options = options with { PiAgentDirectory = next }; i++; break;
+                case "--fixture-cli-peer": options = options with { FixtureCliPeer = true }; break;
                 case "--removal-check" when double.TryParse(next, System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0:
                     options = options with { RemovalCheck = TimeSpan.FromSeconds(s) }; i++; break;
             }

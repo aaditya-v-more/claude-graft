@@ -7,7 +7,7 @@ namespace ClaudeGraft.Core;
 public static class SharingText
 {
     public static string Explanation => L10n.Text(
-        "The Code tab in this Claude can be answered by the other Claudes chosen here. Each request goes to whichever has room and the soonest weekly reset, and a conversation stays on one account while its cache is still warm there. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account.");
+        "The Code tab in this Claude can be answered by the other Claudes chosen here. New conversations follow the order of use. Each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account.");
 
     public static string Label(IReadOnlyList<string> lenders, Func<string, string> nameOf) =>
         lenders.Count == 0 ? L10n.Text("Shared usage: off") : L10n.Format("Draws on {0}", string.Join(", ", lenders.Select(nameOf)));
@@ -33,7 +33,7 @@ public static class SharingText
             case SharedUsage.Lending.Unreadable: return (L10n.Text("login unreadable"), true);
         }
         if (reported?.Limits is { } limits && !PoolPolicy.HasRoom(limits, now))
-            return ((limits.RefusedUntil ?? limits.FiveHourReset) is DateTimeOffset until
+            return (PoolPolicy.FullUntil(limits, now) is DateTimeOffset until
                 ? L10n.Format("full until {0:t}", until.ToLocalTime())
                 : L10n.Text("full"), false);
         return (reported is { Served: > 0 } ? L10n.Format("ready · answered {0}", reported.Served) : L10n.Text("ready"), false);

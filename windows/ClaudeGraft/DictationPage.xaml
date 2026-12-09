@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="ClaudeGraft.DictationPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:ClaudeGraft"
+    Background="Transparent">
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="Padding" Value="16,4" />
+        </Style>
+        <!-- A form row: its name at the left, its control at the right, a rule above it. -->
+        <Style x:Key="Row" TargetType="Grid">
+            <Setter Property="MinHeight" Value="48" />
+            <Setter Property="Padding" Value="0,6" />
+            <Setter Property="ColumnSpacing" Value="12" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
+        <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <Grid Style="{StaticResource Row}" BorderThickness="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <TextBlock local:Localized.Text="Dictate into any app" VerticalAlignment="Center" />
+                            <Button Style="{StaticResource InfoGlyphButton}"
+                                    local:Localized.AutomationName="About Dictation" AutomationProperties.AutomationId="dictation.info"
+                                    local:Localized.ToolTip="About Dictation">
+                                <FontIcon Glyph="&#xE946;" FontSize="14" />
+                                <Button.Flyout>
+                                    <Flyout>
+                                        <TextBlock MaxWidth="360" TextWrapping="Wrap"
+                                                   local:Localized.Text="Hold the key and speak; let go, and the words are typed where the cursor is. Tap it twice to keep recording until you press it again; Esc discards it. Your voice goes to Anthropic, the way Claude's own dictation sends it, with the login of a Claude here." />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="{x:Bind local:SettingsCard.OnOff(Enabled.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
+                            <Grid Width="40">
+                                <ToggleSwitch x:Name="Enabled" Style="{StaticResource CardSwitch}" Toggled="Enabled_Toggled"
+                                              local:Localized.AutomationName="Dictate into any app" AutomationProperties.AutomationId="dictation.enabled" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock local:Localized.Text="Dictation key" VerticalAlignment="Center" />
+                        <ComboBox Grid.Column="1" x:Name="KeyBox" MinWidth="170" SelectionChanged="Key_SelectionChanged"
+                                  local:Localized.AutomationName="Dictation key" AutomationProperties.AutomationId="dictation.key" />
+                    </Grid>
+
+                    <Grid x:Name="NoteRow" Style="{StaticResource Row}" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock x:Name="NoteText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                                       AutomationProperties.AutomationId="dictation.note" />
+                            <Button x:Name="NoteInfo" Style="{StaticResource InfoGlyphButton}"
+                                    local:Localized.AutomationName="About Dictation" AutomationProperties.AutomationId="dictation.note.info"
+                                    local:Localized.ToolTip="About Dictation">
+                                <FontIcon Glyph="&#xE946;" FontSize="14" />
+                                <Button.Flyout>
+                                    <Flyout>
+                                        <TextBlock x:Name="NoteMore" MaxWidth="360" TextWrapping="Wrap" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" x:Name="Permission" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                            <Button local:Localized.Content="Microphone Privacy Settings" Click="Privacy_Click"
+                                    AutomationProperties.AutomationId="dictation.microphone.settings" />
+                            <Button local:Localized.Content="Check microphone again" Click="Retry_Click"
+                                    AutomationProperties.AutomationId="dictation.microphone.retry" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock local:Localized.Text="Also copy what was said to the clipboard" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   local:Localized.ToolTip="The words are typed as before, and are on the clipboard as well, to paste again somewhere else." />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="{x:Bind local:SettingsCard.OnOff(Copies.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
+                            <Grid Width="40">
+                                <ToggleSwitch x:Name="Copies" Style="{StaticResource CardSwitch}" Toggled="Copies_Toggled"
+                                              local:Localized.AutomationName="Also copy what was said to the clipboard" AutomationProperties.AutomationId="dictation.copies" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Style="{StaticResource Row}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock local:Localized.Text="History" VerticalAlignment="Center"
+                                   local:Localized.ToolTip="Keeps the words of what you dictate, on this PC, so you can find and copy them again. The sound is never kept. Off, nothing is kept and what was kept is deleted." />
+                        <ComboBox Grid.Column="1" x:Name="Retention" MinWidth="170" SelectionChanged="Retention_SelectionChanged"
+                                  local:Localized.AutomationName="History" AutomationProperties.AutomationId="dictation.history" />
+                    </Grid>
+
+                    <Grid x:Name="HistoryRow" Style="{StaticResource Row}" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="HistoryCount" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                                   Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                                   AutomationProperties.AutomationId="dictation.history.count" />
+                        <Button Grid.Column="1" local:Localized.Content="Show History…" Click="ShowHistory_Click"
+                                AutomationProperties.AutomationId="dictation.history.show" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <TextBlock local:Localized.Text="How to use it" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0"
+                       AutomationProperties.HeadingLevel="Level2" />
+            <Border Style="{StaticResource Card}" Padding="16,12">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="HoldStep" Spacing="6" AutomationProperties.AutomationId="dictation.step.hold">
+                        <StackPanel x:Name="HoldPicture" Orientation="Horizontal" Spacing="6" Height="46" HorizontalAlignment="Center"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock local:Localized.Text="Hold and speak" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                                   local:Localized.Text="Let go, and the words are typed where the cursor is." />
+                    </StackPanel>
+                    <StackPanel x:Name="TapStep" Grid.Column="1" Spacing="6" AutomationProperties.AutomationId="dictation.step.tap">
+                        <StackPanel x:Name="TapPicture" Orientation="Horizontal" Spacing="6" Height="46" HorizontalAlignment="Center"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock local:Localized.Text="Tap twice" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                                   local:Localized.Text="Keeps recording with your hands free. Press once more to finish." />
+                    </StackPanel>
+                    <StackPanel x:Name="EscapeStep" Grid.Column="2" Spacing="6" AutomationProperties.AutomationId="dictation.step.escape">
+                        <StackPanel x:Name="EscapePicture" Orientation="Horizontal" Spacing="6" Height="46" HorizontalAlignment="Center"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock local:Localized.Text="Escape" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                                   local:Localized.Text="Throws the recording away." />
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <TextBlock Margin="4,0" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
+                       AutomationProperties.AutomationId="dictation.privacy"
+                       local:Localized.Text="What is heard goes to Anthropic to be written down, with the login of a Claude you are signed in to. Claude Graft never keeps the sound, and keeps the words only if you turn History on, on this PC alone." />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

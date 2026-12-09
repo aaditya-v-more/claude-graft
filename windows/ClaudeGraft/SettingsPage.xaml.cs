@@ -12,7 +12,7 @@ namespace ClaudeGraft;
 /// </summary>
 public sealed partial class SettingsPage : Page
 {
-    private static string AboutLine => L10n.Text("Keeps reporting usage in the notification area after its window is closed; quit it from there");
+    private static string AboutLine => L10n.Text("Keeps reporting usage from the tray icon after its window is closed; quit it from there");
     private bool _loading;
     private Updater.Release? _update;
 
@@ -46,6 +46,8 @@ public sealed partial class SettingsPage : Page
         StartHiddenSwitch.IsOn = current.StartHidden;
         HoldUpdatesSwitch.IsOn = current.HoldUpdates;
         TaskbarStripSwitch.IsOn = current.TaskbarStrip;
+        ConversationsSwitch.IsOn = current.ShowConversations;
+        FlyoutLayoutBox.SelectedIndex = (int)current.FlyoutLayout;
         FrontIconSwitch.IsOn = current.FrontIcon;
         FrontNameSwitch.IsOn = current.FrontName;
         BadgesSwitch.IsOn = current.TaskbarBadges;
@@ -71,13 +73,20 @@ public sealed partial class SettingsPage : Page
             StartHidden = StartHiddenSwitch.IsOn,
             HoldUpdates = HoldUpdatesSwitch.IsOn,
             TaskbarStrip = TaskbarStripSwitch.IsOn,
+            ShowConversations = ConversationsSwitch.IsOn,
+            FlyoutLayout = (FlyoutLayout)Math.Max(0, FlyoutLayoutBox.SelectedIndex),
             FrontIcon = FrontIconSwitch.IsOn,
             FrontName = FrontNameSwitch.IsOn,
             TaskbarBadges = BadgesSwitch.IsOn,
             Chime = ChimeSwitch.IsOn,
             // Set elsewhere, but a save must not drop them.
+            UsageByAccount = current.UsageByAccount,
             KeepMainWarm = current.KeepMainWarm,
             SharingExplained = current.SharingExplained,
+            DictationEnabled = current.DictationEnabled,
+            DictationKey = current.DictationKey,
+            DictationCopies = current.DictationCopies,
+            DictationHistory = current.DictationHistory,
         });
     }
 
@@ -95,6 +104,8 @@ public sealed partial class SettingsPage : Page
         }
         Changed(sender, e);
     }
+
+    private void WhatsNew_Click(object sender, RoutedEventArgs e) => App.Instance.ShowWhatsNew();
 
     private void AutoStart_Toggled(object sender, RoutedEventArgs e)
     {

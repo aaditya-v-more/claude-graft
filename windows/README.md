@@ -1,7 +1,7 @@
 # Claude Graft for Windows
 
 This is the Windows port of Claude Graft. It does what the macOS app does from a
-notification-area icon rather than the menu bar: it runs extra Claude Desktop
+tray icon rather than the menu bar: it runs extra Claude Desktop
 profiles side by side, each with its own login, and shares Code history, pins,
 usage and accounts between them.
 

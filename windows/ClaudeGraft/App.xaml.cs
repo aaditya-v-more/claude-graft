@@ -19,6 +19,9 @@ namespace ClaudeGraft;
 /// </summary>
 public partial class App : Application
 {
+    private static readonly bool UsedBefore = File.Exists(Path.Combine(GraftPaths.OwnData, "settings.json"))
+        || File.Exists(Path.Combine(GraftPaths.OwnData, "shortcuts.json"));
+
     public static ShortcutStore Store { get; } = new();
 
     /// The app's preferences, applied by every window as it is built and again
@@ -41,6 +44,7 @@ public partial class App : Application
         Appearance.ToElementTheme(Settings.Theme) == ElementTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
 
     internal static App Instance => (App)Current;
+    internal DictationController Dictation { get; private set; } = null!;
 
     /// Held here so a background check and a manual one share one answer, and the
     /// flyout can show it the moment it opens rather than waiting on a fresh check.
@@ -65,6 +69,8 @@ public partial class App : Application
             && updated.Palette == Settings.Palette
             && updated.StartHidden == Settings.StartHidden
             && updated.HoldUpdates == Settings.HoldUpdates
+            && updated.ShowConversations == Settings.ShowConversations
+            && updated.FlyoutLayout == Settings.FlyoutLayout
             && updated.TaskbarStrip == Settings.TaskbarStrip
             && updated.FrontIcon == Settings.FrontIcon
             && updated.FrontName == Settings.FrontName
@@ -74,12 +80,18 @@ public partial class App : Application
         // Only a change of look redraws the windows; a redraw resets the backdrop, which flashes.
         var looks = updated.Theme != Settings.Theme || updated.Backdrop != Settings.Backdrop || updated.Palette != Settings.Palette;
         var chimeChanged = updated.Chime != Settings.Chime;
+        var layoutChanged = updated.FlyoutLayout != Settings.FlyoutLayout || updated.ShowConversations != Settings.ShowConversations;
         Settings = updated;
         updated.Save();
         if (chimeChanged) _ = Task.Run(SyncChimeHook);
         if (looks) LooksChanged();
         (Current as App)?.ShowTray();
+        (Current as App)?.UpdateConversationsTray();
+        if (layoutChanged) FlyoutLayoutChanged?.Invoke();
     }
+
+    // Apart from SettingsChanged, which re-applies the backdrop and so flashes the flyout.
+    public static event Action? FlyoutLayoutChanged;
 
     private static void SyncChimeHook()
     {
@@ -90,8 +102,33 @@ public partial class App : Application
         if (!done) Diagnostics.Note("chime.hook-unchanged", new Dictionary<string, object?> { ["wanted"] = Settings.Chime, ["launcher"] = launcher });
     }
 
-    private bool _quitting;
+    private volatile bool _quitting;
     private TaskbarIcon? _tray;
+    private TaskbarIcon? _conversationsTray;
+
+    public static bool ConversationsInFlyout => ConversationsPlacement.InFlyout(Settings.ShowConversations);
+
+    private void UpdateConversationsTray()
+    {
+        if (_quitting) return;
+        if (!Settings.ShowConversations || !UsageSharing.Load().Lenders.Values.Any(lenders => lenders.Count > 0))
+        {
+            _conversationsTray?.Dispose();
+            _conversationsTray = null;
+            return;
+        }
+        if (_conversationsTray is not null) return;
+        _conversationsTray = new TaskbarIcon
+        {
+            Id = new Guid("a57ef31b-ad1a-4ca2-891c-f94dbbf8b31a"),
+            CustomName = "Claude Graft Conversations",
+            ToolTipText = L10n.Text("Conversations"),
+            IconSource = new BitmapImage(new Uri("ms-appx:///Assets/Conversations.ico")),
+            NoLeftClickDelay = true,
+            LeftClickCommand = new RelayCommand(() => ToggleFlyout(null, conversations: true)),
+        };
+        _conversationsTray.ForceCreate();
+    }
     private MainWindow? _window;
     private FlyoutWindow? _flyout;
     private Timer? _warmTimer;
@@ -165,6 +202,7 @@ public partial class App : Application
             return;
         }
         _ui = DispatcherQueue.GetForCurrentThread();
+        Dictation = new DictationController(_ui);
 
         // Shortcuts made before the launcher moved in beside the app still point
         // at the old per-user copy; carried over in the background, since the
@@ -231,6 +269,8 @@ public partial class App : Application
         ChatOnScreen.Changed += ShowTray;
         WindowIdentity.WindowsChanged += ShowTray;
         SharingChanged += ShowTray;
+        SharingChanged += UpdateConversationsTray;
+        UpdateConversationsTray();
         ChatOnScreen.Start(_ui);
         Chime.Start(_ui);
         // An update can move the launcher the entry names; it is put right at every start.
@@ -239,7 +279,11 @@ public partial class App : Application
         FrontClaude.Start(_ui);
         // A Claude in front is spending its figure, so it is asked after more
         // often than the five minutes the rest get.
-        _frontTimer = new Timer(_ => { if (FrontClaude.Profile is string front) _ = RefreshFront(front); },
+        _frontTimer = new Timer(_ =>
+            {
+                if (FrontClaude.Profile is string front) _ = RefreshFront(front);
+                if (_answeringProfile is string answering) _ = RefreshFront(answering);
+            },
             null, TimeSpan.FromSeconds(30), UsageMonitor.OpenProfileTtl);
 
         RegisterNotifications();
@@ -248,11 +292,18 @@ public partial class App : Application
         // to construct a window and its backdrop before anything appears.
         _flyout = new FlyoutWindow(ShowManager, Donate, Quit);
         SessionEnd.Watch(_flyout, Quit);
+        _flyout.Prewarm();
 
         // At sign-in a tray app comes up hidden by default — the notification-area
         // icon is the whole of it until asked for more. A launch a person starts
         // always opens the manager: hidden, it looked as if nothing had happened.
-        if (AutomaticLaunch.ShowsManager(Settings.StartHidden, Environment.GetCommandLineArgs())) ShowManager();
+        var news = WhatsNew.Load();
+        if (news.Due(Updater.Current, UsedBefore)) ShowWhatsNew();
+        else
+        {
+            if (news.Seen != WhatsNew.Line(Updater.Current)) (news with { Seen = WhatsNew.Line(Updater.Current) }).Save();
+            if (AutomaticLaunch.ShowsManager(Settings.StartHidden, Environment.GetCommandLineArgs())) ShowManager();
+        }
         System.Threading.Tasks.Task.Run(AutoStart.Refresh);
 
         // The one thing the app does off nobody's press: keep an opted-in
@@ -265,7 +316,7 @@ public partial class App : Application
         // is up; every five minutes after, which the usage cache mostly answers
         // for free.
         _warmTimer = new Timer(
-            _ => _ = SweepWarmProfiles(), null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(5));
+            _ => _ = SweepWarmProfiles(), null, TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(1));
 
         // A minute in, so a login-time launch is not on the network before it is
         // up; hourly after, as the Mac checks. A check is at most eleven of
@@ -290,10 +341,17 @@ public partial class App : Application
     public static string SharingName(string key)
     {
         if (key == UsageSharing.MainKey) return "Claude";
-        if (PoolAccount.IsAccount(key)) return PoolAccounts.Load().FirstOrDefault(a => a.Id == key)?.Name ?? L10n.Text("Signed-in account");
+        if (key == UsageSharing.CliKey) return L10n.Text("Claude Code CLI");
+        if (key == UsageSharing.PiKey) return L10n.Text("Pi");
+        if (PoolAccount.IsAccount(key))
+        {
+            var accounts = PoolAccounts.Load();
+            return accounts.FirstOrDefault(a => a.Id == key)?.Title(accounts) ?? L10n.Text("Signed-in account");
+        }
         return Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.Name ?? key;
     }
     private int _sharingBusy;
+    private int _sharingRequested;
     private string? _lastSharingProblem;
 
     /// Logins renew and Claudes open and close, so the relay is told again and
@@ -301,15 +359,20 @@ public partial class App : Application
     /// who shares nothing and holds no lines.
     internal void SyncSharing()
     {
+        if (_quitting) return;
+        Interlocked.Exchange(ref _sharingRequested, 1);
         if (Interlocked.Exchange(ref _sharingBusy, 1) == 1) return;
+        Interlocked.Exchange(ref _sharingRequested, 0);
         try
         {
-            if (UsageSharing.Load().Lenders.All(l => l.Value.Count == 0) && PoolEnvironment.ReadJournal().Profiles.Count == 0
+            if (!Sharing.HasExternalPage && !CommandLineEnvironment.HasLease && !PiHarness.WasConfigured
+                && UsageSharing.Load().Lenders.All(l => l.Value.Count == 0) && PoolEnvironment.ReadJournal().Profiles.Count == 0
                 && RelayKeeper.Send(new RelayRequest(), timeoutMs: 500) is null)
             {
                 if (SharingResult is not null)
                 {
                     SharingResult = null;
+                    ChatOnScreen.RefreshTranscriptTitles([]);
                     _ui?.TryEnqueue(() => SharingChanged?.Invoke());
                 }
                 return;
@@ -317,15 +380,20 @@ public partial class App : Application
             var claudes = new List<(string, string, string)> { (UsageSharing.MainKey, "Claude", GraftPaths.DefaultProfile) };
             claudes.AddRange(Store.Shortcuts.ToList().Select(s => (s.Id.ToString(), s.Name, s.ProfileDir)));
             SharingResult = Sharing.Pass(claudes, profile => UsageMonitor.Peek(profile) is { Usage: { } u, UpdatedAt: { } at }
-                ? PoolLimits.FromPercent(u.FiveHour, u.FiveHourReset, u.Week, u.WeekReset, at) : null,
+                ? PoolLimits.FromUsage(u, at) : null,
                 ClaudeProcesses.IsRunning);
+            ChatOnScreen.RefreshTranscriptTitles(SharingResult.Status?.Sessions ?? []);
             if (SharingResult.Problem is string problem && problem != _lastSharingProblem)
                 Diagnostics.Note("pool.problem", new Dictionary<string, object?> { ["problem"] = problem });
             _lastSharingProblem = SharingResult.Problem;
             _ui?.TryEnqueue(() => SharingChanged?.Invoke());
         }
         catch (Exception e) { Record("pool.sync", e); }
-        finally { Volatile.Write(ref _sharingBusy, 0); }
+        finally
+        {
+            Volatile.Write(ref _sharingBusy, 0);
+            if (Interlocked.Exchange(ref _sharingRequested, 0) == 1) SyncSharingSoon();
+        }
     }
 
     /// The classic toast path, not WinUI's AppNotificationManager, which needs a
@@ -487,18 +555,47 @@ public partial class App : Application
         UpdateProgressChanged?.Invoke();
     }
 
-    /// Another account answering the conversation on screen, by name; null
-    /// when it is this Claude's own or nothing says.
-    private static string? AnsweredBy(string front, Shortcut? shortcut) =>
-        AnsweringKey(front, shortcut) is string by && by != (shortcut?.Id.ToString() ?? UsageSharing.MainKey) ? SharingName(by) : null;
+    private static Allowance? AllowanceOf(string key)
+    {
+        if (MainPage.ProfileOf(key) is string profile) return Allowance.ForProfile(profile);
+        var account = PoolAccounts.Load().FirstOrDefault(a => a.Id == key);
+        return Allowance.For(account?.AccountUuid, account?.OrganizationUuid);
+    }
+
+    // Read on the timer's thread as well as the UI's.
+    private volatile string? _answeringProfile;
+
+    /// The account whose figure the bar and tray give: the one waiting for the next
+    /// conversation, else answering the one on screen, else the Claude's own.
+    private (string Key, string Answering, Usage? Usage, List<string> Members, string? Next) Headline(string front, Shortcut? shortcut)
+    {
+        var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
+        var members = (UsageSharing.Load().Lenders.GetValueOrDefault(key) ?? new List<string>()).Where(l => l != key).Prepend(key).ToList();
+        var next = SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == key && n.Until > DateTimeOffset.UtcNow)?.Account;
+        var answering = members.Count == 1 ? key : AnsweringAccount.Among(next ?? AnsweringKey(front, shortcut), members, AllowanceOf) ?? key;
+        var profile = answering == key ? front : MainPage.ProfileOf(answering);
+        // Fetched when the answering account changes, not on every redraw: the redraw a read ends in finds it unchanged.
+        var other = answering == key ? null : profile;
+        if (other != _answeringProfile)
+        {
+            _answeringProfile = other;
+            if (other is not null) _ = RefreshFront(other);
+        }
+        // An account's figure that has not arrived is none, never the front Claude's in its place.
+        var usage = profile is not null
+            ? _frontUsage.GetValueOrDefault(profile)
+            : SharingResult?.Status?.Members.FirstOrDefault(m => m.Id == answering)?.Limits is { } limits ? AnsweringAccount.FromLimits(limits) : null;
+        return (key, answering, usage, members, next);
+    }
+
+    private static string? TitleOnBar(string front, string? next) =>
+        next is null ? ChatOnScreen.TitleFor(front) : L10n.Format("Next: {0}", SharingName(next));
 
     private static string? AnsweringKey(string front, Shortcut? shortcut)
     {
         var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
         var cli = ChatOnScreen.OnScreenSession(front);
-        if (cli is null || SharingResult?.Status?.Sessions.FirstOrDefault(s => s.Id == cli) is null) return null;
-        var chat = SharedChats.Build(SharingResult.Status, UsageSharing.Load(), _ => null, key, cli).FirstOrDefault(c => c.Id == cli);
-        return chat is null ? null : SharedChats.AnsweringKey(chat);
+        return cli is null ? null : SharedChats.AnsweringKey(SharingResult?.Status, UsageSharing.Load(), key, cli);
     }
 
     private TaskbarStrip? _strip;
@@ -544,13 +641,11 @@ public partial class App : Application
         front = _stripProfile ??= GraftPaths.DefaultProfile;
         shortcut = Store.Shortcuts.FirstOrDefault(s => Fs.SamePath(s.ProfileDir, front));
         if (!_frontUsage.ContainsKey(front)) { _frontUsage[front] = null; _ = RefreshFront(front); }
-        var key = shortcut?.Id.ToString() ?? UsageSharing.MainKey;
-        var lenders = UsageSharing.Load().Lenders.GetValueOrDefault(key) ?? new List<string>();
-        var answering = lenders.Count == 0 ? null : AnsweringKey(front, shortcut) ?? key;
+        var (_, answering, reading, members, next) = Headline(front, shortcut);
         var accounts = PoolAccounts.Load();
-        var marks = new[] { key }.Concat(lenders.Where(l => l != key))
-            .Select(k => new TaskbarStrip.Mark(ShortcutIcons.Preview(MainPage.PresetOf(k, accounts)), k == answering)).ToList();
-        var usage = _frontUsage.GetValueOrDefault(front) is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null;
+        var marks = members
+            .Select(k => new TaskbarStrip.Mark(ShortcutIcons.Preview(MainPage.PresetOf(k, accounts)), members.Count > 1 && k == answering)).ToList();
+        var usage = reading is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null;
         // No five-hour limit is not 0%: such an account shows its week, marked as one.
         var figure = usage is null ? null : usage.FiveHour is int five ? $"{five}%" : L10n.Format("W {0}%", usage.Week);
         var signal = BadgeFor(front, claudeInFront) switch
@@ -560,7 +655,7 @@ public partial class App : Application
             _ => TaskbarStrip.Signal.None,
         };
         var name = Settings.FrontName ? shortcut?.Name ?? "Claude" : null;
-        _strip.Show(new TaskbarStrip.Face(Settings.FrontIcon ? marks : new List<TaskbarStrip.Mark>(), figure, ChatOnScreen.TitleFor(front), signal, name, front));
+        _strip.Show(new TaskbarStrip.Face(Settings.FrontIcon ? marks : new List<TaskbarStrip.Mark>(), figure, TitleOnBar(front, next), signal, name, front, answering));
     }
 
     /// The tray says which Claude is in front and what its account has spent,
@@ -573,9 +668,14 @@ public partial class App : Application
         if (UpdateDownload is { } f)
             _tray.ToolTipText = L10n.Format("Claude Graft — downloading update, {0}%", (int)Math.Round(f * 100));
         else if (front is not null)
-            _tray.ToolTipText = FrontLabel.Tooltip(shortcut?.Name ?? "Claude",
-                _frontUsage.GetValueOrDefault(front) is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null,
-                ChatOnScreen.TitleFor(front), AnsweredBy(front, shortcut));
+        {
+            var (key, answering, reading, _, next) = Headline(front, shortcut);
+            var usage = reading is { } u ? UsageStatus.Rolled(u, DateTimeOffset.UtcNow) : null;
+            // Another account's figure goes under its own name; until it is in hand the Claude's is not shown for it.
+            var theirs = answering != key;
+            _tray.ToolTipText = FrontLabel.Tooltip(theirs && usage is not null ? SharingName(answering) : shortcut?.Name ?? "Claude",
+                usage, TitleOnBar(front, next), theirs && usage is null && next is null ? SharingName(answering) : null);
+        }
         else
             _tray.ToolTipText = AvailableUpdate is { } ready ? L10n.Format("Claude Graft — update {0} ready", ready.Version) : "Claude Graft";
 
@@ -607,7 +707,7 @@ public partial class App : Application
 
     private async Task SweepWarmProfiles()
     {
-        try { await AutoStarter.SweepAsync(WarmProfiles()); }
+        try { await AutoStarter.SweepAsync(WarmProfiles, SharingResult); }
         catch (Exception e) { Record("autostart.sweep", e); }
     }
 
@@ -615,13 +715,13 @@ public partial class App : Application
     /// when its box is ticked, and each grafted shortcut carrying the flag. Read
     /// off the list already in memory rather than reloaded, so a sweep on the
     /// threadpool thread does not reassign the collection the windows are drawing.
-    private static IEnumerable<string> WarmProfiles()
+    private static IReadOnlyDictionary<string, bool> WarmProfiles()
     {
-        var profiles = new List<string>();
-        if (Settings.KeepMainWarm) profiles.Add(GraftPaths.DefaultProfile);
+        var profiles = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [GraftPaths.DefaultProfile] = Settings.KeepMainWarm };
         // Snapshot first: this runs on the threadpool while the windows may be
         // editing the list, and enumerating one mid-change throws.
-        profiles.AddRange(Store.Shortcuts.ToList().Where(s => s.KeepWarm).Select(s => s.ProfileDir));
+        foreach (var shortcut in Store.Shortcuts.ToList())
+            profiles[shortcut.ProfileDir] = shortcut.KeepWarm || profiles.GetValueOrDefault(shortcut.ProfileDir);
         return profiles;
     }
 
@@ -629,7 +729,7 @@ public partial class App : Application
 
     /// <paramref name="from"/>: the centre of what was clicked on the taskbar, for a
     /// flyout to stand over; the tray icon's own click leaves it in the corner.
-    private void ToggleFlyout(Windows.Graphics.PointInt32? from)
+    private void ToggleFlyout(Windows.Graphics.PointInt32? from, bool conversations = false)
     {
         // Read on this thread, the click's own, before hopping to the UI thread:
         // the pointer is on the icon now and will have moved by the time the
@@ -642,13 +742,19 @@ public partial class App : Application
         OnUi(() =>
         {
             _flyout ??= new FlyoutWindow(ShowManager, Donate, Quit);
-            _flyout.Toggle(anchor, priorForeground, centred: from is not null);
+            _flyout.Toggle(anchor, priorForeground, centred: from is not null, conversations: conversations);
             _quitWatch?.Request();
         });
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+
+    internal static async Task ChooseNext(string sender, string? account)
+    {
+        await Task.Run(() => RelayKeeper.Send(new RelayRequest { ChooseNext = new(sender, account) }));
+        Instance.SyncSharingSoon();
+    }
 
     private void ShowMenu()
     {
@@ -673,6 +779,17 @@ public partial class App : Application
                 var row = ShortcutRow.ForShortcut(shortcut);
                 items.Add((L10n.Format("Open {0}", shortcut.Name), true, () => _ = OpenFromTray(row)));
             }
+        }
+        var front = FrontClaude.Profile;
+        var sender = front == null ? null : Fs.SamePath(front, GraftPaths.DefaultProfile) ? UsageSharing.MainKey :
+            Store.Shortcuts.FirstOrDefault(s => Fs.SamePath(s.ProfileDir, front))?.Id.ToString();
+        if (sender != null && UsageSharing.Load().Lenders.GetValueOrDefault(sender) is { Count: > 0 } lenders)
+        {
+            items.Add((TrayMenu.Separator, false, null));
+            items.Add((L10n.Text("Start the next conversation in"), false, null));
+            items.Add((L10n.Text("Automatic"), true, () => _ = ChooseNext(sender, null)));
+            foreach (var account in lenders.Prepend(sender).Distinct())
+                items.Add((SharingName(account), true, () => _ = ChooseNext(sender, account)));
         }
         items.Add((TrayMenu.Separator, false, null));
         // The Mac's wording: "Version X is available" installs it, otherwise the
@@ -719,6 +836,8 @@ public partial class App : Application
         return window;
     }
 
+    internal void ShowWhatsNew() => OnUi(() => Manager().ShowWhatsNew());
+
     private void ShowManager() => OnUi(() =>
     {
         Manager().Show();
@@ -745,6 +864,7 @@ public partial class App : Application
         if (_quitting) return;
         _quitting = true;
         Diagnostics.Note("app.quit", new Dictionary<string, object?> { ["pid"] = Environment.ProcessId });
+        Dictation.Dispose();
         _badges.Dispose();
         _strip?.Dispose();
         _strip = null;
@@ -758,9 +878,13 @@ public partial class App : Application
             window.AppWindow.Hide();
             await Task.Delay(300);
         }
+        _conversationsTray?.Dispose();
         _tray?.Dispose();
+        ChatOnScreen.StopWatchingTitles();
         WindowIdentity.Stop();
         FrontClaude.Stop();
+        _sharingTimer?.Dispose();
+        await Task.Run(Sharing.Stop);
         _window?.CloseForExit();
         _flyout?.Close();
         Exit();

@@ -16,16 +16,23 @@ public sealed record PoolAccount
 
     public required string Id { get; init; }
     public string? AccountUuid { get; init; }
+    public string? OrganizationUuid { get; init; }
     public string? Email { get; init; }
+    public string? DisplayName { get; init; }
     public string? OrganizationName { get; init; }
     public IReadOnlyList<string> Scopes { get; init; } = [];
     public DateTimeOffset Expires { get; init; }
     public DateTimeOffset Added { get; init; }
     public required string Sealed { get; init; }
+    public bool KeepWarm { get; init; }
+    public SessionSchedule? Schedule { get; init; }
     /// The colour it wears beside its name, handed out once; null until given one.
     public string? IconPreset { get; init; }
 
-    public string Name => Email ?? OrganizationName ?? L10n.Text("Signed-in account");
+    public string Name => DisplayName ?? Email ?? OrganizationName ?? L10n.Text("Signed-in account");
+    public string Title(IEnumerable<PoolAccount> others) =>
+        DisplayName is null && Email is not null && others.Any(a => a.Id != Id && a.DisplayName is null && string.Equals(a.Email, Email, StringComparison.OrdinalIgnoreCase))
+            ? Name + " · " + (OrganizationName ?? OrganizationUuid ?? Id) : Name;
     public static bool IsAccount(string key) => key.StartsWith(Prefix, StringComparison.Ordinal);
 }
 
@@ -37,16 +44,21 @@ public static class PoolAccounts
 
     public static List<PoolAccount> Load()
     {
-        try { return System.IO.File.Exists(File) ? JsonSerializer.Deserialize<List<PoolAccount>>(System.IO.File.ReadAllText(File), Json) ?? [] : []; }
+        try { return Read(); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; }
+    }
+
+    private static List<PoolAccount> Read()
+    {
+        try { return JsonSerializer.Deserialize<List<PoolAccount>>(System.IO.File.ReadAllBytes(File), Json) ?? throw new JsonException(); }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
     }
 
     public static void Save(IReadOnlyList<PoolAccount> accounts)
     {
         Directory.CreateDirectory(UsagePool.Directory);
-        var temp = File + ".new";
-        System.IO.File.WriteAllText(temp, JsonSerializer.Serialize(accounts, Json));
-        System.IO.File.Move(temp, File, overwrite: true);
+        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(accounts, Json));
     }
 
     /// Gives each account without a colour one, once and in the order they were added:
@@ -69,12 +81,61 @@ public static class PoolAccounts
     public static PoolAccount Add(PoolAccount account)
     {
         var accounts = Load();
-        var index = account.AccountUuid is null ? -1 : accounts.FindIndex(a => a.AccountUuid == account.AccountUuid);
-        var stored = index >= 0 ? account with { Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset } : account;
+        var index = Existing(accounts, account);
+        var stored = index >= 0 ? account with
+        {
+            Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset, DisplayName = accounts[index].DisplayName,
+            KeepWarm = accounts[index].KeepWarm, Schedule = accounts[index].Schedule,
+            OrganizationUuid = account.OrganizationUuid ?? accounts[index].OrganizationUuid,
+            OrganizationName = account.OrganizationName ?? accounts[index].OrganizationName,
+        } : accounts.Any(a => a.Id == account.Id) ? account with { Id = PoolAccount.Prefix + Guid.NewGuid() } : account;
         if (index >= 0) accounts[index] = stored;
         else accounts.Add(stored);
         Save(accounts);
         return stored;
+    }
+
+    public static void Rename(string id, string name)
+        => Update(id, a => a with { DisplayName = string.IsNullOrWhiteSpace(name) ? null : name.Trim() });
+
+    internal static void Update(string id, Func<PoolAccount, PoolAccount> change)
+    {
+        var accounts = Read();
+        var index = accounts.FindIndex(a => a.Id == id);
+        if (index < 0) return;
+        var changed = change(accounts[index]);
+        if (changed == accounts[index]) return;
+        accounts[index] = changed;
+        Save(accounts);
+    }
+
+    public static void SetKeepWarm(string id, bool enabled) => Update(id, a => a with
+    {
+        KeepWarm = enabled,
+        Schedule = enabled && !a.KeepWarm && a.Schedule != null ? a.Schedule with { Changed = DateTimeOffset.Now } : a.Schedule,
+    });
+
+    public static void Remove(string id)
+    {
+        var accounts = Load();
+        if (!PoolAccount.IsAccount(id) || accounts.RemoveAll(a => a.Id == id) == 0) return;
+        var sharing = UsageSharing.Read();
+        (sharing with
+        {
+            Order = sharing.Order.Where(key => key != id).ToList(),
+            Lenders = sharing.Lenders.ToDictionary(p => p.Key, p => p.Value.Where(key => key != id).ToList()),
+            Assignments = sharing.Assignments.Where(p => p.Value.To != id).ToDictionary(),
+        }).Save();
+        Save(accounts);
+    }
+
+    internal static int Existing(List<PoolAccount> accounts, PoolAccount account)
+    {
+        if (Allowance.For(account.AccountUuid, account.OrganizationUuid) is not { } identity) return -1;
+        var matching = accounts.FindAll(a => identity.Matches(Allowance.For(a.AccountUuid, a.OrganizationUuid)));
+        var exact = matching.FirstOrDefault(a => string.Equals(a.OrganizationUuid, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase));
+        var previous = exact ?? (matching.Count == 1 ? matching[0] : null);
+        return previous is null ? -1 : accounts.IndexOf(previous);
     }
 
     /// An account nobody draws on any more is forgotten with its login.

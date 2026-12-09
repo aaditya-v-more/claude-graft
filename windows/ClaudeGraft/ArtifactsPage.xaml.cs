@@ -92,7 +92,7 @@ public sealed partial class ArtifactsPage : Page
     /// each through loading and back, and a rebuilt chip drew its fill from blank, a blink.
     public static void ShowChips(Panel chips, ArtifactCenter center, string scope)
     {
-        var signature = string.Join("\n", center.Accounts.Select(a => $"{a.Id}|{center.NameOf(a.Id)}|{a.Email}"));
+        var signature = string.Join("\n", center.Accounts.Select(a => $"{a.Id}|{center.NameOf(a.Id)}|{a.Email}|{a.Org}|{string.Join(",", a.Organizations ?? [])}"));
         if (chips.Tag as string != signature)
         {
             chips.Tag = signature;
@@ -128,6 +128,17 @@ public sealed partial class ArtifactsPage : Page
         var (color, help) = Look(state);
         var menu = new MenuFlyout();
         if (account.Email is { } email && email != name) menu.Items.Add(new MenuFlyoutItem { Text = email, IsEnabled = false });
+        if (account.Organizations is { Count: > 1 } organizations)
+        {
+            var choices = new MenuFlyoutSubItem { Text = L10n.Text("Organization") };
+            foreach (var org in organizations)
+            {
+                var choice = new ToggleMenuFlyoutItem { Text = org.Name, IsChecked = org.Id == account.Org };
+                choice.Click += (_, _) => center.ChooseOrganization(account.Id, org.Id);
+                choices.Items.Add(choice);
+            }
+            menu.Items.Add(choices);
+        }
         var again = new MenuFlyoutItem { Text = L10n.Text("Sign In Again…") };
         again.Click += (_, _) => center.SignInAgain(account.Id);
         var signOut = new MenuFlyoutItem { Text = L10n.Text("Sign Out") };

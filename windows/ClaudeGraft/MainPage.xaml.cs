@@ -390,7 +390,7 @@ public sealed partial class MainPage : Page
     // MARK: - Shared usage
 
     /// Every Claude Graft knows, by sharing key, with its name.
-    private static List<(string Key, string Name)> SharingClaudes() =>
+    internal static List<(string Key, string Name)> SharingClaudes() =>
         App.Store.Shortcuts.ToList().Select(s => (s.Id.ToString(), s.Name)).Prepend((UsageSharing.MainKey, "Claude")).ToList();
 
     private static string NameOf(string key) => App.SharingName(key);
@@ -402,7 +402,7 @@ public sealed partial class MainPage : Page
         var accounts = PoolAccounts.Load();
         try
         {
-            if (PoolAccounts.Colour(accounts, App.Store.Shortcuts.Select(s => s.IconPreset).ToList(), a => ClaudeColour(a.AccountUuid)))
+            if (PoolAccounts.Colour(accounts, App.Store.Shortcuts.Select(s => s.IconPreset).ToList(), ClaudeColour))
                 PoolAccounts.Save(accounts);
         }
         catch (IOException) { }
@@ -412,12 +412,13 @@ public sealed partial class MainPage : Page
             var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
             row.SetSharing(SharingText.Label(lenders, NameOf),
                 SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem));
-            var own = Graft.Account(row.ProfileDir);
+            var own = Allowance.ForProfile(row.ProfileDir);
             row.SetLenders(lenders.Select((key, index) =>
             {
                 var profile = ProfileOf(key);
-                var same = own is not null && (profile is not null ? Graft.Account(profile) == own
-                    : PoolAccounts.Load().FirstOrDefault(a => a.Id == key)?.AccountUuid == own);
+                var account = accounts.FirstOrDefault(a => a.Id == key);
+                var same = own?.Matches(profile is not null ? Allowance.ForProfile(profile)
+                    : Allowance.For(account?.AccountUuid, account?.OrganizationUuid)) == true;
                 var state = SharingText.Condition(key, result, same, DateTimeOffset.UtcNow);
                 return new LenderLine
                 {
@@ -440,24 +441,24 @@ public sealed partial class MainPage : Page
         if (key == UsageSharing.MainKey) return IconPreset.Original;
         if (App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key) is { } shortcut) return shortcut.IconPreset;
         var account = accounts.FirstOrDefault(a => a.Id == key);
-        return ClaudeColour(account?.AccountUuid) ?? account?.IconPreset ?? "graphite";
+        return ClaudeColour(account) ?? account?.IconPreset ?? "graphite";
     }
 
-    private static string? ClaudeColour(string? accountUuid)
+    private static string? ClaudeColour(PoolAccount? account)
     {
-        if (accountUuid is null) return null;
-        if (Graft.Account(GraftPaths.DefaultProfile) == accountUuid) return IconPreset.Original;
-        return App.Store.Shortcuts.FirstOrDefault(s => Graft.Account(s.ProfileDir) == accountUuid)?.IconPreset;
+        if (Allowance.For(account?.AccountUuid, account?.OrganizationUuid) is not { } identity) return null;
+        if (identity.Matches(Allowance.ForProfile(GraftPaths.DefaultProfile))) return IconPreset.Original;
+        return App.Store.Shortcuts.FirstOrDefault(s => identity.Matches(Allowance.ForProfile(s.ProfileDir)))?.IconPreset;
     }
 
     private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.ImageSource?> PresetIcons = [];
 
-    private static Microsoft.UI.Xaml.Media.ImageSource? PresetIcon(string preset) =>
+    internal static Microsoft.UI.Xaml.Media.ImageSource? PresetIcon(string preset) =>
         PresetIcons.TryGetValue(preset, out var known) ? known
             : PresetIcons[preset] = ShortcutIcons.Preview(preset) is { } file
                 ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(file)) : null;
 
-    private static string? ProfileOf(string key) => key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
+    internal static string? ProfileOf(string key) => key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
         : App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.ProfileDir;
 
     private void RemoveLender_Click(object sender, RoutedEventArgs e)
@@ -481,12 +482,12 @@ public sealed partial class MainPage : Page
         menu.Items.Clear();
         var sharing = UsageSharing.Load();
         var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
-        var own = Graft.Account(row.ProfileDir);
+        var own = Allowance.ForProfile(row.ProfileDir);
         foreach (var (key, name) in SharingClaudes().Where(c => c.Key != row.SharingKey))
         {
             var profile = key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
                 : App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.ProfileDir;
-            var same = own is not null && profile is not null && Graft.Account(profile) == own;
+            var same = profile is not null && own?.Matches(Allowance.ForProfile(profile)) == true;
             var condition = lenders.Contains(key) || same
                 ? SharingText.Condition(key, App.SharingResult, same, DateTimeOffset.UtcNow) : "";
             var item = new ToggleMenuFlyoutItem
@@ -500,26 +501,28 @@ public sealed partial class MainPage : Page
             item.Click += SharingLender_Click;
             menu.Items.Add(item);
         }
-        foreach (var account in PoolAccounts.Load())
+        var accounts = PoolAccounts.Load();
+        foreach (var account in accounts)
         {
-            var same = own is not null && account.AccountUuid == own;
+            var same = own?.Matches(Allowance.For(account.AccountUuid, account.OrganizationUuid)) == true;
+            var name = account.Title(accounts);
             var on = lenders.Contains(account.Id);
             var condition = on || same ? SharingText.Condition(account.Id, App.SharingResult, same, DateTimeOffset.UtcNow) : "";
             var item = new ToggleMenuFlyoutItem
             {
-                Text = condition.Length == 0 ? account.Name : $"{account.Name} · {condition}",
+                Text = condition.Length == 0 ? name : $"{name} · {condition}",
                 IsChecked = on,
                 Tag = (row, account.Id),
             };
             AutomationProperties.SetAutomationId(item, Spoken.Id("manager", row.Key, "sharing.account"));
-            AutomationProperties.SetName(item, L10n.Format("Draw on {0}", account.Name));
+            AutomationProperties.SetName(item, L10n.Format("Draw on {0}", name));
             item.Click += SharingLender_Click;
             menu.Items.Add(item);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
         var signIn = new MenuFlyoutItem { Text = L10n.Text("Sign in to another account…") };
         AutomationProperties.SetAutomationId(signIn, Spoken.Id("manager", row.Key, "sharing.signIn"));
-        signIn.Click += async (_, _) => await SignInToLend(row);
+        signIn.Click += async (_, _) => await SignInToLend(row.SharingKey, own?.Account, own?.Organization);
         menu.Items.Add(signIn);
         var about = new MenuFlyoutItem { Text = L10n.Text("About shared usage…") };
         AutomationProperties.SetAutomationId(about, Spoken.Id("manager", row.Key, "sharing.about"));
@@ -530,16 +533,20 @@ public sealed partial class MainPage : Page
     private async void SharingLender_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleMenuFlyoutItem { Tag: (ShortcutRow row, string lender) } item) return;
-        var on = item.IsChecked;
+        await ChangeLender(row.SharingKey, lender, item.IsChecked);
+    }
+
+    internal async Task ChangeLender(string borrower, string lender, bool on)
+    {
         if (on && !App.Settings.SharingExplained)
         {
-            if (!await ExplainSharing(agree: true)) return;
+            if (!await ExplainSharing(agree: true, borrower)) return;
             App.Settings.SharingExplained = true;
             App.Settings.Save();
         }
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), row.SharingKey, lender, on);
+            var next = SharedChats.SetLender(UsageSharing.Load(), borrower, lender, on);
             next.Save();
             PoolAccounts.ForgetUnused(next);
         }
@@ -550,11 +557,11 @@ public sealed partial class MainPage : Page
 
     /// An account with no Claude here, signed in through the browser so this
     /// Claude can draw on it. Explained first, as adding a Claude is.
-    private async Task SignInToLend(ShortcutRow row)
+    internal async Task SignInToLend(string borrower, string? own, string? organization = null)
     {
         if (!App.Settings.SharingExplained)
         {
-            if (!await ExplainSharing(agree: true)) return;
+            if (!await ExplainSharing(agree: true, borrower)) return;
             App.Settings.SharingExplained = true;
             App.Settings.Save();
         }
@@ -564,15 +571,15 @@ public sealed partial class MainPage : Page
             Title = L10n.Text("Sign in to another account"),
             Content = new TextBlock
             {
-                Text = L10n.Text("Finish signing in in your browser. Choose the account this Claude should draw on; it cannot be the one this Claude already uses."),
+                Text = UsageSharing.IsExternal(borrower) ? L10n.Format("Finish signing in in your browser. Choose an account for {0} to draw on.", App.SharingName(borrower))
+                    : L10n.Text("Finish signing in in your browser. Choose the account this Claude should draw on; it cannot be the one this Claude already uses."),
                 TextWrapping = TextWrapping.Wrap,
             },
             CloseButtonText = L10n.Text("Cancel"),
         };
         PrepareDialog(waiting);
         waiting.Closed += (_, _) => cancel.Cancel();
-        var own = Graft.Account(row.ProfileDir);
-        var signIn = AccountSignIn.Run(own, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token);
+        var signIn = AccountSignIn.Run(own, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token, organization);
         var shown = waiting.ShowAsync().AsTask();
         PoolAccount? account = null;
         string? failure = null;
@@ -587,7 +594,7 @@ public sealed partial class MainPage : Page
         try
         {
             var stored = PoolAccounts.Add(account);
-            SharedChats.SetLender(UsageSharing.Load(), row.SharingKey, stored.Id, true).Save();
+            SharedChats.SetLender(UsageSharing.Load(), borrower, stored.Id, true).Save();
         }
         catch (IOException ex) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
         ShowSharing();
@@ -595,12 +602,13 @@ public sealed partial class MainPage : Page
     }
 
     /// Before the first account is added, explain where a shared request goes.
-    private async Task<bool> ExplainSharing(bool agree)
+    internal async Task<bool> ExplainSharing(bool agree, string? borrower = null)
     {
         var dialog = new ContentDialog
         {
             Title = L10n.Text("Shared usage"),
-            Content = new TextBlock { Text = SharingText.Explanation, TextWrapping = TextWrapping.Wrap },
+            Content = new TextBlock { Text = borrower is not null && UsageSharing.IsExternal(borrower)
+                ? ExternalBorrowerView.Explanation : SharingText.Explanation, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = agree ? L10n.Text("Turn On") : "",
             CloseButtonText = agree ? L10n.Text("Cancel") : L10n.Text("OK"),
             DefaultButton = agree ? ContentDialogButton.Close : ContentDialogButton.None,

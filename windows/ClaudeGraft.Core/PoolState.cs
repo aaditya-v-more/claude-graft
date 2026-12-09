@@ -8,7 +8,7 @@ public sealed class PoolState
 {
     /// Member null is a request from nobody in the pool; token null is the
     /// token the request arrived with.
-    public sealed record Attempt(string? Member, string? Token);
+    public sealed record Attempt(string? Member, string? Token, string? Allowance = null);
 
     private sealed class Runtime
     {
@@ -24,6 +24,7 @@ public sealed class PoolState
     {
         public required string From;
         public string? ServedBy;
+        public ConversationHolder? Holder;
         public DateTimeOffset LastAt;
         public int Requests;
         public string? Model;
@@ -44,13 +45,53 @@ public sealed class PoolState
     private readonly object _gate = new();
     private PoolConfiguration? _configuration;
     private Dictionary<string, string> _memberByDigest = new();
+    private Dictionary<string, HashSet<string>> _borrowerDigests = new();
     private Dictionary<string, string> _lendingDigest = new();
     private Dictionary<string, Runtime> _runtime = new();
     /// By account: two members on one account are one allowance.
     private Dictionary<string, PoolLimits> _limits = new();
+    private readonly Dictionary<(string Account, string Family), DateTimeOffset> _modelRefusals = new();
     private Dictionary<string, Conversation> _conversations = new();
     private readonly List<PoolRouting> _recent = new();
     private int _active;
+    private readonly Dictionary<string, NextAccount> _next = new();
+    private readonly Dictionary<string, (string Sender, string Account, DateTimeOffset Until)> _claimed = new();
+    private ulong _lastSleep;
+
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    private static extern uint CallNtPowerInformation(int level, IntPtr input, uint inputLength, out ulong output, uint outputLength);
+
+    private void ExpireChoices(DateTimeOffset now)
+    {
+        // SystemLastSleepTime changes even when a short sleep falls within the ten-minute choice.
+        if (OperatingSystem.IsWindows() && CallNtPowerInformation(15, IntPtr.Zero, 0, out var sleep, 8) == 0)
+        {
+            if (sleep != _lastSleep) _next.Clear();
+            _lastSleep = sleep;
+        }
+        foreach (var key in _next.Where(p => p.Value.Until <= now).Select(p => p.Key).ToList()) _next.Remove(key);
+        foreach (var key in _claimed.Where(p => p.Value.Until <= now).Select(p => p.Key).ToList()) _claimed.Remove(key);
+    }
+
+    public void ChooseNext(string sender, string? account, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            ExpireChoices(now);
+            _next.Remove(sender);
+            if (account != null && _configuration?.Members.FirstOrDefault(m => m.Id == sender) is { } member &&
+                member.BorrowsFrom is { Count: > 0 } lenders && (account == sender || lenders.Contains(account)))
+                _next[sender] = new(sender, account, now.AddMinutes(10));
+        }
+    }
+
+    public void ClearNext() { lock (_gate) _next.Clear(); }
+
+    public bool NeedsParents(string session)
+    {
+        lock (_gate) return !_conversations.ContainsKey(session);
+    }
+
 
     private string AccountKey(string id) => _configuration?.Members.FirstOrDefault(m => m.Id == id)?.AccountKey ?? id;
 
@@ -61,11 +102,13 @@ public sealed class PoolState
         {
             _configuration = configuration;
             _memberByDigest = new();
+            _borrowerDigests = new();
             _lendingDigest = new();
             var kept = new Dictionary<string, Runtime>();
             foreach (var member in configuration.Members)
             {
-                foreach (var digest in member.Identify) _memberByDigest.TryAdd(digest, member.Id);
+                if (UsageSharing.IsExternal(member.Id)) _borrowerDigests[member.Id] = member.Identify.ToHashSet();
+                else foreach (var digest in member.Identify) _memberByDigest.TryAdd(digest, member.Id);
                 var state = _runtime.GetValueOrDefault(member.Id) ?? new Runtime();
                 if (member.Token is string token)
                 {
@@ -82,21 +125,28 @@ public sealed class PoolState
                     var refused = _limits.GetValueOrDefault(key)?.RefusedUntil;
                     _limits[key] = refused > now ? pushed with { RefusedUntil = refused } : pushed;
                 }
+                else if (member.Limits?.Models is { } models && _limits.TryGetValue(key, out var known))
+                    _limits[key] = known with { Models = models };
                 kept[member.Id] = state;
             }
             _runtime = kept;
             var named = configuration.Members.Select(m => m.AccountKey).ToHashSet();
             _limits = _limits.Where(l => named.Contains(l.Key)).ToDictionary();
+            foreach (var pair in _modelRefusals.Where(p => !named.Contains(p.Key.Account) || p.Value <= now).ToList())
+                _modelRefusals.Remove(pair.Key);
         }
     }
 
     /// Which member a token belongs to; any request carrying one counts as that
     /// Claude being connected.
-    public string? MemberFor(string bearer, DateTimeOffset? at = null)
+    public string? MemberFor(string bearer, DateTimeOffset? at = null, string? external = null)
     {
         lock (_gate)
         {
-            if (!_memberByDigest.TryGetValue(PoolRequest.Digest(bearer), out var id)) return null;
+            var digest = PoolRequest.Digest(bearer);
+            var id = external is null ? _memberByDigest.GetValueOrDefault(digest)
+                : _borrowerDigests.GetValueOrDefault(external)?.Contains(digest) == true ? external : null;
+            if (id is null) return null;
             (_runtime.TryGetValue(id, out var r) ? r : _runtime[id] = new Runtime()).LastSeen = at ?? DateTimeOffset.UtcNow;
             return id;
         }
@@ -109,45 +159,42 @@ public sealed class PoolState
     {
         canLend ??= m => m.Token is not null;
         var result = new List<PoolMember> { sender };
-        var place = new Dictionary<string, int> { [sender.AccountKey] = 0 };
         foreach (var id in sender.BorrowsFrom ?? [])
         {
             if (id == sender.Id || members.FirstOrDefault(m => m.Id == id) is not { } lender) continue;
-            if (place.TryGetValue(lender.AccountKey, out var index))
+            var index = result.FindIndex(m => m.SameAllowance(lender));
+            if (index >= 0)
             {
                 if (index > 0 && !canLend(result[index]) && canLend(lender)) result[index] = lender;
             }
-            else
-            {
-                place[lender.AccountKey] = result.Count;
-                result.Add(lender);
-            }
+            else result.Add(lender);
         }
         return result;
     }
 
     /// bound is a request only the account that last answered can take as it
     /// stands: reasoning that account wrote, or a thread stored there.
-    public List<Attempt> Plan(string own, string? session, bool pinned, bool bound = false, DateTimeOffset? at = null)
+    public List<Attempt> Plan(string own, string? session, bool pinned, bool bound = false, DateTimeOffset? at = null, bool begins = false, IReadOnlyList<string>? parents = null, string? family = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
-        var asSent = new List<Attempt> { new(own, null) };
         lock (_gate)
         {
+            var asSent = new List<Attempt> { new(own, null, AccountKey(own)) };
             if (_configuration is not { Enabled: true } configuration || pinned
                 || configuration.Members.FirstOrDefault(m => m.Id == own) is not { } sender) return asSent;
             bool CanLend(PoolMember m) =>
                 m.Token is not null && _runtime.GetValueOrDefault(m.Id)?.RefusedToken != _lendingDigest.GetValueOrDefault(m.Id);
             var candidates = Candidates(sender, configuration.Members, CanLend);
             if (candidates.Count <= 1) return asSent;
-            var accounts = candidates.Select(m => new PoolPolicy.Account(m.Id, _limits.GetValueOrDefault(m.AccountKey), m.Id == own || CanLend(m))).ToList();
+            var accounts = candidates.Select(m => new PoolPolicy.Account(m.Id, _limits.GetValueOrDefault(m.AccountKey),
+                (m.Id == own || CanLend(m)) && (family == null || _modelRefusals.GetValueOrDefault((m.AccountKey, family)) <= now))).ToList();
 
             // One account is one candidate whichever name it came under, so a
             // name the relay did not count stands for the one it did.
             string? Counted(string id)
             {
-                var account = configuration.Members.FirstOrDefault(m => m.Id == id)?.AccountKey ?? id;
-                return candidates.FirstOrDefault(c => c.AccountKey == account)?.Id;
+                var account = configuration.Members.FirstOrDefault(m => m.Id == id);
+                return candidates.FirstOrDefault(c => c.Id == id || (account is not null && c.SameAllowance(account)))?.Id;
             }
             var prefer = new List<string>();
             string? holder = null;
@@ -158,7 +205,23 @@ public sealed class PoolState
                     prefer.Add(id);
                 // Reasoning outlives the cache, so a bound conversation stays
                 // until its account has no room, then stays wherever it went.
-                if (held?.ServedBy is string last && (bound || now - held.LastAt < held.CacheLifetime))
+                string? Previous(string id)
+                {
+                    var saved = _conversations.GetValueOrDefault(id)?.Holder ?? configuration.Holders?.GetValueOrDefault(id);
+                    return saved?.Sender == own ? candidates.FirstOrDefault(c => c.AccountKey == saved.Account)?.Id : null;
+                }
+                var existing = Previous(session);
+                var previous = existing ?? parents?.Select(Previous).FirstOrDefault(id => id != null);
+                if (_next.Count > 0 || _claimed.Count > 0) ExpireChoices(now);
+                if (_claimed.TryGetValue(session, out var claim) && claim.Sender == own) prefer.Add(claim.Account);
+                else if (held == null && existing == null && begins && !bound && parents is not { Count: > 0 } && configuration.Assignments?.ContainsKey(session) != true
+                    && _next.TryGetValue(own, out var next) && next.Until > now && Counted(next.Account) is string chosenNext)
+                {
+                    _next.Remove(own);
+                    _claimed[session] = (own, chosenNext, next.Until);
+                    prefer.Add(chosenNext);
+                }
+                if (previous is string last)
                 {
                     holder = Counted(last);
                     if (holder is not null) prefer.Add(holder);
@@ -167,48 +230,71 @@ public sealed class PoolState
             // Nothing says where an unseen conversation wrote its reasoning,
             // and the sender's own account is where it began.
             if (bound && holder is null) prefer.Add(own);
-            var ids = PoolPolicy.Order(own, accounts, prefer, now);
+            if (configuration.Order is { } order)
+                prefer.AddRange(order.Select(Counted).OfType<string>());
+            var ids = PoolPolicy.Order(own, accounts, prefer, now, family);
             // The last word is always the sender's own: whatever the lenders
             // said is about a login Claude Code never sent.
             if (ids[^1] != own) ids.Add(own);
-            return ids.Select(id => id == own ? new Attempt(own, null) : new Attempt(id, candidates.First(c => c.Id == id).Token)).ToList();
+            return ids.Select(id => new Attempt(id, id == own ? null : candidates.First(c => c.Id == id).Token, AccountKey(id))).ToList();
         }
     }
 
-    public void Observe(string member, IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset? at = null)
+    public void Observe(string member, IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset? at = null, string? allowance = null)
     {
         if (PoolLimits.Parse(headers, at ?? DateTimeOffset.UtcNow) is not { } parsed) return;
-        lock (_gate) _limits[AccountKey(member)] = parsed;
+        lock (_gate)
+        {
+            var key = AccountKey(member);
+            if (allowance != null && allowance != key) return;
+            var previous = _limits.GetValueOrDefault(key);
+            // A status-only refusal reports no new window figures.
+            _limits[key] = previous != null && parsed.HasFiveHour == null
+                ? previous with { RefusedUntil = parsed.RefusedUntil ?? previous.RefusedUntil }
+                : parsed with { Models = previous?.Models };
+        }
     }
 
-    public void Apply(PoolPolicy.Outcome outcome, string member, DateTimeOffset? at = null)
+    public void Apply(PoolPolicy.Outcome outcome, string member, DateTimeOffset? at = null, string? family = null, string? token = null, string? allowance = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
         lock (_gate)
         {
+            var key = AccountKey(member);
+            if (allowance != null && allowance != key) return;
             switch (outcome)
             {
                 case PoolPolicy.Outcome.Exhausted e:
-                    var key = AccountKey(member);
                     var known = _limits.GetValueOrDefault(key) ?? new PoolLimits { Observed = now };
                     _limits[key] = known with { RefusedUntil = e.Until };
                     break;
                 case PoolPolicy.Outcome.LoginRefused:
-                    (_runtime.TryGetValue(member, out var r) ? r : _runtime[member] = new Runtime()).RefusedToken = _lendingDigest.GetValueOrDefault(member);
+                    var refused = token == null ? _lendingDigest.GetValueOrDefault(member) : PoolRequest.Digest(token);
+                    if (refused == _lendingDigest.GetValueOrDefault(member) && _runtime.TryGetValue(member, out var r)) r.RefusedToken = refused;
+                    break;
+                case PoolPolicy.Outcome.ModelExhausted scoped when family != null:
+                    _modelRefusals[(key, family)] = scoped.Until;
+                    break;
+                case PoolPolicy.Outcome.RefusedForAccount when family != null:
+                    _modelRefusals[(key, family)] = now.AddHours(1);
                     break;
             }
         }
     }
 
     public void Served(string member, string own, string? session, int status, IReadOnlyList<PoolPass> passedOver,
-        string? model, TimeSpan cacheLifetime, bool threaded = false, bool starts = false, bool prompted = false, DateTimeOffset? at = null)
+        string? model, TimeSpan cacheLifetime, bool threaded = false, bool starts = false, bool prompted = false, DateTimeOffset? at = null,
+        bool moves = true, string? allowance = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
         lock (_gate)
         {
+            if (allowance != null && allowance != AccountKey(member)) return;
             var runtime = _runtime.TryGetValue(member, out var r) ? r : _runtime[member] = new Runtime();
             runtime.Served++;
             runtime.LastServed = now;
+            if (status is >= 200 and < 300 && PoolRequest.Family(model) is { } family)
+                _modelRefusals.Remove((AccountKey(member), family));
             if (session is not null)
             {
                 if (!_conversations.TryGetValue(session, out var held))
@@ -224,7 +310,9 @@ public sealed class PoolState
                     // A failed answer wrote no cache anywhere, so it moves nothing.
                     if (status is >= 200 and < 300)
                     {
-                        held.ServedBy = member;
+                        var previous = held.Holder ?? _configuration?.Holders?.GetValueOrDefault(session);
+                        held.Holder = !moves && previous?.Sender == own ? previous : new(own, member, AccountKey(member), now);
+                        held.ServedBy = held.Holder.Member;
                         held.CacheLifetime = cacheLifetime;
                         held.Threaded |= threaded;
                     }
@@ -232,6 +320,7 @@ public sealed class PoolState
                 if (_conversations.Count > 256)
                     _conversations = _conversations.Where(c => now - c.Value.LastAt < ConversationMemory).ToDictionary();
             }
+            if (session != null) _claimed.Remove(session);
             _recent.Add(new PoolRouting(now, own, member, status, passedOver, model, session));
             if (_recent.Count > 40) _recent.RemoveRange(0, _recent.Count - 40);
         }
@@ -268,6 +357,7 @@ public sealed class PoolState
                     Id = c.Key,
                     From = c.Value.From,
                     ServedBy = c.Value.ServedBy,
+                    Holder = c.Value.Holder,
                     LastAt = c.Value.LastAt,
                     Requests = c.Value.Requests,
                     Model = c.Value.Model,
@@ -276,6 +366,7 @@ public sealed class PoolState
                     StartedAt = c.Value.StartedAt,
                     PromptedAt = c.Value.PromptedAt,
                 }).ToList();
+            if (_next.Count > 0) ExpireChoices(now);
             return new RelayStatus
             {
                 Binary = binary,
@@ -287,6 +378,7 @@ public sealed class PoolState
                 Recent = _recent.ToList(),
                 Sessions = sessions,
                 OpenExchanges = InFlight,
+                Next = _next.Values.Where(n => n.Until > now).ToList(),
             };
         }
     }

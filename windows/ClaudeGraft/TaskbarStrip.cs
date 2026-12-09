@@ -19,7 +19,7 @@ internal sealed class TaskbarStrip : IDisposable
 {
     public sealed record Mark(string? IconFile, bool Answering);
     public enum Signal { None, Done, NeedsPerson }
-    public sealed record Face(IReadOnlyList<Mark> Marks, string? Usage, string? Title, Signal Signal = Signal.None, string? Name = null, string? Profile = null);
+    public sealed record Face(IReadOnlyList<Mark> Marks, string? Usage, string? Title, Signal Signal = Signal.None, string? Name = null, string? Profile = null, string? FigureOf = null);
 
     private readonly Action<Windows.Graphics.PointInt32> _click;
     private readonly TaskbarStripWindow _window;
@@ -36,7 +36,7 @@ internal sealed class TaskbarStrip : IDisposable
     // buttons fade only the fill, linearly over 83 ms; their border swaps at once.
     private double _wash, _washFrom;
     private System.Diagnostics.Stopwatch? _washClock;
-    private const double WashMs = 83;
+    private static readonly double WashMs = Motion.Ms(83);
     private double _offset, _fromOffset;
     private DateTime _scrollFrom;
     // Scrolling moves by the clock, so a late tick catches up instead of slowing the title.
@@ -52,7 +52,7 @@ internal sealed class TaskbarStrip : IDisposable
     private Signal _dotFrom;
     private System.Diagnostics.Stopwatch? _titleClock, _dotClock, _iconClock, _usageClock;
     private readonly Dictionary<int, System.Diagnostics.Stopwatch> _ringClocks = [];
-    private const double SlideMs = 200, PopMs = 250, FadeMs = 150;
+    private static readonly double SlideMs = Motion.Ms(200), PopMs = Motion.Ms(250), FadeMs = Motion.Ms(150);
     private RECT _at;
     // From the timer's thread: 0 where Widgets is not beside the tray, -1 where it is
     // but could not be found, otherwise its left edge.
@@ -101,7 +101,7 @@ internal sealed class TaskbarStrip : IDisposable
     }
 
     private static bool Same(Face a, Face b) =>
-        a.Name == b.Name && a.Profile == b.Profile && a.Usage == b.Usage && a.Title == b.Title && a.Signal == b.Signal && a.Marks.SequenceEqual(b.Marks);
+        a.Name == b.Name && a.Profile == b.Profile && a.FigureOf == b.FigureOf && a.Usage == b.Usage && a.Title == b.Title && a.Signal == b.Signal && a.Marks.SequenceEqual(b.Marks);
 
     // MARK: Placement
 
@@ -555,8 +555,8 @@ internal sealed class TaskbarStrip : IDisposable
         if (before.Usage is not null && now.Usage is not null && before.Usage != now.Usage)
         {
             _usageFrom = before.Usage;
-            // Only the same Claude's own figure falling slides down; another Claude comes in from below like the rest.
-            _usageFell = string.Equals(before.Profile, now.Profile, StringComparison.OrdinalIgnoreCase) && StripFace.UsageFell(before.Usage, now.Usage);
+            // Only the same account's figure falling slides down; another account's comes in from below like the rest.
+            _usageFell = string.Equals(before.Profile, now.Profile, StringComparison.OrdinalIgnoreCase) && before.FigureOf == now.FigureOf && StripFace.UsageFell(before.Usage, now.Usage);
             _usageClock = System.Diagnostics.Stopwatch.StartNew();
         }
         if (Animating) _clock.Start();
@@ -655,7 +655,7 @@ internal sealed class TaskbarStrip : IDisposable
         return true;
     }
 
-    private static bool EnergySaverOn()
+    internal static bool EnergySaverOn()
     {
         try { return Microsoft.Windows.System.Power.PowerManager.EnergySaverStatus == Microsoft.Windows.System.Power.EnergySaverStatus.On; }
         catch { return false; }

@@ -28,7 +28,7 @@ public static class BarPulse
         {
             From = 0,
             To = bar.Value,   // the Value binding has already applied this refresh's figure
-            Duration = TimeSpan.FromMilliseconds(600),
+            Duration = TimeSpan.FromMilliseconds(Motion.Ms(600)),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             // Value drives the indicator's layout, so the animation has to be
             // allowed to touch a dependent property to play at all.

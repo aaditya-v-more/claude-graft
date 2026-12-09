@@ -7,6 +7,20 @@ namespace ClaudeGraft.Core;
 /// </summary>
 public static class SharedChats
 {
+    public enum Source { All, Desktop, Cli, Pi }
+
+    public static List<Chat> Recent(IEnumerable<Chat> chats, Source source, DateTimeOffset now) =>
+        chats.Where(chat => chat.LastAt >= now.AddDays(-1))
+            .OrderByDescending(chat => chat.LastAt).Take(50)
+            .Where(chat => Includes(source, chat.Claude)).ToList();
+
+    public static bool Includes(Source source, string sender) => source == Source.All || source == (sender switch
+    {
+        UsageSharing.CliKey => Source.Cli,
+        UsageSharing.PiKey => Source.Pi,
+        _ => Source.Desktop,
+    });
+
     public sealed record Chat
     {
         /// Claude Code's session id, which the relay keys conversations by.
@@ -26,14 +40,15 @@ public static class SharedChats
     public sealed record Record(string? Title, bool Archived);
 
     public static List<Chat> Build(RelayStatus? status, UsageSharing sharing, Func<string, Record?> record,
-        string? frontClaude, string? onScreen)
+        string? frontClaude, string? onScreen, Func<PoolSession, Record?>? externalRecord = null)
     {
         if (status is null) return [];
         var chats = new List<Chat>();
         foreach (var session in status.Sessions)
         {
             if (sharing.Lenders.GetValueOrDefault(session.From) is not { Count: > 0 } lenders) continue;
-            var found = record(session.Id);
+            var found = UsageSharing.IsExternal(session.From) && externalRecord is not null ? externalRecord(session) : record(session.Id);
+            if (session.From == UsageSharing.CliKey && externalRecord is not null && found is null) continue;
             // Put away, it leaves the list as it leaves the sidebar.
             if (found?.Archived == true) continue;
             var assignment = sharing.Assignments.GetValueOrDefault(session.Id);
@@ -64,6 +79,15 @@ public static class SharedChats
     /// Who answers it now: the account it was moved to, until one answers in
     /// its place for want of room, and otherwise the one that answered last.
     public static string? AnsweringKey(Chat chat) => chat.PassedOver ? chat.ServedBy : chat.Assigned ?? chat.ServedBy;
+
+    /// The same for one conversation. A relay just replaced has heard of none, but
+    /// honours the account chosen for it, so that choice stands until it has.
+    public static string? AnsweringKey(RelayStatus? status, UsageSharing sharing, string claude, string session)
+    {
+        if (status is null) return null;
+        return Build(status, sharing, _ => null, claude, session).FirstOrDefault(c => c.Id == session) is { } chat
+            ? AnsweringKey(chat) : sharing.Assignments.GetValueOrDefault(session)?.To;
+    }
 
     /// Moving a conversation by hand; null leaves it to the ranking again.
     public static UsageSharing Assign(UsageSharing sharing, string session, string? to, DateTimeOffset now)

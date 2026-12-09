@@ -52,6 +52,23 @@ public class UsageApiTests
     [Fact(DisplayName = "a response with neither window is unreadable")]
     public void RejectsEmpty() => Assert.Null(UsageApi.ReadingFrom(Body("{}")));
 
+    [Fact(DisplayName = "switching organizations does not look like either allowance has reset")]
+    public void KeepsOrganizationHistoriesApart()
+    {
+        using var temp = new TempDir();
+        var profile = temp.Dir("profile");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var history = new { samples = new[] {
+            new { t = now - 1000, org = "first", u = new { fh = 0, sd = 99 } },
+            new { t = now, org = "second", u = new { fh = 10, sd = 2 } }
+        } };
+        File.WriteAllText(Path.Combine(profile, "plan-usage-history.json"), JsonSerializer.Serialize(history));
+        var usage = Assert.IsType<Usage>(Graft.UsageOf(profile));
+        Assert.Equal("second", usage.Organization);
+        Assert.Null(usage.FiveHourReset);
+        Assert.Null(usage.WeekReset);
+    }
+
     private static Usage? History(params (TimeSpan ago, int? fh, int sd)[] samples)
     {
         using var t = new TempDir();
@@ -125,8 +142,8 @@ public class UsageDiskTests
         long Ms(TimeSpan ago) => (now - ago).ToUnixTimeMilliseconds();
         var json =
             "{\"samples\":[" +
-            "{\"t\":" + Ms(TimeSpan.FromHours(2)) + ",\"u\":{\"fh\":0,\"sd\":10}}," +
-            "{\"t\":" + Ms(TimeSpan.FromHours(1)) + ",\"u\":{\"fh\":20,\"sd\":12}}," +
+            "{\"t\":" + Ms(TimeSpan.FromHours(2)) + ",\"u\":{\"fh\":0,\"sd\":10},\"org\":\"o1\"}," +
+            "{\"t\":" + Ms(TimeSpan.FromHours(1)) + ",\"u\":{\"fh\":20,\"sd\":12},\"org\":\"o1\"}," +
             "{\"t\":" + Ms(TimeSpan.FromMinutes(5)) + ",\"u\":{\"fh\":55,\"sd\":15},\"org\":\"o1\"}" +
             "]}";
         File.WriteAllText(Path.Combine(profile, "plan-usage-history.json"), json);

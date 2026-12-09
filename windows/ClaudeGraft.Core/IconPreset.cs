@@ -66,4 +66,17 @@ public static class IconPreset
         "graphite" => (null, 0, null),
         _ => (null, 1, null),
     };
+
+    /// The colour that stands for a preset where its icon would be too large, as the Mac's.
+    public static Rgb Accent(string preset) => Normalize(preset) switch
+    {
+        "red" => Rgb.Hex("#FF3B30"),
+        "pink" or "research" => Rgb.Hex("#FF2D55"),
+        "blue" or "work" => Rgb.Hex("#007AFF"),
+        "violet" or "personal" => Rgb.Hex("#AF52DE"),
+        "teal" => Rgb.Hex("#30B0C7"),
+        "green" or "code" => Rgb.Hex("#34C759"),
+        "graphite" => Rgb.Hex("#8E8E93"),
+        _ => Rgb.Hex("#D95C3D"),
+    };
 }
