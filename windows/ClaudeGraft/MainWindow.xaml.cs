@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
         Sections.Loaded += (_, _) =>
         {
             if (Named<FrameworkElement>(Sections, "VisualItemsSeparator", _ => true) is { } rule) rule.Opacity = 0;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitSidebarHeight);
         };
         AppTitleBar.Loaded += (_, _) =>
         {
@@ -235,6 +236,24 @@ public sealed partial class MainWindow : Window
         var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
         _graftGap = Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
         DropGraftItems(1);
+    }
+
+    // Grows the opening window until every sidebar row shows without scrolling, as
+    // far as the screen allows; only on first layout, so a size the user set stands.
+    private bool _heightFitted;
+    private void FitSidebarHeight()
+    {
+        if (_heightFitted || MenuScroller is not { } list) return;
+        _heightFitted = true;
+        Sections.UpdateLayout();
+        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        var overflow = Math.Ceiling(content - list.ViewportHeight) + 2;
+        if (overflow <= 2) return;
+        var scale = GetDpiForWindow(Win32Interop.GetWindowFromWindowId(AppWindow.Id)) / 96.0;
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var size = AppWindow.Size;
+        var height = Math.Min(size.Height + (int)Math.Ceiling(overflow * scale), work.Height);
+        AppWindow.MoveAndResize(new RectInt32(AppWindow.Position.X, work.Y + (work.Height - height) / 2, size.Width, height));
     }
 
     private void FadeFooter(double to, double milliseconds, Action? then)
