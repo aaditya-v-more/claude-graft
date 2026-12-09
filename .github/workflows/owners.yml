@@ -1,6 +1,7 @@
 # Who may merge what, read from CODEOWNERS: a pull request passes when every
 # file it changes belongs to its author or to someone who approved it. Windows
-# work then merges on its own checks, and the rest still waits for its owner.
+# work then merges on its own checks, and the rest waits for its owner or for a
+# maintainer's approval; only .github/ waits for its owner alone.
 # It stands in for GitHub's code-owner review, which never counts an author.
 name: Owners
 
@@ -31,8 +32,8 @@ jobs:
             const author = pr.user.login.toLowerCase();
             // Everything is the repository owner's unless handed over, and they merge anything.
             if (author === owner.toLowerCase()) return core.info(`${author} owns the repository`);
-            // Their own pull requests merge on their checks anywhere but .github/, which holds
-            // this rule and the checks main stands on.
+            // Their own pull requests merge on their checks, and anyone's merges on their
+            // approval, anywhere but .github/, which holds this rule and the checks main stands on.
             const maintainers = ['snowtyler'];
 
             const file = await github.rest.repos.getContent({ owner, repo, path: '.github/CODEOWNERS', ref: pr.base.sha });
@@ -59,12 +60,14 @@ jobs:
             const approved = new Set([...latest].filter(([, state]) => state === 'APPROVED').map(([login]) => login));
             if (approved.has(owner.toLowerCase())) return core.info(`approved by ${owner}`);
 
+            const trusted = maintainers.includes(author) || maintainers.some(m => approved.has(m));
+
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number });
             const paths = files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
             const waiting = paths.filter(path => {
               const people = ownersOf(path);
               if (people.length === 0 || people.includes(author) || people.some(p => approved.has(p))) return false;
-              return !maintainers.includes(author) || path.startsWith('.github/');
+              return !trusted || path.startsWith('.github/');
             });
             if (waiting.length === 0) return core.info(`every file is ${author}'s or approved by its owner`);
             core.setFailed(`Waiting for an owner to approve:\n${waiting.map(p => `  ${p}: ${ownersOf(p).join(', ')}`).join('\n')}`);
