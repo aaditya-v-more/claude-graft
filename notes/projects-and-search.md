@@ -79,6 +79,15 @@ page and its search box. None is documented.
   `statuses=archived`, and every session that list held was already in the
   first. A session is listed as `cse_X` and opened at `/code/session_X`.
 
+- Windows opens the Chats pane on each account's recent chats:
+  `GET /api/organizations/<org>/chat_conversations?limit=30&order_by=updated_at`,
+  asked again with `&starred=true` so a starred chat older than the latest
+  thirty is still pinned. It answers a bare array of conversations (`uuid`,
+  `name`, `project_uuid`, `is_starred`, `is_archived`, `updated_at`); a
+  `{data}` wrapper is read as well. Seen working on a signed-in account in
+  December 2026. The list is asked once when the pane first opens and on
+  Refresh, never on returning to it.
+
 A search is one `POST` per account, plus the session list, which is kept for
 two minutes so a second search in a row does not walk it again. Nothing is
 asked as the query is typed, only on Return or the Search button, and changing

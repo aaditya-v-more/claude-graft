@@ -71,21 +71,21 @@
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE943;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItemHeader x:Name="EveryAccountHeader" local:Localized.Content="Every account" />
-                <NavigationViewItem Tag="artifacts" local:Localized.Content="Artifacts" local:Localized.ToolTip="Artifacts"
-                                    AutomationProperties.AutomationId="sidebar.artifacts">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xF0E2;" /></NavigationViewItem.Icon>
+                <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" local:Localized.ToolTip="Accounts"
+                                    AutomationProperties.AutomationId="sidebar.accounts">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Tag="search" local:Localized.Content="Chats" local:Localized.ToolTip="Chats"
+                                    AutomationProperties.AutomationId="sidebar.search">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE721;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Tag="projects" local:Localized.Content="Projects" local:Localized.ToolTip="Projects"
                                     AutomationProperties.AutomationId="sidebar.projects">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="search" local:Localized.Content="Search Chats" local:Localized.ToolTip="Search Chats"
-                                    AutomationProperties.AutomationId="sidebar.search">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE721;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Tag="accounts" local:Localized.Content="Accounts" local:Localized.ToolTip="Accounts"
-                                    AutomationProperties.AutomationId="sidebar.accounts">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE716;" /></NavigationViewItem.Icon>
+                <NavigationViewItem Tag="artifacts" local:Localized.Content="Artifacts" local:Localized.ToolTip="Artifacts"
+                                    AutomationProperties.AutomationId="sidebar.artifacts">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xF0E2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Tag="analytics" local:Localized.Content="Analytics" local:Localized.ToolTip="Analytics"
                                     AutomationProperties.AutomationId="sidebar.analytics">

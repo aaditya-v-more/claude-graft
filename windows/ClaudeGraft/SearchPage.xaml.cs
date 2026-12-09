@@ -16,7 +16,7 @@ namespace ClaudeGraft;
 public sealed partial class SearchPage : Page
 {
     public static string Note => L10n.Text(
-        "Searches every account signed in under Artifacts, with the same sign-in: each account's chats as claude.ai's own search box finds them, and its Code sessions by title and folder.\n\nA Code session is placed by its transcript on this PC: run here, on another computer, in the cloud, or gone from claude.ai when a transcript here belongs to a session claude.ai no longer lists. Gone is only said once the account's whole session list has been read.\n\nclaude.ai is asked only when you press Return or Search. The filters narrow what came back and ask nothing.");
+        "Searches every account signed in under Artifacts, with the same sign-in: each account's chats as claude.ai's own search box finds them, and its Code sessions by title and folder.\n\nA Code session is placed by its transcript on this PC: run here, on another computer, in the cloud, or gone from claude.ai when a transcript here belongs to a session claude.ai no longer lists. Gone is only said once the account's whole session list has been read.\n\nclaude.ai is asked when you press Return or Search, and once for each account's recent chats when this page opens and again on Refresh. The filters narrow what came back and ask nothing.");
 
     private readonly ProjectCenter _center = ProjectCenter.Shared;
     private string _shownSignature = "";
@@ -31,6 +31,7 @@ public sealed partial class SearchPage : Page
         {
             _center.Changed += Render;
             if (_center.Searched is { } query) QueryBox.Text = query;
+            _center.EnsureRecents();
             Render();
         };
         Unloaded += (_, _) => _center.Changed -= Render;
@@ -38,6 +39,12 @@ public sealed partial class SearchPage : Page
 
     private void AddAccount_Click(object sender, RoutedEventArgs e) => _center.Accounts.SignInNewAccount();
     private void Search_Click(object sender, RoutedEventArgs e) => Go();
+    private void Refresh_Click(object sender, RoutedEventArgs e) => _center.RefreshRecents();
+
+    private void Query_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (QueryBox.Text.Trim().Length == 0 && _center.Searched is not null) _center.ClearSearch();
+    }
 
     private void Query_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
@@ -66,6 +73,10 @@ public sealed partial class SearchPage : Page
         SearchRing.Visibility = _center.Searching ? Visibility.Visible : Visibility.Collapsed;
         SearchRing.IsActive = _center.Searching;
         SearchButton.IsEnabled = !_center.Searching;
+        RefreshIcon.Visibility = _center.LoadingRecents ? Visibility.Collapsed : Visibility.Visible;
+        RefreshRing.Visibility = _center.LoadingRecents ? Visibility.Visible : Visibility.Collapsed;
+        RefreshRing.IsActive = _center.LoadingRecents;
+        RefreshButton.IsEnabled = !_center.LoadingRecents;
         FilterButton.Flyout = FilterMenu();
         FilterIcon.Glyph = _center.Filters.IsNarrowed ? "" : "";
         ToolTipService.SetToolTip(FilterButton, _center.Filters.IsNarrowed ? L10n.Text("Filters are narrowing the results") : L10n.Text("Filter the results"));
@@ -78,11 +89,12 @@ public sealed partial class SearchPage : Page
         QueryBar.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
         SignedOutPanel.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         var shown = signedIn ? _center.Shown() : [];
-        var hidden = _center.Results.Count - shown.Count;
-        CountText.Text = _center.Searched is null ? "" : L10n.Plural(shown.Count, "{0} result", "{0} results");
+        var recent = _center.Searched is null;
+        var hidden = (recent ? _center.Recents : _center.Results).Count - shown.Count;
+        CountText.Text = recent ? L10n.Format("Recent · {0}", shown.Count) : L10n.Plural(shown.Count, "{0} result", "{0} results");
         EmptyText.Visibility = signedIn && shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = _center.Searching ? L10n.Text("Asking claude.ai…")
-            : _center.Searched is null ? L10n.Text("Type what to look for, then press Return")
+        EmptyText.Text = _center.Searching || (recent && _center.LoadingRecents) ? L10n.Text("Asking claude.ai…")
+            : recent && hidden == 0 ? L10n.Text("No recent chats")
             : hidden > 0 ? L10n.Format("Nothing the filters let through · {0} hidden", hidden)
             : L10n.Text("Nothing matches");
         HitList.Visibility = shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

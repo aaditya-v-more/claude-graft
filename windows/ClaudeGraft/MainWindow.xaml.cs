@@ -125,7 +125,7 @@ public sealed partial class MainWindow : Window
             "dictation" => (L10n.Text("Dictation"), L10n.Text("Claude's built-in dictation, in any app")),
             "artifacts" => (L10n.Text("Artifacts"), L10n.Text("Every account")),
             "projects" => (L10n.Text("Projects"), L10n.Text("Every account")),
-            "search" => (L10n.Text("Search Chats"), L10n.Text("Every account")),
+            "search" => (L10n.Text("Chats"), L10n.Text("Every account")),
             "guide" => (L10n.Text("How to Use Graft"), "Claude Graft"),
             "settings" => (L10n.Text("Settings"), "Claude Graft"),
             _ => RootFrame.Content is MainPage page ? page.Heading : ("Claude", ""),

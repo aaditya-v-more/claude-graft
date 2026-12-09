@@ -121,4 +121,38 @@ public class SearchTests
         Assert.False(new SearchFilters { Age = SearchFilters.Ages.Day }.Admits(chat, Listed.AddDays(2)));
         Assert.False(new SearchFilters { StarredOnly = true }.Admits(chat, Listed));
     }
+
+    [Fact(DisplayName = "the recent list is asked for the latest thirty chats, and again for the starred ones")]
+    public void RecentAsked()
+    {
+        Assert.Equal("/api/organizations/o/chat_conversations?limit=30&order_by=updated_at", SearchAPI.RecentChatsPath("o", false));
+        Assert.EndsWith("&starred=true", SearchAPI.RecentChatsPath("o", true));
+    }
+
+    [Fact(DisplayName = "recent chats are read from a bare list or a paged one, an unnamed chat titled Untitled")]
+    public void RecentRead()
+    {
+        var bare = SearchAPI.RecentChats("""[{"uuid": "c1", "name": "", "is_starred": true, "updated_at": "2026-11-10T00:00:00Z"}]""", Account)!;
+        var paged = SearchAPI.RecentChats("""{"data": [{"uuid": "c2", "name": "Plan", "project_uuid": "p"}]}""", Account)!;
+        Assert.Equal("Untitled", bare[0].Title);
+        Assert.True(bare[0].IsStarred);
+        Assert.Equal("p", paged[0].Project);
+        Assert.Null(SearchAPI.RecentChats("""{"error": 1}""", Account));
+    }
+
+    [Fact(DisplayName = "accounts' recents merge with starred first, then newest, each chat once")]
+    public void RecentMerged()
+    {
+        SearchHit Hit(string id, int day, bool star = false) => new()
+            { Id = id, Account = Account, Kind = SearchHit.Kinds.Chat, Title = id, Updated = Listed.AddDays(day), IsStarred = star };
+        var merged = SearchAPI.RecentMerged([[Hit("old", -9, star: true), Hit("a", -1)], [Hit("b", 0), Hit("a", -1)]]);
+        Assert.Equal(["old", "b", "a"], merged.Select(h => h.Id));
+    }
+
+    [Fact(DisplayName = "with no query every Code session is listed")]
+    public void NoQueryListsAll()
+    {
+        var remote = new List<RemoteCodeSession> { new("cse_1", "unrelated", false, false, null, null) };
+        Assert.Single(SearchAPI.CodeHits(null, Account, "acct", "org", remote, true, Listed, []));
+    }
 }

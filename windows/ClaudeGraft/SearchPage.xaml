@@ -22,10 +22,10 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw" />
-            <TextBlock Grid.Column="1" local:Localized.Text="Search Chats" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" local:Localized.Text="Chats" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             <Button Style="{StaticResource InfoGlyphButton}" Grid.Column="2"
-                    local:Localized.AutomationName="About Search Chats" AutomationProperties.AutomationId="search.info"
-                    local:Localized.ToolTip="About Search Chats">
+                    local:Localized.AutomationName="About Chats" AutomationProperties.AutomationId="search.info"
+                    local:Localized.ToolTip="About Chats">
                 <FontIcon Glyph="&#xE946;" FontSize="14" />
                 <Button.Flyout>
                     <Flyout>
@@ -53,8 +53,9 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="QueryBox" local:Localized.PlaceholderText="Search every account's chats and Code sessions" KeyDown="Query_KeyDown"
+            <TextBox x:Name="QueryBox" local:Localized.PlaceholderText="Search every account's chats and Code sessions" KeyDown="Query_KeyDown" TextChanged="Query_TextChanged"
                      local:Localized.AutomationName="Search Chats" AutomationProperties.AutomationId="search.query" />
             <DropDownButton Grid.Column="1" x:Name="FilterButton" local:Localized.AutomationName="Filters"
                             AutomationProperties.AutomationId="search.filters" local:Localized.ToolTip="Filter the results">
@@ -68,7 +69,16 @@
                                   local:Localized.AutomationName="Asking claude.ai" />
                 </Grid>
             </Button>
-            <TextBlock Grid.Column="3" x:Name="CountText" VerticalAlignment="Center" MinWidth="70" TextAlignment="Right"
+            <Button Grid.Column="3" x:Name="RefreshButton" Click="Refresh_Click" Padding="8" Style="{StaticResource SubtleButtonStyle}"
+                    local:Localized.ToolTip="Ask claude.ai for every account's recent chats again"
+                    local:Localized.AutomationName="Refresh Recent Chats" AutomationProperties.AutomationId="search.refresh">
+                <Grid>
+                    <FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="14" />
+                    <ProgressRing x:Name="RefreshRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"
+                                  local:Localized.AutomationName="Asking claude.ai" />
+                </Grid>
+            </Button>
+            <TextBlock Grid.Column="4" x:Name="CountText" VerticalAlignment="Center" MinWidth="70" TextAlignment="Right"
                        Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"
                        AutomationProperties.AutomationId="search.count" />
         </Grid>
