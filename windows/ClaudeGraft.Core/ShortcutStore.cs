@@ -260,6 +260,11 @@ public sealed class ShortcutStore
     {
         EnsureWritable();
         if (Get(id) is not Shortcut shortcut) return null;
+        // The confirmation can outlive a change to the folder or another shortcut using it.
+        var saved = new ShortcutStore();
+        if (saved.LoadError is not null || !JsonSerializer.SerializeToUtf8Bytes(saved.Shortcuts, Options)
+                .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(Shortcuts, Options)))
+            throw new UnreadableStateException(File, null);
         var sharedWithAnother = SharesFolder(shortcut);
 
         var next = Shortcuts.Where(s => s.Id != id).Select(s =>

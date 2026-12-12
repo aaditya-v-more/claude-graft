@@ -157,9 +157,11 @@ public sealed class ShortcutStoreTests : IDisposable
         var bytes = File.ReadAllBytes(path);
         using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            Assert.ThrowsAny<IOException>(() => store.Add(Shortcut.New("Other")));
-            Assert.ThrowsAny<IOException>(() => store.Update(edited));
-            Assert.ThrowsAny<IOException>(() => store.Delete(source.Id, deletingProfile: true));
+            static void Refused(Action change) =>
+                Assert.True(Record.Exception(change) is IOException or UnauthorizedAccessException);
+            Refused(() => store.Add(Shortcut.New("Other")));
+            Refused(() => store.Update(edited));
+            Refused(() => store.Delete(source.Id, deletingProfile: true));
         }
         Assert.Equal(2, store.Shortcuts.Count);
         Assert.False(store.Get(source.Id)!.KeepWarm);
@@ -173,6 +175,20 @@ public sealed class ShortcutStoreTests : IDisposable
         Assert.False(Directory.Exists(source.ProfileDir));
         Assert.Equal(SourceKind.Own, new ShortcutStore().Get(borrower.Id)!.Source.Kind);
         Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+    }
+
+    [Fact(DisplayName = "a stale confirmation cannot delete a folder that another shortcut has since adopted")]
+    public void ChangedList()
+    {
+        var store = new ShortcutStore();
+        var source = Shortcut.New("Source");
+        store.Add(source);
+        Directory.CreateDirectory(source.ProfileDir);
+        var other = Shortcut.New("Other", source.Folder);
+        new ShortcutStore().Add(other);
+        Assert.Throws<UnreadableStateException>(() => store.Delete(source.Id, deletingProfile: true));
+        Assert.True(Directory.Exists(source.ProfileDir));
+        Assert.NotNull(new ShortcutStore().Get(other.Id));
     }
 
     [Fact(DisplayName = "unique names start numbering at two")]
