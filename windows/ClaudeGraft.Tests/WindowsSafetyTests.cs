@@ -305,6 +305,42 @@ public sealed class WindowsSafetyTests : IDisposable
         Assert.False(Directory.Exists(work.ProfileDir));
     }
 
+    [Fact(DisplayName = "an old link cannot recreate a folder removed while Open was waiting")]
+    public void UnknownFolderDisappears()
+    {
+        var folder = _temp.Dir("profiles", "retired");
+        Launcher.Starter = (_, _) => throw new InvalidOperationException("the removed folder was launched");
+        ClaudeProcesses.Enumerate = () =>
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder);
+            return [];
+        };
+        Launcher.OpenByFolder("retired");
+        Assert.False(Directory.Exists(folder));
+    }
+
+    [Fact(DisplayName = "a linked or missing lender cannot redirect or undo chat sharing from either the editor or Open")]
+    public void InvalidLender()
+    {
+        var store = new ShortcutStore();
+        var source = Shortcut.New("Source");
+        var work = Shortcut.New("Work", source: ShortcutSource.Of(source.Id));
+        store.Add(work);
+        Launcher.Starter = (_, _) => throw new InvalidOperationException("the invalid shortcut was launched");
+        ClaudeProcesses.Enumerate = () => [];
+        void Check()
+        {
+            var config = store.ConfigFor(work);
+            Assert.Throws<UnreadableStateException>(() => Graft.Apply(config));
+            Launcher.Open(config);
+            Assert.False(Directory.Exists(work.ProfileDir));
+        }
+        Check();
+        store.Add(source);
+        Junction.Create(source.ProfileDir, _temp.Dir("somewhere-else"));
+        Check();
+    }
+
     [Fact(DisplayName = "a Claude that opened after the editor checked it stops the folder move")]
     public void OpenDuringMove()
     {

@@ -57,7 +57,7 @@ public static class Launcher
         });
         var profile = GraftPaths.Profile(folder);
         if (!Directory.Exists(profile)) return;
-        Open(new GraftConfig { ProfileDir = profile, SourceDir = null }, applyGraft: false);
+        Open(new GraftConfig { ProfileDir = profile, RequireExistingFolder = true }, applyGraft: false);
     }
 
     /// Bring the storage in line and open Claude. If one is already on the
