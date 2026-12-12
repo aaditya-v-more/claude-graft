@@ -134,7 +134,7 @@ enum UsageAPI {
         let code = http.statusCode
         guard code == 200 else {
             let header = http.value(forHTTPHeaderField: "Retry-After")
-            throw Failure.http(code, retryAfter: header.flatMap(TimeInterval.init))
+            throw Failure.http(code, retryAfter: PoolLimits.retryDelay(header))
         }
         guard let payload,
               let body = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
@@ -152,6 +152,7 @@ enum UsageAPI {
         let session = window(body["five_hour"])
         if sent, session == nil { return nil }
         let weekly = window(body["seven_day"])
+        if let value = body["seven_day"], !(value is NSNull), weekly == nil { return nil }
         guard session != nil || weekly != nil else { return nil }
         let fable = fableWindow(body["limits"])
         return Reading(fiveHour: session?.used,
@@ -186,12 +187,15 @@ enum UsageAPI {
         return (used, date(limit["resets_at"]))
     }
 
+    // JSON booleans bridge to NSNumber too, and must not count as a reading.
+    private static func number(_ value: Any?) -> Double? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        return value.doubleValue
+    }
+
     private static func percentage(_ value: Any?) -> Int? {
-        switch value {
-        case let number as Int: return number
-        case let number as Double: return Int(number.rounded())
-        default: return nil
-        }
+        guard let used = number(value), used >= 0 else { return nil }
+        return Int(exactly: used.rounded())
     }
 
     /// `resets_at` comes back as an ISO timestamp, occasionally as epoch seconds.
@@ -201,8 +205,6 @@ enum UsageAPI {
             withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             return withFraction.date(from: text) ?? ISO8601DateFormatter().date(from: text)
         }
-        if let seconds = value as? Double { return Date(timeIntervalSince1970: seconds) }
-        if let seconds = value as? Int { return Date(timeIntervalSince1970: Double(seconds)) }
-        return nil
+        return PoolLimits.reset(number(value))
     }
 }

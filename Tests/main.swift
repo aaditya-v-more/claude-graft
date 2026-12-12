@@ -1717,6 +1717,15 @@ do {
           "and so is anything else under that key")
     check(UsageAPI.reading(from: ["five_hour": NSNull()]) == nil, "an answer with neither window is refused")
     check(UsageAPI.reading(from: [:]) == nil, "and so is an empty one")
+    for invalid in [true, -1, Double.infinity, Double.nan, 1e100] as [Any] {
+        check(UsageAPI.reading(from: ["five_hour": ["utilization": invalid]]) == nil,
+              "a boolean, negative or unrepresentable usage value is not a percentage")
+    }
+    check(UsageAPI.reading(from: ["five_hour": ["utilization": 10], "seven_day": ["utilization": "x"]]) == nil,
+          "a broken weekly window is not mistaken for a fresh allowance")
+    let badReset = UsageAPI.reading(from: ["five_hour": ["utilization": 12.5, "resets_at": 1e100]])
+    check(badReset?.fiveHour == 13 && badReset?.fiveHourReset == nil,
+          "an impossible reset time leaves the rounded percentage intact")
 
     let epoch: [String: Any] = ["five_hour": ["utilization": 5, "resets_at": 1_800_000_000]]
     check(UsageAPI.reading(from: epoch)?.fiveHourReset != nil, "epoch seconds parse too")
@@ -7143,6 +7152,15 @@ do {
           "an answer that never reached the model teaches nothing about the account")
     check(PoolLimits.parse([("Anthropic-RateLimit-Unified-5h-Utilization", "0.5")], now: now)?.fiveHour == 0.5,
           "header names are matched whatever their case")
+    check(["nan", "inf", "-1", "1e100"].allSatisfy {
+        PoolLimits.parse([(prefix + "5h-utilization", $0)], now: now) == nil
+            && PoolLimits.retryDelay($0) == nil
+    }, "out-of-range headers cannot set an unusable delay or a percentage too large to display")
+    check(PoolLimits.parse([(prefix + "status", "rejected"), (prefix + "reset", "-inf")], now: now)?.refusedUntil == now + 60,
+          "a refusal with an unreadable reset still waits a minute")
+    check(PoolPolicy.nextWeekReset(now - 14 * day, now: now) == now + 7 * day
+            && PoolPolicy.nextWeekReset(Date(timeIntervalSince1970: -.infinity), now: now) == nil,
+          "a weekly reset that falls exactly now advances a week and an invalid date is ignored")
     let percent = PoolLimits(fiveHourPercent: 34, fiveHourReset: nil, weekPercent: 71, weekReset: nil, observed: now)
     check(abs(percent.fiveHour - 0.34) < 1e-9 && abs(percent.week - 0.71) < 1e-9,
           "the usage endpoint's percentages become the same fractions")

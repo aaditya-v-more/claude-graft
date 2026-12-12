@@ -92,6 +92,7 @@ public static class UsageApi
     /// Separated from the request so the shape of the answer can be tested.
     public static Reading? ReadingFrom(JsonElement body)
     {
+        if (body.ValueKind != JsonValueKind.Object) return null;
         // An account with no five-hour limit is sent five_hour null or no key at
         // all; a limited one gets the window even idle, at zero. Anything else
         // there is unreadable, and taking it for no limit would hide a real one.
@@ -99,6 +100,8 @@ public static class UsageApi
         var session = Window(body, "five_hour");
         if (sent && session is null) return null;
         var weekly = Window(body, "seven_day");
+        if (weekly is null && body.TryGetProperty("seven_day", out var week) && week.ValueKind != JsonValueKind.Null)
+            return null;
         if (session is null && weekly is null) return null;
         var fable = FableWindow(body);
         return new Reading
@@ -145,7 +148,8 @@ public static class UsageApi
 
     private static int? Percentage(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
-            ? (int)Math.Round(value.GetDouble()) : null;
+            && value.TryGetDouble(out var used) && used is >= 0 and <= int.MaxValue
+            ? (int)Math.Round(used, MidpointRounding.AwayFromZero) : null;
 
     private static DateTimeOffset? ParseDate(JsonElement value)
     {
@@ -153,8 +157,7 @@ public static class UsageApi
             && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date))
             return date;
-        if (value.ValueKind == JsonValueKind.Number)
-            return DateTimeOffset.FromUnixTimeSeconds((long)value.GetDouble());
+        if (value.ValueKind == JsonValueKind.Number) return PoolLimits.Reset(value.GetRawText());
         return null;
     }
 

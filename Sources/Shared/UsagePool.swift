@@ -77,6 +77,17 @@ struct PoolLimits: Codable, Equatable {
         var reset: Date?
     }
 
+    static func reset(_ seconds: Double?) -> Date? {
+        // Epoch seconds up to the end of year 9999, as on Windows.
+        guard let seconds, (0..<253_402_300_800).contains(seconds) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    static func retryDelay(_ value: String?) -> TimeInterval? {
+        guard let seconds = value.flatMap(Double.init), (0...Double(Int32.max)).contains(seconds) else { return nil }
+        return seconds
+    }
+
     /// Every answer from `/v1/messages` carries the account's unified limits,
     /// so the relay learns an account's state from the very requests it sends
     /// there. Nil when the answer carried none, which is any request that
@@ -86,11 +97,16 @@ struct PoolLimits: Codable, Equatable {
             headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
         }
         func date(_ name: String) -> Date? {
-            value(name).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+            reset(value(name).flatMap(Double.init))
+        }
+        func fraction(_ name: String) -> Double? {
+            guard let used = value(name).flatMap(Double.init), used >= 0, Int(exactly: (used * 100).rounded()) != nil
+            else { return nil }
+            return used
         }
         let prefix = "anthropic-ratelimit-unified-"
-        let five = value(prefix + "5h-utilization").flatMap(Double.init)
-        let week = value(prefix + "7d-utilization").flatMap(Double.init)
+        let five = fraction(prefix + "5h-utilization")
+        let week = fraction(prefix + "7d-utilization")
         let status = value(prefix + "status")
         guard five != nil || week != nil || status != nil else { return nil }
         var limits = PoolLimits(fiveHour: five ?? 0,
@@ -167,9 +183,12 @@ enum PoolPolicy {
     /// A window that reset since the reading was taken starts again from
     /// nothing, and the week after it resets on the same weekday.
     static func nextWeekReset(_ reset: Date?, now: Date) -> Date? {
-        guard var reset else { return nil }
-        while reset <= now { reset += 7 * 24 * 60 * 60 }
-        return reset
+        guard let reset else { return nil }
+        let elapsed = now.timeIntervalSince(reset)
+        guard elapsed.isFinite else { return nil }
+        guard elapsed >= 0 else { return reset }
+        let week: TimeInterval = 7 * 24 * 60 * 60
+        return now.addingTimeInterval(week - elapsed.truncatingRemainder(dividingBy: week))
     }
 
     static func hasRoom(_ limits: PoolLimits?, family: String? = nil, now: Date) -> Bool {
@@ -266,10 +285,10 @@ enum PoolPolicy {
                 headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
             }
             let prefix = "anthropic-ratelimit-unified-"
-            let named = value(prefix + "reset").flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+            let named = PoolLimits.reset(value(prefix + "reset").flatMap(Double.init))
             let until = value(prefix + "status") == "rejected"
                 ? named ?? now.addingTimeInterval(60)
-                : now.addingTimeInterval(value("retry-after").flatMap(Double.init) ?? 60)
+                : now.addingTimeInterval(PoolLimits.retryDelay(value("retry-after")) ?? 60)
             return countsOneModel(value(prefix + "representative-claim"))
                 ? .modelExhausted(until: until) : .exhausted(until: until)
         case 401:

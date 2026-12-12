@@ -52,6 +52,18 @@ public class UsageApiTests
     [Fact(DisplayName = "a response with neither window is unreadable")]
     public void RejectsEmpty() => Assert.Null(UsageApi.ReadingFrom(Body("{}")));
 
+    [Fact(DisplayName = "an invalid usage answer never becomes a fresh allowance")]
+    public void InvalidNumbers()
+    {
+        foreach (var json in new[] { "null", "[]", "false", "1" })
+            Assert.Null(UsageApi.ReadingFrom(Body(json)));
+        foreach (var value in new[] { "true", "-1", "1e100", "1e500", "\"x\"" })
+            Assert.Null(UsageApi.ReadingFrom(Body("{\"five_hour\":{\"utilization\":10},\"seven_day\":{\"utilization\":" + value + "}}")));
+        var reading = UsageApi.ReadingFrom(Body("""{"five_hour":{"utilization":12.5,"resets_at":1e100}}"""));
+        Assert.Equal(13, reading!.FiveHour);
+        Assert.Null(reading.FiveHourReset);
+    }
+
     [Fact(DisplayName = "switching organizations does not look like either allowance has reset")]
     public void KeepsOrganizationHistoriesApart()
     {

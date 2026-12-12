@@ -110,8 +110,10 @@ public sealed record PoolLimits
     public static PoolLimits? Parse(IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset now)
     {
         string? Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
-        var five = Number(Value(Prefix + "5h-utilization"));
-        var week = Number(Value(Prefix + "7d-utilization"));
+        double? Fraction(string name) => Number(Value(Prefix + name)) is double used && used >= 0 && used * 100 <= int.MaxValue
+            ? used : null;
+        var five = Fraction("5h-utilization");
+        var week = Fraction("7d-utilization");
         var fiveReset = Reset(Value(Prefix + "5h-reset"));
         var status = Value(Prefix + "status");
         if (five is null && week is null && status is null) return null;
