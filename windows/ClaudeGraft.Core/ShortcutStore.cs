@@ -50,12 +50,26 @@ public sealed class ShortcutStore
     public void Save()
     {
         EnsureWritable();
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(File)!);
-            AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(Shortcuts, Options));
-        }
+        try { Write(Shortcuts); }
         catch { }
+    }
+
+    private static void Write(List<Shortcut> shortcuts)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(File)!);
+        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(shortcuts, Options));
+    }
+
+    // A failed write must reach the move so it can put the folder back.
+    public void SaveMovedShortcut(Shortcut edited)
+    {
+        EnsureWritable();
+        var next = Shortcuts.ToList();
+        var index = next.FindIndex(s => s.Id == edited.Id);
+        if (index < 0) throw new UnreadableStateException(File, null);
+        next[index] = edited;
+        Write(next);
+        Shortcuts = next;
     }
 
     public Shortcut? Get(Guid id) => Shortcuts.FirstOrDefault(s => s.Id == id);

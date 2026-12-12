@@ -289,7 +289,7 @@ public static partial class Graft
 
     // MARK: - Moving a profile to a new folder
 
-    public enum ProfileMove { Moved, NothingToMove, TargetExists, Failed }
+    public enum ProfileMove { Moved, NothingToMove, TargetExists, Failed, RollbackFailed }
 
     /// Move a profile's data from one folder to another when its folder is
     /// changed in the window, so the chats and login follow the rename rather
@@ -306,10 +306,10 @@ public static partial class Graft
     /// mistake, reached here by a rename rather than a sign-in. The caller is
     /// responsible for the other half of the safety: a profile whose Claude is
     /// running must not have its files moved out from under it.
-    public static ProfileMove MoveProfileFolder(string oldFolder, string newFolder) =>
-        StateLock.Run(() => MoveProfileFolderUnlocked(oldFolder, newFolder));
+    public static ProfileMove MoveProfileFolder(string oldFolder, string newFolder, Action? saveShortcut = null) =>
+        StateLock.Run(() => MoveProfileFolderUnlocked(oldFolder, newFolder, saveShortcut));
 
-    private static ProfileMove MoveProfileFolderUnlocked(string oldFolder, string newFolder)
+    private static ProfileMove MoveProfileFolderUnlocked(string oldFolder, string newFolder, Action? saveShortcut)
     {
         // The old name comes from the saved list and has not passed the editor's checks.
         if (ValidateFolder(oldFolder) is not null || ValidateFolder(newFolder) is not null)
@@ -323,24 +323,67 @@ public static partial class Graft
 
         // A bad state file must leave the profile where the shortcut still opens it.
         var (mirror, records) = RemapProfileState(from, to);
-        try
+        var result = ProfileMove.Failed;
+        SidebarSync.WithLaunchLock(held =>
         {
-            // Same volume — both are children of the profiles root — so this is a
-            // rename, and a rename carries the junctions and stashes inside whole,
-            // targets untouched, rather than walking into them.
-            Directory.Move(from, to);
-        }
-        catch
+            if (!held) return;
+            result = CommitMove(from, to, mirror, records, saveShortcut);
+            if (result != ProfileMove.Moved || mirror is null) return;
+            // A rollback still needs the baselines for the original paths.
+            ForgetRecordBaselines(mirror.Pairs.Keys);
+            SidebarSync.ForgetPairsLocked();
+        });
+        return result;
+    }
+
+    private static ProfileMove CommitMove(string from, string to, MirrorState? mirror,
+                                          SessionRecordState? records, Action? saveShortcut)
+    {
+        var backups = new Stack<(string path, string backup)>();
+        void Replace(string path, object state)
         {
-            Diagnostics.Note("profile.move.failed", new Dictionary<string, object?>
+            var temp = path + "." + Guid.NewGuid().ToString("N");
+            var backup = temp + ".bak";
+            try
             {
-                ["from"] = from, ["to"] = to,
-            });
-            return ProfileMove.Failed;
+                File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(state));
+                File.Replace(temp, path, backup);
+            }
+            finally
+            {
+                if (File.Exists(backup)) backups.Push((path, backup));
+                try { File.Delete(temp); } catch { }
+            }
         }
 
-        SaveMirrorState(mirror);
-        records?.Save(SessionRecordStateFile);
+        var moved = false;
+        try
+        {
+            if (mirror is not null) Replace(MirrorStateFile, mirror);
+            if (records is not null) Replace(SessionRecordStateFile, records);
+            Directory.Move(from, to);
+            moved = true;
+            // Launchers read shortcuts.json before taking either lock. Publish it last.
+            saveShortcut?.Invoke();
+        }
+        catch (Exception e)
+        {
+            var restored = true;
+            if (moved)
+                try { Directory.Move(to, from); } catch { restored = false; }
+            // If the folder stayed at its new path, its records must still point there.
+            if (restored)
+                foreach (var (path, backup) in backups)
+                    try { File.Move(backup, path, overwrite: true); } catch { restored = false; }
+            Diagnostics.Note("profile.move.failed", new Dictionary<string, object?>
+            {
+                ["from"] = from, ["to"] = to, ["error"] = e.Message, ["restored"] = restored,
+            });
+            return restored ? ProfileMove.Failed : ProfileMove.RollbackFailed;
+        }
+
+        foreach (var (_, backup) in backups)
+            try { File.Delete(backup); } catch { }
         Diagnostics.Note("profile.move", new Dictionary<string, object?>
         {
             ["from"] = from, ["to"] = to,
@@ -352,9 +395,10 @@ public static partial class Graft
     /// profile folder to sit at the new one instead. String work on the stored
     /// keys, not a re-resolve, so it matches how they were written whether or not
     /// the folders still exist by their old names.
-    private static (MirrorState, SessionRecordState?) RemapProfileState(string oldRoot, string newRoot)
+    private static (MirrorState?, SessionRecordState?) RemapProfileState(string oldRoot, string newRoot)
     {
         var mirror = LoadMirrorState();
+        var changed = false;
         var movedPairs = new Dictionary<string, Dictionary<string, string>>();
         foreach (var (key, value) in mirror.Pairs)
         {
@@ -365,6 +409,7 @@ public static partial class Graft
             }
             var one = RemapPath(borrower, oldRoot, newRoot) ?? borrower;
             var other = RemapPath(source, oldRoot, newRoot) ?? source;
+            changed |= one != borrower || other != source;
             movedPairs[one + PairSeparator + other] = value;
         }
         mirror.Pairs = movedPairs;
@@ -382,7 +427,7 @@ public static partial class Graft
                 moved = true;
             }
         }
-        return (mirror, moved ? records : null);
+        return (changed ? mirror : null, moved ? records : null);
     }
 
     /// A path rewritten from under one root to the other, or null when it sat

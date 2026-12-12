@@ -922,6 +922,7 @@ public sealed partial class MainPage : Page
         {
             var previousName = existing?.Name;
             var previousFolder = existing?.Folder;
+            var savedMove = false;
 
             try { Installer.CheckInstall(shortcut, existing); }
             catch (Installer.InstallException ex)
@@ -947,7 +948,11 @@ public sealed partial class MainPage : Page
                     return false;
                 }
                 Graft.ProfileMove moved;
-                try { moved = await Task.Run(() => Graft.MoveProfileFolder(previousFolder, shortcut.Folder)); }
+                try
+                {
+                    moved = await Task.Run(() => Graft.MoveProfileFolder(previousFolder, shortcut.Folder,
+                        () => App.Store.SaveMovedShortcut(shortcut)));
+                }
                 catch (StateBusyException e)
                 {
                     await Warn(L10n.Text("The profile was not moved"), e.Message);
@@ -964,16 +969,23 @@ public sealed partial class MainPage : Page
                         L10n.Format("A folder named “{0}” already exists. Pick a name that is not in use, so nothing there is overwritten.", shortcut.Folder));
                     return false;
                 }
+                if (moved == Graft.ProfileMove.RollbackFailed)
+                {
+                    await Warn(L10n.Text("Could not move the profile"),
+                        L10n.Format("The move could not be undone completely. Check the folders “{0}” and “{1}” before opening this profile again.", previousFolder, shortcut.Folder));
+                    return false;
+                }
                 if (moved == Graft.ProfileMove.Failed)
                 {
                     await Warn(L10n.Text("Could not move the profile"),
-                        L10n.Text("Its files could not be moved, so nothing was changed. Make sure its Claude is closed and try again."));
+                        L10n.Text("The profile and shortcut were kept. Close Claude and check that Graft can save its files before trying again."));
                     return false;
                 }
+                savedMove = moved == Graft.ProfileMove.Moved;
             }
 
             if (isNew) App.Store.Add(shortcut);
-            else App.Store.Update(shortcut);
+            else if (!savedMove) App.Store.Update(shortcut);
             _focus = shortcut.Folder;
 
             var config = App.Store.ConfigFor(shortcut);
