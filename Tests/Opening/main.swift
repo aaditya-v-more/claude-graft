@@ -88,6 +88,29 @@ check(Installer.installedBundle(for: second)?.standardizedFileURL == renamed.sta
       "a renamed bundle is still found by the profile it opens")
 
 do {
+    var borrower = Shortcut(name: "Opening Borrower", folder: "Claude-Opening-Borrower", source: .shortcut(first.id))
+    borrower.installedName = borrower.name
+    _ = try Installer.install(borrower, sourceDir: first.profileDir)
+    let backing = support.appending(path: "Claude-Opening-Backing")
+    try fm.moveItem(at: first.profileDir, to: backing)
+    defer {
+        try? fm.removeItem(at: first.profileDir)
+        try? fm.moveItem(at: backing, to: first.profileDir)
+    }
+    try fm.createSymbolicLink(at: first.profileDir, withDestinationURL: backing)
+    var finished = false
+    var failure: ProfileOpener.Failure?
+    ProfileOpener.open(profile: borrower.profileDir, shortcut: borrower) { error in
+        failure = error as? ProfileOpener.Failure
+        finished = true
+    }
+    check(until { finished } && failure == .invalidSource(first.profileDir.path),
+          "Open reports the invalid source recorded in a borrowing shortcut")
+    check(launches(borrower.profileDir) == 0 && pids(borrower.profileDir).isEmpty,
+          "the rejected shortcut starts neither a launcher nor a profile")
+}
+
+do {
     let held = Darwin.open(Graft.stateLockFile.path, O_RDWR)
     guard held >= 0, flock(held, LOCK_EX | LOCK_NB) == 0 else { fatalError("could not hold the test state lock") }
     defer { flock(held, LOCK_UN); close(held) }

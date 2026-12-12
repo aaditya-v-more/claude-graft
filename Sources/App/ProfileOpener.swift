@@ -8,7 +8,7 @@ enum ProfileOpener {
         case shortcut(URL)
     }
 
-    enum Failure: LocalizedError {
+    enum Failure: LocalizedError, Equatable {
         case missingShortcut
         case invalidSource(String)
         case couldNotOpen
