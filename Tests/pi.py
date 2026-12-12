@@ -5,6 +5,7 @@
 # are left alone: Pi runs on a scratch folder with a made-up login, and anything
 # bound for the real service stops at a stand-in proxy that refuses it.
 import hashlib, http.server, json, os, queue, re, shutil, socket, socketserver, subprocess, sys, tempfile, threading, time
+from pathlib import Path
 
 RELAY = os.path.abspath(sys.argv[1])
 ADD_ON = os.path.abspath(sys.argv[2])
@@ -40,10 +41,24 @@ def installed(name):
             return path
     return None
 
+def package_version(folder):
+    if folder:
+        try:
+            version = json.loads((Path(folder) / "package.json").read_text()).get("version", "")
+            match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
+            if match:
+                return tuple(map(int, match.groups()))
+        except (OSError, ValueError):
+            pass
+    return ()
+
 PI = shutil.which("pi") or os.path.join(PI_HOME, "bin", "pi")
 SHAPER = installed("pi-anthropic-auth")
 COLD = installed("pi-cold-compact")
-KEEPER = installed("pi-cache-keeper")
+# Both extensions would try to write the same summary from 0.4 onward.
+cold_fallback = package_version(COLD) >= (0, 4, 0)
+KEEPER = None if cold_fallback else installed("pi-cache-keeper")
+keeper_fallback = KEEPER and package_version(KEEPER) < (0, 12, 0)
 if not os.path.exists(PI) or not SHAPER:
     sys.exit("needs Pi with @gotgenes/pi-anthropic-auth installed")
 version = subprocess.run([PI, "--version"], capture_output=True, text=True, check=True).stdout.strip()
@@ -186,13 +201,17 @@ with open(os.path.join(agent, "auth.json"), "w") as f:
     json.dump({"anthropic": {"type": "oauth", "access": PI_LOGIN, "refresh": "sk-ant-ort01-made-up",
                              "expires": int((time.time() + 86400) * 1000)}}, f)
 os.chmod(os.path.join(agent, "auth.json"), 0o600)
+cold_settings = {"minTokens": 1000, "label": "claude-desktop"}
+keeper_settings = {"modelData": False, "compactBeforeExpiry": False}
+if cold_fallback:
+    cold_settings["fallbackModel"] = "anthropic/" + SUMMARY_MODEL
+elif keeper_fallback:
+    keeper_settings["fallbackCompactionModel"] = "anthropic/" + SUMMARY_MODEL
 with open(os.path.join(agent, "settings.json"), "w") as f:
     json.dump({"defaultProvider": "anthropic", "defaultModel": SESSION_MODEL,
                # Something to summarize after a single exchange.
                "compaction": {"keepRecentTokens": 1},
-               "coldCompact": {"minTokens": 1000, "label": "claude-desktop"},
-               "cacheKeeper": {"modelData": False, "compactBeforeExpiry": False,
-                               "fallbackCompactionModel": "anthropic/" + SUMMARY_MODEL}}, f)
+               "coldCompact": cold_settings, "cacheKeeper": keeper_settings}, f)
 with open(os.path.join(agent, "models.json"), "w") as f:
     # A cache that lasts four seconds, so a conversation goes cold without the wait.
     json.dump({"providers": {"anthropic": {"modelOverrides": {
@@ -253,6 +272,12 @@ def session_id():
 def sessions():
     return {s["id"]: s for s in control({}).get("sessions", [])}
 
+def records(file):
+    if file.is_file():
+        with file.open() as rows:
+            for row in rows:
+                yield json.loads(row)
+
 try:
     first = session_id()
     check(bool(first), "Pi starts and says which session it is in")
@@ -290,18 +315,28 @@ try:
     if COLD:
         time.sleep(5)
         ended, went = ask("Reply with the word back.", limit=90)
-        check(any("compacting" in line for line in said),
-              "coming back to a conversation gone cold, pi-cold-compact compacts it first")
-        card = next((line for line in said if "Cold compact" in line), "")
-        check(card != "" and "failed" not in card, f"and says it did ({card[:100]})")
+        if cold_fallback:
+            # Recent versions leave the notice to Pi and record the chosen model on disk.
+            check(any(r.get("session") == first and r.get("outcome") == "fallback"
+                      and r.get("by") == "anthropic/" + SUMMARY_MODEL
+                      for r in records(Path(agent) / "cold-compact.jsonl")),
+                  "pi-cold-compact chose the fallback model in the original session")
+        else:
+            check(any("compacting" in line for line in said),
+                  "coming back to a conversation gone cold, pi-cold-compact compacts it first")
+            card = next((line for line in said if "Cold compact" in line), "")
+            check(card != "" and "failed" not in card, f"and says it did ({card[:100]})")
+        check(any(r.get("type") == "compaction" and r.get("summary")
+                  for file in Path(work, "sessions").rglob("*.jsonl") for r in records(file)),
+              "Pi saved a summary before answering the returning message")
         check(ended is not None and len(went) >= 2,
               f"the summary and the message both went out ({len(went)} requests)")
         check(all(w.get("token") == LENT and w.get("shaped") for w in went),
               "both were answered by the account Pi draws on, shaped as before")
-        if KEEPER:
-            check(any(w.get("model") == SUMMARY_MODEL for w in went)
-                  and any(w.get("model") == SESSION_MODEL for w in went),
-                  "the summary was written by pi-cache-keeper's fallback model, through the same door")
+        summary_model = SUMMARY_MODEL if cold_fallback or keeper_fallback else SESSION_MODEL
+        check(len(went) >= 2 and all(w.get("model") == summary_model for w in went[:-1])
+              and went[-1].get("model") == SESSION_MODEL,
+              "the configured summary model answered first and the session model handled the message")
         recorded = sessions()
         check(set(recorded) == {first} and recorded[first].get("servedBy") == "B",
               "and all of it stayed in one conversation, on one account")
