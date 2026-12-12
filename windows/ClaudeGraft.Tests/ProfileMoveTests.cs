@@ -149,7 +149,7 @@ public sealed class ProfileMoveTests : IDisposable
 
         using (File.Open(Path.Combine(GraftPaths.OwnData, blocked), FileMode.Open, FileAccess.Read, FileShare.Read))
             Assert.Equal(Graft.ProfileMove.Failed, Graft.MoveProfileFolder(original.Folder, edited.Folder,
-                () => store.SaveMovedShortcut(edited)));
+                () => store.Update(edited)));
 
         Assert.Equal("{}", File.ReadAllText(Path.Combine(from, "config.json")));
         Assert.False(Directory.Exists(edited.ProfileDir));
@@ -158,7 +158,7 @@ public sealed class ProfileMoveTests : IDisposable
         foreach (var (path, before) in files) Assert.Equal(before, File.ReadAllBytes(path));
 
         Assert.Equal(Graft.ProfileMove.Moved, Graft.MoveProfileFolder(original.Folder, edited.Folder,
-            () => store.SaveMovedShortcut(edited)));
+            () => store.Update(edited)));
         Assert.Equal(edited.Folder, new ShortcutStore().Get(original.Id)!.Folder);
         Assert.True(File.Exists(Path.Combine(edited.ProfileDir, "config.json")));
         Assert.NotEmpty(Graft.MirrorPairsBorrowedBy(edited.ProfileDir));

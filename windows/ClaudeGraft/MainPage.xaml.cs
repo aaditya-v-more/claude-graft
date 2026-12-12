@@ -678,8 +678,14 @@ public sealed partial class MainPage : Page
         if (row.Shortcut is Shortcut shortcut)
         {
             if (App.Store.LoadError is not null) { box.IsOn = !on; _ = WarnListUnreadable(); return; }
-            shortcut.KeepWarm = on;
-            App.Store.Update(shortcut);
+            var edited = shortcut.Copy();
+            edited.KeepWarm = on;
+            try { App.Store.Update(edited); shortcut.KeepWarm = on; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                box.IsOn = !on;
+                _ = Warn(L10n.Text("The profile list could not be saved"), ex.Message);
+            }
         }
         else
         {
@@ -794,8 +800,13 @@ public sealed partial class MainPage : Page
 
         if (dontAsk.IsChecked == true && App.Store.LoadError is null && Staging.For(s.ProfileDir)?.ChatsElsewhere is null)
         {
-            s.StopAskingChatsFor = found.Account;
-            App.Store.Update(s);
+            var edited = s.Copy();
+            edited.StopAskingChatsFor = found.Account;
+            try { App.Store.Update(edited); s.StopAskingChatsFor = found.Account; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
+            }
         }
 
         if (result == ContentDialogResult.Secondary)   // Open Without Them
@@ -911,6 +922,10 @@ public sealed partial class MainPage : Page
         {
             if (await ApplyEdit(isNew ? null : original, edited, isNew)) { Drafting = false; _editing = null; }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
+        }
         finally { Editor.Busy = false; }
         Reload();
     }
@@ -951,7 +966,7 @@ public sealed partial class MainPage : Page
                 try
                 {
                     moved = await Task.Run(() => Graft.MoveProfileFolder(previousFolder, shortcut.Folder,
-                        () => App.Store.SaveMovedShortcut(shortcut)));
+                        () => App.Store.Update(shortcut)));
                 }
                 catch (StateBusyException e)
                 {
@@ -1007,8 +1022,9 @@ public sealed partial class MainPage : Page
                 // A rename leaves the old-named .lnk behind; clear it.
                 if (existing is not null && !string.Equals(previousName, shortcut.Name, StringComparison.OrdinalIgnoreCase))
                     Installer.Uninstall(existing);
-                shortcut.InstalledName = shortcut.Name;
-                App.Store.Update(shortcut);
+                var installed = shortcut.Copy();
+                installed.InstalledName = shortcut.Name;
+                App.Store.Update(installed);
                 WindowIdentity.IconsChanged();
                 WindowIdentity.Refresh();
                 App.ShortcutsChanged();
@@ -1016,6 +1032,10 @@ public sealed partial class MainPage : Page
             catch (Installer.InstallException ex)
             {
                 await Warn(L10n.Text("Could not create the shortcut"), ex.Message);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
             }
             return true;
         }

@@ -129,10 +129,50 @@ public sealed class ShortcutStoreTests : IDisposable
         var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(invalid.Id));
         store.Add(invalid);
         store.Add(borrower);
+        var path = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var bytes = File.ReadAllBytes(path);
         Assert.Throws<ProfileException>(() => store.Delete(invalid.Id, deletingProfile: true));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        Assert.Equal(invalid.Id, store.Get(borrower.Id)!.Source.ShortcutId);
         var reloaded = new ShortcutStore();
         Assert.NotNull(reloaded.Get(invalid.Id));
         Assert.Equal(invalid.Id, reloaded.Get(borrower.Id)!.Source.ShortcutId);
+    }
+
+    [Fact(DisplayName = "a locked list keeps the profile, its borrowers and the last saved choices until a retry succeeds")]
+    public void LockedList()
+    {
+        var store = new ShortcutStore();
+        var source = Shortcut.New("Source", source: ShortcutSource.Own);
+        var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(source.Id));
+        var edited = source.Copy();
+        edited.KeepWarm = true;
+        store.Add(source);
+        store.Add(borrower);
+        Directory.CreateDirectory(source.ProfileDir);
+        var marker = Path.Combine(source.ProfileDir, "keep");
+        File.WriteAllText(marker, "intact");
+        var path = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var bytes = File.ReadAllBytes(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.ThrowsAny<IOException>(() => store.Add(Shortcut.New("Other")));
+            Assert.ThrowsAny<IOException>(() => store.Update(edited));
+            Assert.ThrowsAny<IOException>(() => store.Delete(source.Id, deletingProfile: true));
+        }
+        Assert.Equal(2, store.Shortcuts.Count);
+        Assert.False(store.Get(source.Id)!.KeepWarm);
+        Assert.Equal(source.Id, store.Get(borrower.Id)!.Source.ShortcutId);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal("intact", File.ReadAllText(marker));
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        store.Update(edited);
+        Assert.True(new ShortcutStore().Get(source.Id)!.KeepWarm);
+        Assert.Null(store.Delete(source.Id, deletingProfile: true));
+        Assert.False(Directory.Exists(source.ProfileDir));
+        Assert.Equal(SourceKind.Own, new ShortcutStore().Get(borrower.Id)!.Source.Kind);
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
     }
 
     [Fact(DisplayName = "unique names start numbering at two")]

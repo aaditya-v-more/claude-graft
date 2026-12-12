@@ -207,7 +207,11 @@ public sealed partial class AccountsPage : Page
             if (PoolAccount.IsAccount(key)) PoolAccounts.SetKeepWarm(key, enabled);
             else if (key == UsageSharing.MainKey) { App.Settings.KeepMainWarm = enabled; App.Settings.Save(); }
             else if (App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key) is { } shortcut)
-            { shortcut.KeepWarm = enabled; App.Store.Update(shortcut); }
+            {
+                var edited = shortcut.Copy();
+                edited.KeepWarm = enabled;
+                App.Store.Update(edited);
+            }
         }
         var current = App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key);
         // Kept across redraws: a new switch that starts on plays its slide from off.

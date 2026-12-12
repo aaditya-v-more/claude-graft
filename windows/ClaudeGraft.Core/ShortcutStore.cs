@@ -51,26 +51,14 @@ public sealed class ShortcutStore
     public void Save()
     {
         EnsureWritable();
-        try { Write(Shortcuts); }
-        catch { }
+        Write(Shortcuts);
     }
 
-    private static void Write(List<Shortcut> shortcuts)
+    private static void Write(List<Shortcut> shortcuts, string? backup = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(File)!);
-        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(shortcuts, Options));
-    }
-
-    // A failed write must reach the move so it can put the folder back.
-    public void SaveMovedShortcut(Shortcut edited)
-    {
-        EnsureWritable();
-        var next = Shortcuts.ToList();
-        var index = next.FindIndex(s => s.Id == edited.Id);
-        if (index < 0) throw new UnreadableStateException(File, null);
-        next[index] = edited;
-        Write(next);
-        Shortcuts = next;
+        var data = JsonSerializer.SerializeToUtf8Bytes(shortcuts, Options);
+        AtomicWrite.Replace(File, tmp => System.IO.File.WriteAllBytes(tmp, data), backup);
     }
 
     public Shortcut? Get(Guid id) => Shortcuts.FirstOrDefault(s => s.Id == id);
@@ -219,16 +207,21 @@ public sealed class ShortcutStore
     public void Add(Shortcut shortcut)
     {
         EnsureWritable();
-        Shortcuts.Add(shortcut);
-        Save();
+        if (Get(shortcut.Id) is not null) throw new UnreadableStateException(File, null);
+        var next = new List<Shortcut>(Shortcuts) { shortcut };
+        Write(next);
+        Shortcuts = next;
     }
 
     public void Update(Shortcut shortcut)
     {
         EnsureWritable();
-        var i = Shortcuts.FindIndex(s => s.Id == shortcut.Id);
-        if (i >= 0) Shortcuts[i] = shortcut; else Shortcuts.Add(shortcut);
-        Save();
+        var next = Shortcuts.ToList();
+        var i = next.FindIndex(s => s.Id == shortcut.Id);
+        if (i < 0) throw new UnreadableStateException(File, null);
+        next[i] = shortcut;
+        Write(next);
+        Shortcuts = next;
     }
 
     /// Why a delete must not start at all. Deleting the profile of a Claude that
@@ -251,11 +244,17 @@ public sealed class ShortcutStore
     /// Removes the shortcut. The profile folder — a login and a chat history —
     /// only goes when explicitly asked for, and never while another shortcut
     /// still points at it. Returns a message when the profile could not be
-    /// removed. (The desktop .lnk it installed is the installer's concern, not
-    /// yet ported.)
-    public string? Delete(Guid id, bool deletingProfile = false) =>
-        // Held across the whole delete, so a busy lock refuses before the folder goes rather than after.
-        StateLock.Run(() => DeleteUnlocked(id, deletingProfile));
+    /// removed. The installer removes the desktop link after this succeeds.
+    public string? Delete(Guid id, bool deletingProfile = false) => StateLock.Run(() =>
+    {
+        string? problem = null;
+        SidebarSync.WithLaunchLock(held =>
+        {
+            if (!held) throw new StateBusyException();
+            problem = DeleteUnlocked(id, deletingProfile);
+        });
+        return problem;
+    });
 
     private string? DeleteUnlocked(Guid id, bool deletingProfile)
     {
@@ -263,28 +262,35 @@ public sealed class ShortcutStore
         if (Get(id) is not Shortcut shortcut) return null;
         var sharedWithAnother = SharesFolder(shortcut);
 
-        string? problem = null;
-        if (deletingProfile)
+        var next = Shortcuts.Where(s => s.Id != id).Select(s =>
         {
-            if (sharedWithAnother)
-                problem = L10n.Text("The profile folder was kept: another shortcut still uses it.");
-            else
-                Graft.DeleteProfile(shortcut.ProfileDir, ClaudeProcesses.IsRunning);
+            if (s.Source.Kind != SourceKind.Shortcut || s.Source.ShortcutId != id) return s;
+            var copy = s.Copy();
+            copy.Source = ShortcutSource.Own;
+            return copy;
+        }).ToList();
+
+        // A locked list must stop the deletion before the profile goes. Keep its
+        // original bytes until the folder and its mirror pairs are dealt with.
+        var backup = File + "." + Guid.NewGuid().ToString("N") + ".bak";
+        Write(next, backup);
+        try
+        {
+            if (!sharedWithAnother)
+            {
+                if (deletingProfile) Graft.DeleteProfile(shortcut.ProfileDir, ClaudeProcesses.IsRunning);
+                Graft.ForgetMirrors(shortcut.ProfileDir);
+            }
         }
-
-        // Nothing runs this shortcut's launcher again to undo its mirroring, so a
-        // pair left behind goes on syncing whenever any other profile opens. The
-        // copies stay — they are chats, and the folder was kept — but the two
-        // folders stop being squared up.
-        if (!sharedWithAnother) Graft.ForgetMirrors(shortcut.ProfileDir);
-        Shortcuts.RemoveAll(s => s.Id == id);
-
-        // Anything that borrowed from it would silently fall back to its own
-        // chats, ungrafting on the next launch without a word.
-        foreach (var other in Shortcuts.Where(s => s.Source.Kind == SourceKind.Shortcut && s.Source.ShortcutId == id))
-            other.Source = ShortcutSource.Own;
-        Save();
-        return problem;
+        catch
+        {
+            System.IO.File.Move(backup, File, overwrite: true);
+            throw;
+        }
+        Shortcuts = next;
+        try { System.IO.File.Delete(backup); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return sharedWithAnother && deletingProfile
+            ? L10n.Text("The profile folder was kept: another shortcut still uses it.") : null;
     }
 
     /// Sources that will not form a loop back to <paramref name="shortcut"/>.

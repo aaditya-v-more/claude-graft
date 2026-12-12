@@ -527,6 +527,7 @@
   "Something went wrong removing it: {0}": "При удалении что-то пошло не так: {0}",
   "The profile folder was kept": "Папка профиля сохранена",
   "The profile list could not be read": "Не удалось прочитать список профилей",
+  "The profile list could not be saved": "Не удалось сохранить список профилей",
   "shortcuts.json in %APPDATA%\\ClaudeGraft would not read, so nothing is saved over it until it does. Your profiles and their chats are untouched.": "Файл shortcuts.json в %APPDATA%\\ClaudeGraft не читается, поэтому поверх него ничего не сохраняется, пока он не станет читаемым. Ваши профили и их чаты не затронуты.",
   "Open Anyway": "Всё равно открыть",
 
