@@ -140,8 +140,14 @@ if case .noLogin? = sessionFailure {
 check(launches(second.profileDir) == 2, "Start Session does not launch a desktop window")
 stop(second.profileDir)
 openProfile(second)
+openProfile(second)
+check(until { launches(second.profileDir) == 4 }, "both quick clicks after quitting reach the renamed shortcut")
 check(until { pids(second.profileDir).count == 1 }, "the renamed shortcut can open again after quitting")
-check(launches(second.profileDir) == 3, "opening after quitting reaches the shortcut launcher again")
+let reopened = pids(second.profileDir).first
+checkFrontWindow(reopened, "the restarted profile shows its own window")
+settle(1)
+check(pids(second.profileDir) == reopened.map { [$0] } && pids(first.profileDir) == firstPID.map { [$0] },
+      "two clicks during startup leave just one process on each profile")
 let remaining = Graft.processes().filter {
     Graft.isClaudeProcess($0.command)
         && !Graft.carriesDataDir($0.command, first.profileDir)
