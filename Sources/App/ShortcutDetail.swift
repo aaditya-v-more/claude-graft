@@ -571,16 +571,10 @@ struct ShortcutDetail: View {
                 installing = false
                 switch result {
                 case .success(let bundle):
-                    guard let index = store.shortcuts.firstIndex(where: { $0.id == target.id }) else { return }
-                    var installed = store.shortcuts[index]
-                    installed.name = target.name
-                    installed.folder = target.folder
-                    installed.installedName = target.name
-                    store.shortcuts[index] = installed
-                    guard store.shortcut(target.id) == installed else { return }
+                    guard let installed = store.recordInstallation(target) else { return }
                     folderDraft = nil
                     installedAt = bundle
-                    refresh(store.shortcuts[index])
+                    refresh(installed)
                 case .failure(let failure):
                     errorTitle = L10n.text("Could not create the shortcut")
                     error = failure.localizedDescription

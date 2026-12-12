@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CryptoKit
 import Foundation
 
@@ -3002,9 +3003,31 @@ do {
         .deletingLastPathComponent().appending(path: "Sources/App/ShortcutDetail.swift"), encoding: .utf8)) ?? ""
     check(!detail.contains("text: $shortcut.folder") && detail.contains("folderDraft = typed"),
           "a created shortcut's folder edit waits for Update instead of going straight into the list")
-    check(detail.contains("].folder = target.folder") && detail.contains("let previous = shortcut")
-            && detail.contains("replacing: previous"),
+    check(detail.contains("let previous = shortcut") && detail.contains("replacing: previous")
+            && detail.contains("store.recordInstallation(target)"),
           "and Update hands the installer the shortcut as it was, so the old app is the one replaced")
+
+    do {
+        let edited = ShortcutStore()
+        let original = edited.shortcuts
+        defer { edited.shortcuts = original }
+        var target = Shortcut(name: "Before", source: .own)
+        edited.shortcuts = [target]
+        edited.shortcuts[0].stopAskingChatsFor = "account"
+        target.name = "After"
+        target.folder = "Claude-After"
+        var writes: [[Shortcut]] = []
+        let watch = edited.$savedShortcuts.dropFirst().sink { writes.append($0) }
+        let updated = edited.recordInstallation(target)
+        watch.cancel()
+        target.installedName = target.name
+        target.stopAskingChatsFor = "account"
+        check(updated == target && writes == [[target]] && ShortcutStore().shortcuts == [target],
+              "a completed Update saves the folder and both names in one change while keeping a later choice")
+        edited.shortcuts = []
+        check(edited.recordInstallation(target) == nil && ShortcutStore().shortcuts.isEmpty,
+              "a late Update does not bring a removed shortcut back")
+    }
 
     // Create and Update end in a mirror pass, which on a newly shared profile
     // copies every chat both ways; on the main thread the window stopped

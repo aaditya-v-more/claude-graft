@@ -206,6 +206,17 @@ final class ShortcutStore: ObservableObject {
 
     func shortcut(_ id: UUID) -> Shortcut? { shortcuts.first { $0.id == id } }
 
+    // A completed install can arrive after another edit. Keep those choices and publish the bundle in one write.
+    func recordInstallation(_ target: Shortcut) -> Shortcut? {
+        guard let index = shortcuts.firstIndex(where: { $0.id == target.id }) else { return nil }
+        var installed = shortcuts[index]
+        installed.name = target.name
+        installed.folder = target.folder
+        installed.installedName = target.name
+        shortcuts[index] = installed
+        return shortcut(target.id) == installed ? installed : nil
+    }
+
     /// What to call a profile on screen. Claude's own has no shortcut standing
     /// for it, and a folder name is not what anybody calls either of them.
     func name(ofProfile profile: URL) -> String {
