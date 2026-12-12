@@ -3874,11 +3874,16 @@ enum Graft {
         else { throw ProfileError.mainProfile }
         guard !samePath(profile, graftFolder), !isNamed(profile.lastPathComponent, graftFolderName)
         else { throw ProfileError.graftFolder }
-        guard !isRunning(profile: profile) else { throw ProfileError.running }
-        guard isDirectory(profile) else { return }
-        guard readableMirrorState() != nil else { throw StateLockError.unreadableMirrors }
-        try fm.removeItem(at: profile)
-        forgetMirrors(of: profile)
+        // A launch can start after the confirmation and proceed even when the state lock is busy.
+        try SidebarSync.withRequiredLaunchLock {
+            guard !isSymlink(profile), validateFolder(profile.lastPathComponent) == nil
+            else { throw ProfileError.outsideApplicationSupport }
+            guard !isRunning(profile: profile) else { throw ProfileError.running }
+            guard isDirectory(profile) else { return }
+            guard readableMirrorState() != nil else { throw StateLockError.unreadableMirrors }
+            try fm.removeItem(at: profile)
+            forgetMirrors(of: profile)
+        }
     }
 
     // MARK: - Launching

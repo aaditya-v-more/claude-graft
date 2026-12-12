@@ -114,7 +114,7 @@ enum SidebarSync {
 
     /// Serializes launchers as well as the main app. Otherwise two shortcuts
     /// can each observe closed profiles and open the same databases at once.
-    static func withLaunchLock<T>(_ work: () -> T) -> T {
+    static func withLaunchLock<T>(_ work: () throws -> T) rethrows -> T {
         processLock.lock()
         defer { processLock.unlock() }
         try? Graft.fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -124,7 +124,14 @@ enum SidebarSync {
             storageBlocked = false
             if fd >= 0 { _ = flock(fd, LOCK_UN); Darwin.close(fd) }
         }
-        return work()
+        return try work()
+    }
+
+    static func withRequiredLaunchLock<T>(_ work: () throws -> T) throws -> T {
+        try withLaunchLock {
+            guard !storageBlocked else { throw Graft.StateLockError.unavailable }
+            return try work()
+        }
     }
 
     private static func sessionIDs(_ directory: URL) throws -> Set<String> {

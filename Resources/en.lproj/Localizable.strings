@@ -292,6 +292,8 @@
 "Graft could not listen for the browser's answer on this Mac." = "Graft could not listen for the browser's answer on this Mac.";
 "Graft could not read mirrored-chats.json. No changes were made." = "Graft could not read mirrored-chats.json. No changes were made.";
 "The shortcut list could not be read" = "The shortcut list could not be read";
+"The shortcut list could not be saved" = "The shortcut list could not be saved";
+"Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Restore %@ as shortcuts.json and reopen Graft before changing profiles.";
 "Choose a profile and source directly inside Application Support, without symbolic links." = "Choose a profile and source directly inside Application Support, without symbolic links.";
 "Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft could not read %@. Restore the file and reopen Graft to edit this list.";
 "Graft could not save %@. Check the folder and try again." = "Graft could not save %@. Check the folder and try again.";

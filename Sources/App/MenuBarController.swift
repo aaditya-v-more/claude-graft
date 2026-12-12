@@ -90,7 +90,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // The shortcuts too, so a new icon or name reaches the bar without
         // waiting for the next pass.
         Publishers.CombineLatest4(settings.$showFrontIcon, settings.$showFrontName,
-                                  Shared.frontmost.$profile, store.$shortcuts)
+                                  Shared.frontmost.$profile, store.$savedShortcuts)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 // Switching apps need not change anything at the relay.

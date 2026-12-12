@@ -572,9 +572,12 @@ struct ShortcutDetail: View {
                 switch result {
                 case .success(let bundle):
                     guard let index = store.shortcuts.firstIndex(where: { $0.id == target.id }) else { return }
-                    store.shortcuts[index].name = target.name
-                    store.shortcuts[index].folder = target.folder
-                    store.shortcuts[index].installedName = target.name
+                    var installed = store.shortcuts[index]
+                    installed.name = target.name
+                    installed.folder = target.folder
+                    installed.installedName = target.name
+                    store.shortcuts[index] = installed
+                    guard store.shortcut(target.id) == installed else { return }
                     folderDraft = nil
                     installedAt = bundle
                     refresh(store.shortcuts[index])

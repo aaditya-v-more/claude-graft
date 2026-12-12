@@ -805,6 +805,44 @@ do {
     check(!fm.fileExists(atPath: work.path), "the profile folder is gone")
     check(store.shortcuts.isEmpty, "and so is the shortcut")
 
+    let source = Shortcut(name: "Save Retry", source: .own)
+    let borrower = Shortcut(name: "Follower", source: .shortcut(source.id))
+    let saved = [source, borrower]
+    let profile = makeProfile(source.folder, account: "AAAA", org: "ORG-A", chats: ["keep"])
+    store.shortcuts = saved
+    let file = Graft.shortcutsFile
+    let bytes = try! Data(contentsOf: file)
+    check((try! fm.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) == 0o600,
+          "the shortcut list is private to its owner")
+    if geteuid() != 0 {
+        let parent = file.deletingLastPathComponent()
+        let mode = try! fm.attributesOfItem(atPath: parent.path)[.posixPermissions]!
+        try! fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: parent.path)
+        store.shortcuts[0].name = "Unsaved"
+        check(store.shortcuts == saved, "a failed edit leaves the last saved name visible")
+        let refused = store.delete(source.id, deletingProfile: true)
+        try! fm.setAttributes([.posixPermissions: mode], ofItemAtPath: parent.path)
+        check(refused != nil && Graft.isDirectory(profile) && store.shortcuts == saved && (try? Data(contentsOf: file)) == bytes,
+              "a list that cannot be written keeps the shortcut, its profile and the lender its borrower chose")
+    }
+    let launchLock = Graft.graftFolder.appending(path: "sidebar-launch.lock")
+    try? fm.removeItem(at: launchLock)
+    try! fm.createDirectory(at: launchLock, withIntermediateDirectories: false)
+    let blocked = store.delete(source.id, deletingProfile: true)
+    try! fm.removeItem(at: launchLock)
+    check(blocked != nil && Graft.isDirectory(profile) && store.shortcuts == saved && (try? Data(contentsOf: file)) == bytes,
+          "a failed launch lock rolls back the exact list before another profile can open")
+    let other = ShortcutStore()
+    other.shortcuts.append(Shortcut(name: "New holder", folder: source.folder, source: .own))
+    check(store.delete(source.id, deletingProfile: true) != nil && Graft.isDirectory(profile) && ShortcutStore().shortcuts.count == 3,
+          "a stale confirmation cannot delete a folder another shortcut has since adopted")
+    other.shortcuts = saved
+    check(store.delete(source.id, deletingProfile: true) == nil && !Graft.exists(profile)
+            && ShortcutStore().shortcut(borrower.id)?.source == .own,
+          "a successful retry removes the profile and saves the borrower's own chats together")
+    check(!(try! fm.contentsOfDirectory(atPath: Graft.graftFolder.path)).contains { $0.hasPrefix(".shortcuts") },
+          "the list leaves no temporary copy after either a refusal or a retry")
+
     // Keeping the profile is the other path.
     let kept = makeProfile("Claude-Kept", account: "CCCC", org: "ORG-C")
     var keepShortcut = Shortcut(name: "Keep", source: .own)
