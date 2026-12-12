@@ -48,7 +48,11 @@ enum ManualUpdates {
     static func readState() throws -> State {
         guard Graft.exists(stateFile) else { return State() }
         guard let data = try? Data(contentsOf: stateFile),
-              let state = try? JSONDecoder().decode(State.self, from: data)
+              let state = try? JSONDecoder().decode(State.self, from: data),
+              state.changes.values.allSatisfy({ change in
+                  validID(change.configID) && !change.keys.isEmpty &&
+                      change.keys.allSatisfy { policyKeys.contains($0.name) }
+              })
         else { throw Failure.unreadable(L10n.text("Graft's saved update settings")) }
         return state
     }

@@ -4069,7 +4069,15 @@ enum Graft {
             PoolEnvironment.settle(beforeOpening: profile) {
                 PoolEnvironment.ensureRelay(PoolEnvironment.readJournal().relay)
             }
-            return runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
+            do {
+                return try ClaudeUpdateGate.withLaunchPermission {
+                    runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
+                }
+            } catch {
+                Diagnostics.note("updates.launch-blocked", ["profile": profile.lastPathComponent,
+                                                            "reason": error.localizedDescription])
+                return false
+            }
         }
     }
 

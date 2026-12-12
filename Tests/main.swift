@@ -2163,9 +2163,11 @@ do {
           "the feed is generated beside the archives, not in the live file")
     if let copied = release.range(of: "cp \"$FEED\" \"$ROOT/docs/appcast.xml\""),
        let cask = release.range(of: "TAP_READY=\"yes\""),
+       let required = release.range(of: "[ \"$TAP_READY\" = \"yes\" ] || exit 1"),
        let signed = release.range(of: "appcast has a signed entry for"),
        let install = release.range(of: "if [ \"${1:-}\" = \"--install\" ]") {
-        check(signed.lowerBound < copied.lowerBound && cask.lowerBound < copied.lowerBound
+        check(signed.lowerBound < copied.lowerBound && cask.lowerBound < required.lowerBound
+                && required.lowerBound < copied.lowerBound
                 && copied.lowerBound < install.lowerBound,
               "and the live file gets it only once every check and the cask have passed")
     } else {
@@ -3021,8 +3023,22 @@ do {
         let request = ready(state.observe([sample(running: false, mark: fresh)], at: afterGrace)).first!
         return (state, request)
     }
+    var (interrupted, unoffered) = pendingRecovery()
+    interrupted.retryOffer(unoffered)
+    check(!interrupted.started(unoffered, at: afterGrace),
+          "an unreadable final process check cannot authorize a recovery launch")
+    let later = afterGrace.addingTimeInterval(5)
+    let pending = sample(running: false, mark: fresh)
+    check(interrupted.observe([pending], at: later, installerRunning: true).isEmpty,
+          "a recovery waiting for another process check still waits for the installer")
+    let retried = ready(interrupted.observe([pending], at: later))
+    check(retried.count == 1 && retried.first?.marker == fresh,
+          "a failed process check before the first offer leaves recovery for the next pass")
     var (failure, request) = pendingRecovery()
     _ = failure.started(request, at: afterGrace)
+    failure.retryOffer(request)
+    check(failure.observe([pending], at: later).isEmpty,
+          "a launch already claimed cannot be offered a second time")
     let timeout = afterGrace.addingTimeInterval(UpdateRecovery.launchTimeout)
     check(failed(failure.observe([sample(running: false, mark: fresh)], at: timeout)),
           "a launch without a returning process reports failure after a bounded wait")
@@ -3216,6 +3232,19 @@ do {
     try! ManualUpdates.setEnabled(false, profiles: [])
     check(read(twoFile)["disableAutoUpdates"] as? Bool == false && read(twoFile)["newSetting"] as? String == "keep",
           "a configuration edited by its owner while protected is retained, including an explicit update change")
+
+    try! ManualUpdates.setEnabled(true, profiles: [main])
+    let journal = try! Data(contentsOf: ManualUpdates.stateFile)
+    let damaged = Data(String(decoding: journal, as: UTF8.self)
+        .replacingOccurrences(of: "disableAutoUpdates", with: "other").utf8)
+    try! damaged.write(to: ManualUpdates.stateFile)
+    write(["disableAutoUpdates": true, "other": "keep"], to: configFile)
+    check(refuses { try ManualUpdates.synchronize([main]) },
+          "an undo record naming an unrelated key cannot authorize a policy write")
+    check(read(configFile)["other"] as? String == "keep" && (try! Data(contentsOf: ManualUpdates.stateFile)) == damaged,
+          "a damaged undo record leaves both the original setting and the journal intact")
+    try! journal.write(to: ManualUpdates.stateFile)
+    try! ManualUpdates.setEnabled(false, profiles: [])
 
     let broken = Graft.applicationSupport.appending(path: "Claude-Broken")
     let brokenMeta = (try! ManualUpdates.library(for: broken)).appending(path: "_meta.json")
@@ -3423,8 +3452,17 @@ do {
           "a malformed response becomes a visible check error rather than a stuck spinner")
 
     try! ClaudeUpdateGate.requireLaunchAllowed()
+    try! ClaudeUpdateGate.withLaunchPermission {
+        check((try? ClaudeUpdateGate.acquire()) == nil,
+              "even the first shortcut holds off an update until it has finished launching")
+        check((try? ClaudeUpdateGate.withLaunchPermission { true }) == true,
+              "a launch does not take the updater's exclusive lock")
+    }
     var lease: ClaudeUpdateGate.Lease? = try! ClaudeUpdateGate.acquire()
     check(lease != nil, "an explicit update holds the shared launcher lock")
+    var launched = false
+    try? ClaudeUpdateGate.withLaunchPermission { launched = true }
+    check(!launched, "an update that began after the first check still blocks the launch")
     do {
         _ = try ClaudeUpdateGate.acquire()
         check(false, "a second update cannot claim the same installation")
