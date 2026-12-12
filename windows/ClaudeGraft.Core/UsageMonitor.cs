@@ -51,7 +51,7 @@ public sealed record UsageRefusal
 public static class UsageMonitor
 {
     private static readonly object Lock = new();
-    private static readonly Dictionary<string, ProfileState> States = new();
+    private static readonly Dictionary<string, ProfileState> States = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly TimeSpan LiveTtl = TimeSpan.FromMinutes(5);
     /// How old a figure may be for a Claude in front, whose figure is the one
@@ -68,10 +68,12 @@ public static class UsageMonitor
     /// disk sample it would otherwise fall back to.
     private sealed class ProfileState
     {
+        public readonly SemaphoreSlim Reads = new(1, 1);
         public string? Organization;
         public UsageApi.Reading? LastLive;
         public DateTimeOffset LiveAt;
-        public bool Invalidated;         // a press changed the figure; refetch before trusting the cache
+        public long Revision;
+        public long LiveRevision;
         public DateTimeOffset BackoffUntil;
         public int Failures;
         public DateTimeOffset RetryUntil; // a service Retry-After — honoured even for a press
@@ -124,7 +126,7 @@ public static class UsageMonitor
         if (inRetry) return false;
         // A figure a press has marked stale is fetched even so — a session was
         // started and the number really did change.
-        if (invalidated) return true;
+        if (invalidated) return interactive || !inBackoff;
         // A call moments ago answers the next press from its result, so mashing
         // the button cannot walk the endpoint into a rate limit.
         if (justFetched) return false;
@@ -138,7 +140,11 @@ public static class UsageMonitor
     /// live figure, otherwise disk. <paramref name="interactive"/> is a figure
     /// someone pressed for — it skips the freshness cache and the backoff, but
     /// never a service Retry-After.
-    public static async Task<UsageEntry> ReadAsync(string profile, bool interactive = false, TimeSpan? freshFor = null)
+    public static Task<UsageEntry> ReadAsync(string profile, bool interactive = false, TimeSpan? freshFor = null) =>
+        ReadAsync(profile, interactive, freshFor, null);
+
+    internal static async Task<UsageEntry> ReadAsync(string profile, bool interactive, TimeSpan? freshFor,
+        Func<Task<UsageApi.Reading>>? fetch)
     {
         if (Staging.For(profile)?.Usage is { } staged) return staged;
         var organization = Graft.UsageOf(profile)?.Organization;
@@ -149,15 +155,21 @@ public static class UsageMonitor
             if (organization != null && !string.Equals(scope.Organization, organization, StringComparison.OrdinalIgnoreCase))
                 States[profile] = scope = new ProfileState { Organization = organization };
         }
-        var reading = await LiveAsync(profile, scope, interactive, freshFor ?? LiveTtl).ConfigureAwait(false);
-        var (refusal, liveAt) = Standing(profile);
-        var local = Graft.UsageOf(profile);
-        if (reading is null || (local?.Organization != null && !string.Equals(local.Organization, scope.Organization, StringComparison.OrdinalIgnoreCase)) || PrefersLocal(liveAt, local?.Sampled))
+        // The flyout, window and timer can arrive together. Each checks the budget after the preceding answer.
+        await scope.Reads.WaitAsync().ConfigureAwait(false);
+        try
         {
-            var disk = AsCurrentFigure(local, DateTimeOffset.UtcNow);
-            return new UsageEntry { Usage = disk, IsLive = false, UpdatedAt = disk?.Sampled, Refusal = refusal };
+            var reading = await LiveAsync(profile, scope, interactive, freshFor ?? LiveTtl, fetch).ConfigureAwait(false);
+            var (refusal, liveAt) = Standing(profile);
+            var local = Graft.UsageOf(profile);
+            if (reading is null || (local?.Organization != null && !string.Equals(local.Organization, scope.Organization, StringComparison.OrdinalIgnoreCase)) || PrefersLocal(liveAt, local?.Sampled))
+            {
+                var disk = AsCurrentFigure(local, DateTimeOffset.UtcNow);
+                return new UsageEntry { Usage = disk, IsLive = false, UpdatedAt = disk?.Sampled, Refusal = refusal };
+            }
+            return LiveEntry(reading, liveAt, refusal, local?.Organization);
         }
-        return LiveEntry(reading, liveAt, refusal, local?.Organization);
+        finally { scope.Reads.Release(); }
     }
 
     /// A running profile writes its own record; when that is newer than the last
@@ -222,7 +234,7 @@ public static class UsageMonitor
     /// briefly refuses shows the last live figure rather than a stale disk one.
     public static void Invalidate(string profile)
     {
-        lock (Lock) State(profile).Invalidated = true;
+        lock (Lock) State(profile).Revision++;
     }
 
     /// Until when a press for this profile would be held off, or null when one
@@ -284,16 +296,19 @@ public static class UsageMonitor
         catch { }
     }
 
-    private static async Task<UsageApi.Reading?> LiveAsync(string profile, ProfileState scope, bool interactive, TimeSpan freshFor)
+    private static async Task<UsageApi.Reading?> LiveAsync(string profile, ProfileState scope, bool interactive,
+        TimeSpan freshFor, Func<Task<UsageApi.Reading>>? request)
     {
         var now = DateTimeOffset.UtcNow;
+        long revision;
         lock (Lock)
         {
             var state = State(profile);
             if (state != scope) return null;
+            revision = state.Revision;
             var fetch = ShouldFetch(
                 interactive,
-                state.Invalidated,
+                state.LiveRevision != revision,
                 justFetched: state.LastLive is not null && now - state.LiveAt < PressInterval,
                 haveFresh: state.LastLive is not null && now - state.LiveAt < freshFor,
                 inBackoff: now < state.BackoffUntil,
@@ -311,42 +326,45 @@ public static class UsageMonitor
             }
         }
 
-        string token;
-        try
+        if (request == null)
         {
-            if (ClaudeCredentials.GetToken(profile) is not ClaudeCredentials.Token t)
+            try
             {
-                Diagnostics.Note("usage.noToken", new Dictionary<string, object?> { ["profile"] = profile });
+                if (ClaudeCredentials.GetToken(profile) is not ClaudeCredentials.Token t)
+                {
+                    Diagnostics.Note("usage.noToken", new Dictionary<string, object?> { ["profile"] = profile });
+                    return Refused(profile, scope, RefusalKind.NoLogin);
+                }
+                request = () => UsageApi.FetchAsync(t.Value);
+            }
+            catch (ClaudeCredentials.CredentialException e)
+            {
+                Diagnostics.Note("usage.noToken", new Dictionary<string, object?>
+                {
+                    ["profile"] = profile, ["reason"] = e.Reason.ToString(),
+                });
                 return Refused(profile, scope, RefusalKind.NoLogin);
             }
-            token = t.Value;
-        }
-        catch (ClaudeCredentials.CredentialException e)
-        {
-            Diagnostics.Note("usage.noToken", new Dictionary<string, object?>
-            {
-                ["profile"] = profile, ["reason"] = e.Reason.ToString(),
-            });
-            return Refused(profile, scope, RefusalKind.NoLogin);
         }
 
         FetchingChanged?.Invoke(profile, true);
         try
         {
-            var reading = await UsageApi.FetchAsync(token).ConfigureAwait(false);
+            var reading = await request().ConfigureAwait(false);
             lock (Lock)
             {
                 var state = State(profile);
                 if (state != scope) return null;
                 state.LastLive = reading;
                 state.LiveAt = DateTimeOffset.UtcNow;
-                state.Invalidated = false;
+                // A session started while this request was out still needs its own refresh.
+                state.LiveRevision = revision;
                 state.BackoffUntil = default;
                 state.RetryUntil = default;
                 state.Failures = 0;
                 state.LastRefusal = null;
                 state.LastStatus = null;
-                Save(profile, reading, state.LiveAt);
+                if (state.Revision == revision) Save(profile, reading, state.LiveAt);
             }
             return reading;
         }

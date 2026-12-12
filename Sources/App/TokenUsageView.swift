@@ -75,9 +75,13 @@ final class TokenUsageCenter: ObservableObject {
             guard let self else { return }
             ledger.refresh(holders: heard)
             self.answers = ledger.answers()
+            let allowances = Set(accounts.values)
+            let login = Graft.commandLineLogin().map {
+                TokenAttribution.name(account: $0.account, organization: $0.organization, among: allowances)
+            }
             self.attribution = TokenAttribution(holders: ledger.holders.mapValues { accounts[$0] ?? $0 },
-                                                records: TokenAttribution.readRecords(),
-                                                login: Graft.commandLineLogin()?.account)
+                                                records: TokenAttribution.readRecords(among: allowances),
+                                                login: login)
             let report = TokenReport.make(self.answers, since: period.start(), attribution: self.attribution)
             DispatchQueue.main.async {
                 self.reading = false

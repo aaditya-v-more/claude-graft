@@ -2221,6 +2221,8 @@ do {
           "a press asks the keychain for the account it is about")
     check(UsageMonitor.prompting(asking: .yes, elsewhere: .onceIfShut, focused: false, locked: false) == .onceIfShut,
           "and reads the others the way a tick would")
+    check(UsageMonitor.prompting(asking: .no, elsewhere: .onceIfShut, focused: false, locked: false) == .no,
+          "a silent refresh after Start Session cannot ask the keychain for another profile")
     check(UsageMonitor.prompting(asking: .yes, elsewhere: .onceIfShut, focused: true, locked: true) == .no
             && UsageMonitor.prompting(asking: .yes, elsewhere: .onceIfShut, focused: false, locked: true) == .no,
           "but once the keychain has said no in a pass, no profile after it raises another dialog")
@@ -2457,6 +2459,25 @@ do {
     try? #"{"accounts":["main"],"attempts":{}}"#.write(to: AutoSessions.file, atomically: true, encoding: .utf8)
     check(AutoSessions().isOn("main") && AutoSessions().times(of: "main").isEmpty,
           "switches saved before there were times are still on, with none")
+    let queued = AutoSessions()
+    let pool = UsagePoolController()
+    let usage = UsageMonitor()
+    let store = ShortcutStore()
+    queued.attach(store: store, usage: usage, pool: pool)
+    let idle = UsageMonitor.Entry(name: "Claude", profile: Graft.mainProfile, usage: figures(fiveHour: 0),
+                                  isRunning: false, shortcut: nil)
+    usage.setEntriesForTesting([idle])
+    check(queued.dueTarget(for: "main", now: now) == .profile(Graft.mainProfile),
+          "an enabled profile with a closed window is ready to start")
+    var busy = idle
+    busy.usage = figures(reset: now + 3600)
+    usage.setEntriesForTesting([busy])
+    check(queued.dueTarget(for: "main", now: now + 10) == nil,
+          "a queued start stands down if the window opened in the meantime")
+    usage.setEntriesForTesting([idle])
+    queued.set("main", on: false)
+    check(queued.dueTarget(for: "main", now: now + 20) == nil,
+          "switching off while another account is starting cancels the queued start")
     try? fm.removeItem(at: AutoSessions.file)
 
     let resets: [String: Date] = ["a": now + 3 * 86_400, "b": now + 86_400]
@@ -10713,6 +10734,11 @@ do {
     let records = TokenAttribution.readRecords()
     check(records["s-recorded"] == "TOKACCT" && records["s-earlier"] == "TOKACCT",
           "a session goes under the account whose sidebar files its record, and so do the sessions it grew out of")
+    let organizations: Set<String> = ["TOKACCT/TOKORG", "TOKACCT/TEAM"]
+    let scoped = TokenAttribution.readRecords(among: organizations)
+    check(scoped["s-recorded"] == "TOKACCT/TOKORG" && scoped["s-earlier"] == "TOKACCT/TOKORG"
+            && TokenAttribution.name(account: "TOKACCT", organization: "TEAM", among: organizations) == "TOKACCT/TEAM",
+          "a login in two organizations puts recorded and terminal answers under the same allowances as the relay")
     let attribution = TokenAttribution(holders: ["s-shared": "LENDER"],
                                        records: ["s-shared": "TOKACCT", "s-recorded": "TOKACCT", "s-3p": "TOKACCT"],
                                        login: "LOGIN")

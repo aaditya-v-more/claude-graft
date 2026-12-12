@@ -84,6 +84,7 @@ final class AutoSessions: ObservableObject {
         if on { accounts.insert(key) } else { accounts.remove(key) }
         // Switched on is asked now, whatever an earlier try left behind.
         attempts[key] = nil
+        unknownSince[key] = nil
         if on { timesSet[key] = Date() }
         save()
         if on { consider() }
@@ -223,6 +224,19 @@ final class AutoSessions: ObservableObject {
 
     // MARK: - Sending
 
+    func dueTarget(for key: String, now: Date) -> SessionStarter.Target? {
+        guard isOn(key), let target = target(of: key) else {
+            unknownSince[key] = nil
+            return nil
+        }
+        let known = figures(of: key)
+        if known != nil { unknownSince[key] = nil } else if unknownSince[key] == nil { unknownSince[key] = now }
+        let times = times(of: key)
+        guard Self.due(known, last: attempts[key], unknownSince: unknownSince[key], now: now),
+              times.isEmpty || Self.called(times, since: timesCount(from: key), now: now) else { return nil }
+        return target
+    }
+
     /// Run by this object's timer, and at the moment a switch is turned on.
     private func consider(now: Date = Date()) {
         guard !sending, !accounts.isEmpty, let store, let usage, let pool,
@@ -231,22 +245,26 @@ final class AutoSessions: ObservableObject {
 
         // One message to an account, however many names it has here.
         var reached: Set<String> = []
-        var due: [(key: String, target: SessionStarter.Target)] = []
+        var due: [(key: String, account: String?, target: SessionStarter.Target)] = []
         for key in accounts.sorted() {
-            guard let target = target(of: key) else { continue }
-            let known = figures(of: key)
-            if known != nil { unknownSince[key] = nil } else if unknownSince[key] == nil { unknownSince[key] = now }
-            let times = times(of: key)
-            guard Self.due(known, last: attempts[key], unknownSince: unknownSince[key], now: now),
-                  times.isEmpty || Self.called(times, since: timesCount(from: key), now: now),
-                  reached.insert(pool.accountUuid(of: key) ?? key).inserted else { continue }
-            due.append((key, target))
+            let account = pool.accountUuid(of: key)
+            guard let target = dueTarget(for: key, now: now), reached.insert(account ?? key).inserted else { continue }
+            due.append((key, account, target))
         }
         guard !due.isEmpty else { return }
 
         sending = true
-        queue.async {
-            let results = due.map { ($0.key, $0.target, SessionStarter.startUnasked($0.target)) }
+        queue.async { [due] in
+            typealias Outcome = (failure: SessionStarter.Failure?, limits: PoolLimits?)
+            let results = due.compactMap { item -> (String, SessionStarter.Target, Outcome)? in
+                // Earlier requests can take half a minute each. A switch or login may have changed meanwhile.
+                let ready = DispatchQueue.main.sync {
+                    pool.accountUuid(of: item.key) == item.account
+                        && self.dueTarget(for: item.key, now: Date()) == item.target
+                }
+                guard ready else { return nil }
+                return (item.key, item.target, SessionStarter.startUnasked(item.target))
+            }
             DispatchQueue.main.async {
                 self.sending = false
                 let now = Date()
