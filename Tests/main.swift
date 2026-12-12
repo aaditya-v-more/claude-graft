@@ -1115,6 +1115,31 @@ check(Graft.validateFolder("ClaudeGraft") != nil, "and so is Graft's own")
 check(Graft.validateFolder("claude") != nil, "Claude's folder is refused in any case, as the disk ignores it")
 check(Graft.validateFolder("CLAUDEGRAFT") != nil, "and so is Graft's")
 check(Graft.validateFolder("Claude-claude") == nil, "a name merely containing Claude is still fine")
+check(Graft.validateFolder("Work\nFolder") != nil, "a control character cannot be part of a profile name")
+
+do {
+    let profile = support.appending(path: "Claude-Launch-Check")
+    let outside = root.appending(path: "Other-App")
+    let link = support.appending(path: "Claude-Linked-Profile")
+    try! fm.createDirectory(at: outside, withIntermediateDirectories: true)
+    try! fm.createSymbolicLink(at: link, withDestinationURL: outside)
+    defer { try? fm.removeItem(at: link) }
+    check(GraftConfig(profileDir: profile.path, sourceDir: Graft.mainProfile.path).validForShortcut,
+          "a shortcut can still borrow from Claude's main profile")
+    for unsafe in [outside.path, link.path, Graft.graftFolder.path, "relative", ""] {
+        check(!GraftConfig(profileDir: unsafe).validForShortcut,
+              "a shortcut cannot point at a redirected, reserved or unrelated profile")
+    }
+    check(!GraftConfig(profileDir: Graft.mainProfile.path).validForShortcut,
+          "a stale shortcut cannot treat Claude's main profile as its own")
+    let invalid = GraftConfig(profileDir: profile.path, sourceDir: outside.path)
+    Graft.apply(invalid)
+    check(!invalid.validForShortcut && !Graft.exists(profile),
+          "a damaged shortcut source stops the pass before a new profile is created")
+    let redirected = Shortcut(name: "Redirected", folder: link.lastPathComponent, source: .own)
+    check((try? Installer.install(redirected, sourceDir: nil)) == nil,
+          "installing a shortcut onto a folder link would open another profile and is refused")
+}
 
 do {
     var shortcut = Shortcut(name: "Escapee", folder: "../Escaped", source: .own)

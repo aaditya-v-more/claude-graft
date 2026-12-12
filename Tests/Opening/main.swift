@@ -79,6 +79,9 @@ do {
     openProfile(first)
     check(until { pids(first.profileDir).count == 1 }, "the selected profile opens its own Claude while another pass holds the state lock")
 }
+// The first browser process appears before its window can take focus from a later one.
+check(until { pids(first.profileDir).first.map { NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 } == true },
+      "the first profile reaches the front before the second is requested")
 openProfile(second)
 check(until { pids(second.profileDir).count == 1 }, "the renamed second shortcut launches while the first is running")
 check(launches(second.profileDir) == 1, "the selected shortcut actually reaches its launcher")

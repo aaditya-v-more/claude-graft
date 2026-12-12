@@ -26,6 +26,24 @@ struct GraftConfig: Codable, Equatable {
     /// old bundle migrates the next time its launcher runs and no bundle has
     /// to be rewritten for it to happen.
     var sourceDir: String?
+
+    // A shortcut launched from the Dock reads its own copy, which can predate the editor's checks.
+    var validForShortcut: Bool {
+        func profile(_ path: String, canBeMain: Bool) -> URL? {
+            guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+            let url = URL(fileURLWithPath: path)
+            guard Graft.samePath(url.deletingLastPathComponent(), Graft.applicationSupport),
+                  !Graft.isSymlink(url),
+                  Graft.validateFolder(url.lastPathComponent) == nil
+                    || (canBeMain && Graft.isNamed(url.lastPathComponent, "Claude"))
+            else { return nil }
+            return url
+        }
+        guard let own = profile(profileDir, canBeMain: false) else { return false }
+        guard let sourceDir, !sourceDir.isEmpty else { return true }
+        guard let source = profile(sourceDir, canBeMain: true) else { return false }
+        return !Graft.samePath(own, source)
+    }
 }
 
 enum Graft {
@@ -60,7 +78,7 @@ enum Graft {
         if trimmed.contains("/") || trimmed.contains(":") {
             return L10n.text("The profile folder must be a single folder name, not a path.")
         }
-        if trimmed == "." || trimmed == ".." || trimmed.hasPrefix(".") {
+        if trimmed.hasPrefix(".") || folder.rangeOfCharacter(from: .controlCharacters) != nil {
             return L10n.format("“%@” is not a usable folder name.", trimmed)
         }
         // Ignoring case, because the disk does: `claude` is the same folder as
@@ -4171,6 +4189,10 @@ enum Graft {
 
     /// What a generated shortcut does when clicked.
     static func run(_ config: GraftConfig) {
+        guard config.validForShortcut else {
+            Diagnostics.note("launcher.invalid-profile", [:])
+            return
+        }
         Diagnostics.who = "launcher:" + URL(fileURLWithPath: config.profileDir).lastPathComponent
         let profile = URL(fileURLWithPath: config.profileDir)
         Diagnostics.note("launcher.run", [
@@ -4231,6 +4253,7 @@ enum Graft {
     static func apply(_ config: GraftConfig) {
         guard enterStateLock() else { return }
         defer { leaveStateLock() }
+        guard config.validForShortcut else { return }
         let profile = URL(fileURLWithPath: config.profileDir)
         try? fm.createDirectory(at: profile, withIntermediateDirectories: true)
         if let source = config.sourceDir, !source.isEmpty {

@@ -45,7 +45,7 @@ enum Installer {
     /// True only for a bundle this app built. Every destructive step checks it,
     /// so an unrelated application that happens to share a name is left alone.
     static func isGraftBundle(_ url: URL) -> Bool {
-        fm.fileExists(atPath: url.appending(path: "Contents/Resources/graft.json").path)
+        !Graft.isSymlink(url) && fm.fileExists(atPath: url.appending(path: "Contents/Resources/graft.json").path)
     }
 
     /// Where an already-installed shortcut might be sitting.
@@ -138,7 +138,7 @@ enum Installer {
 
     /// The profile a bundle's `graft.json` opens, or nil without a readable one.
     static func describedProfile(of bundle: URL) -> URL? {
-        guard bundle.pathExtension == "app",
+        guard bundle.pathExtension == "app", !Graft.isSymlink(bundle),
               let data = try? Data(contentsOf: bundle.appending(path: "Contents/Resources/graft.json")),
               let config = try? JSONDecoder().decode(GraftConfig.self, from: data)
         else { return nil }
@@ -267,6 +267,9 @@ enum Installer {
         }
         let config = GraftConfig(profileDir: shortcut.profileDir.path,
                                  sourceDir: sourceDir?.path)
+        guard config.validForShortcut else {
+            throw InstallError.badFolder(L10n.text("Choose a profile and source directly inside Application Support, without symbolic links."))
+        }
         guard Graft.enterStateLock() else { throw Graft.StateLockError.unavailable }
         defer { Graft.leaveStateLock() }
         guard Graft.readableMirrorState() != nil else { throw Graft.StateLockError.unreadableMirrors }
@@ -395,6 +398,7 @@ enum Installer {
         let file = bundle.appending(path: "Contents/Resources/graft.json")
         let wanted = GraftConfig(profileDir: shortcut.profileDir.path,
                                  sourceDir: sourceDir?.path)
+        guard wanted.validForShortcut else { return false }
         let current = (try? Data(contentsOf: file))
             .flatMap { try? JSONDecoder().decode(GraftConfig.self, from: $0) }
         guard current != wanted else { return false }
