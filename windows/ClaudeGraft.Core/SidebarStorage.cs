@@ -559,6 +559,56 @@ async function runProjects(request) {
     }
 }
 
+function currentPreferences(file) {
+    const info = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (!info) return null;
+    requireShape(info.isFile());
+    return fs.readFileSync(file, 'utf8');
+}
+
+// A later profile can fail after earlier ones committed. Undo only our writes,
+// since a Claude opened outside Graft does not wait for the launch lock.
+async function writePins(opened) {
+    const touched = [];
+    try {
+        for (const item of opened) {
+            if (currentPreferences(item.prefsPath) !== item.prefsText) throw Error('changed-during-sync');
+            touched.push(item);
+            await item.evaluate('write', item.next);
+            if (currentPreferences(item.prefsPath) !== item.prefsText) throw Error('changed-during-sync');
+            atomicWrite(item.prefsPath, preferencesText(item.prefsText, item.nextPrefs));
+            item.wrotePrefs = true;
+            await item.ses.flushStorageData();
+            const readBack = await item.evaluate('read', null);
+            requireShape(JSON.stringify(readBack) === JSON.stringify(item.next));
+        }
+    } catch (error) {
+        let complete = true;
+        for (const item of touched.reverse()) {
+            try {
+                const current = await item.evaluate('read', null);
+                // IndexedDB may have committed before a local storage write failed.
+                if ((current.pin !== item.raw.pin && current.pin !== item.next.pin)
+                    || Object.entries(current.local).some(([key, value]) =>
+                        value !== item.raw.local[key] && value !== item.next.local[key]))
+                    throw Error('rollback-conflict');
+                await item.evaluate('write', item.raw);
+                await item.ses.flushStorageData();
+            } catch { complete = false; }
+            if (!item.wrotePrefs) continue;
+            try {
+                const current = currentPreferences(item.prefsPath);
+                if (current === item.prefsText) continue;
+                if (current !== preferencesText(item.prefsText, item.nextPrefs)) throw Error('rollback-conflict');
+                if (item.prefsText !== null) atomicWrite(item.prefsPath, item.prefsText);
+                else fs.unlinkSync(item.prefsPath);
+            } catch { complete = false; }
+        }
+        if (!complete) throw Error('rollback-incomplete');
+        throw error;
+    }
+}
+
 async function run() {
     const {app, BrowserWindow, session, protocol} = require('electron');
     const arg = prefix => { const found = process.argv.find(a => a.startsWith(prefix)); return found ? found.slice(prefix.length) : null; };
@@ -631,22 +681,7 @@ async function run() {
             atomicJSON(request.backup, opened.map(item => ({profile: item.profile.path,
                 origin: item.origin, raw: item.raw,
                 preferences: item.prefs.preferences?.epitaxyPrefs ?? null})));
-            for (const item of opened) {
-                if ((fs.existsSync(item.prefsPath) ? fs.readFileSync(item.prefsPath, 'utf8') : null) !== item.prefsText)
-                    throw Error('changed-during-sync');
-                try {
-                    await item.evaluate('write', item.next);
-                    atomicJSON(item.prefsPath, item.nextPrefs);
-                    await item.ses.flushStorageData();
-                    const readBack = await item.evaluate('read', null);
-                    requireShape(JSON.stringify(readBack) === JSON.stringify(item.next));
-                } catch (error) {
-                    await item.evaluate('write', item.raw);
-                    if (item.prefsText !== null) atomicJSON(item.prefsPath, item.prefs);
-                    else if (fs.existsSync(item.prefsPath)) fs.unlinkSync(item.prefsPath);
-                    throw error;
-                }
-            }
+            await writePins(opened);
         }
         atomicJSON(request.output, {ok: true, profiles: opened.map(item => ({path: item.profile.path,
             ...item.state, ...(request.action === 'write' ? snapshot(item.next) : {})}))});
@@ -660,6 +695,6 @@ async function run() {
 }
 
 if (process.versions.electron) run().catch(() => { try { require('electron').app.exit(1); } catch {} });
-else module.exports = {projectsOperation};
+else module.exports = {writePins, projectsOperation};
 """;
 }

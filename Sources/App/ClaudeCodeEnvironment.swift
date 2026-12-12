@@ -163,7 +163,11 @@ enum ClaudeCodeEnvironment {
 
         var readings: [String: Reading] = [:]
         for (path, profile) in profiles {
-            guard let reading = read(profile.url, wanted: profile.wants, key: key) else { continue }
+            guard let reading = read(profile.url, wanted: profile.wants, key: key) else {
+                // The launcher still needs the old pair for removal, but must not put the lines back.
+                if !profile.wants { journal.profiles[path]?.wanted = false }
+                continue
+            }
             readings[path] = reading
             journal.profiles[path] = reading.entry
         }
@@ -184,9 +188,8 @@ enum ClaudeCodeEnvironment {
                     // them out. Graft read this very value and holds the key,
                     // so it puts the value without them in its place first.
                     let entry = reading.entry
-                    if reading.holding, reading.current != entry.plain, reading.current != entry.pooled,
-                       PoolEnvironment.field(in: profile.url) == reading.current.map(PoolEnvironment.Field.value) ?? .absent {
-                        let written = PoolEnvironment.write(entry.plain, into: profile.url)
+                    if reading.holding, let current = reading.current, current != entry.plain, current != entry.pooled {
+                        let written = PoolEnvironment.write(entry.plain, into: profile.url, replacing: .value(current))
                         Diagnostics.note("pool.environment partial lines removed",
                                          ["profile": profile.url.lastPathComponent, "ok": written])
                     }
@@ -232,8 +235,8 @@ enum ClaudeCodeEnvironment {
     /// may since have stopped, and the swap a launcher makes cannot reach it,
     /// since only `envVars` has finished values waiting in the journal.
     static func scopedCopies(_ profile: URL, key: Data) -> Bool {
-        guard let object = scopedObject(profile, key: key) else { return false }
-        return withoutLines(object).found
+        guard let scoped = scopedObject(profile, key: key) else { return false }
+        return withoutLines(scoped.object).found
     }
 
     /// Takes every copy of the exact lines out of the scoped values, so that
@@ -242,25 +245,27 @@ enum ClaudeCodeEnvironment {
     /// with the profile closed under the launch lock.
     @discardableResult
     static func removeScopedCopies(_ profile: URL, key: Data) -> Bool {
-        guard let object = scopedObject(profile, key: key) else { return false }
-        let (kept, found) = withoutLines(object)
+        guard let scoped = scopedObject(profile, key: key) else { return false }
+        let (kept, found) = withoutLines(scoped.object)
         guard found,
               let json = try? JSONSerialization.data(withJSONObject: kept,
                                                      options: [.sortedKeys, .withoutEscapingSlashes]),
               let sealed = ClaudeCredentials.seal(json, key: key)
         else { return false }
-        let written = PoolEnvironment.write(sealed, field: PoolEnvironment.scopedField, into: profile)
+        let written = PoolEnvironment.write(sealed, field: PoolEnvironment.scopedField, into: profile,
+                                            replacing: .value(scoped.original))
         Diagnostics.note("pool.environment scoped copies removed",
                          ["profile": profile.lastPathComponent, "ok": written])
         return written
     }
 
-    private static func scopedObject(_ profile: URL, key: Data) -> Any? {
+    private static func scopedObject(_ profile: URL, key: Data) -> (original: String, object: Any)? {
         guard let outer = PoolEnvironment.outer(in: profile),
               let scoped = outer[PoolEnvironment.scopedField] as? String,
-              let plain = ClaudeCredentials.unseal(scoped, key: key)
+              let plain = ClaudeCredentials.unseal(scoped, key: key),
+              let object = try? JSONSerialization.jsonObject(with: plain)
         else { return nil }
-        return try? JSONSerialization.jsonObject(with: plain)
+        return (scoped, object)
     }
 
     private static func withoutLines(_ object: Any) -> (kept: Any, found: Bool) {

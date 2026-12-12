@@ -1684,7 +1684,7 @@ final class UsagePoolController: ObservableObject {
             return .needsShaping
         }
         if otherBuild {
-            return FileManager.default.fileExists(atPath: PiHarness.addOnFile.path) ? .on : .waiting
+            return PiHarness.installedAddOn != nil ? .on : .waiting
         }
         guard let addOn, PiHarness.placeAddOn(from: addOn) != .failed else {
             // An older copy left in place would go on sharing while the page says it is not.

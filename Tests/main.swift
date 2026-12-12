@@ -7641,6 +7641,11 @@ do {
     check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
             && UsagePoolController.settleCommandLine(wanted: true, relayReady: true, reading: nil) == .unreadable,
           "nor one whose environment is not a block of names, which the page says it could not read")
+    let repeatedEnv = #"{"env":{"HTTPS_PROXY":"\#(proxy)"},"\u0065nv":{"KEEP":"mine"}}"#
+    lay(repeatedEnv)
+    check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
+            && CommandLineEnvironment.takeOut() == .refused && settingsText() == repeatedEnv,
+          "two environment blocks are ambiguous even when one name is escaped, so neither is changed")
 
     lay("{}\n")
     func settled(wanted: Bool, relayReady: Bool) -> UsagePoolController.CommandLineState {
@@ -7675,6 +7680,10 @@ do {
           "taking the lines out notes when, for any Claude Code that read them before then")
     check(!CommandLineEnvironment.stillPointing() && CommandLineEnvironment.takenOut() == nil,
           "and the note goes once nothing that old is running")
+    try! fm.removeItem(at: dotfiles)
+    check(CommandLineEnvironment.read() == nil && CommandLineEnvironment.putIn() == .refused
+            && Graft.isSymlink(settings) && !fm.fileExists(atPath: dotfiles.path),
+          "a settings link whose destination went missing is left for its owner to repair")
     try? fm.removeItem(at: settings)
     CommandLineEnvironment.settingsFileOverride = root.appending(path: "claude-settings.json")
     check(CommandLineEnvironment.quoted("a \"b\" \\ c\n\u{01}") == "\"a \\\"b\\\" \\\\ c\\n\\u0001\""
@@ -7821,7 +7830,7 @@ do {
     check((try? fm.contentsOfDirectory(atPath: PiHarness.addOnFile.deletingLastPathComponent().path))
             == [PiHarness.addOnName],
           "and nothing else is left in Pi's extensions folder")
-    let earlierAddOn = Data("// an earlier build's add-on\n".utf8)
+    let earlierAddOn = Data("// Claude Graft for Pi. An earlier build.\n".utf8)
     try! earlierAddOn.write(to: PiHarness.addOnFile)
     check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: true, addOn: addOn) == .on
             && (try? Data(contentsOf: PiHarness.addOnFile)) == earlierAddOn,
@@ -7840,6 +7849,24 @@ do {
     check(UsagePoolController.settlePi(wanted: false, relayReady: true, otherBuild: false, addOn: addOn) == .off
             && !fm.fileExists(atPath: PiHarness.addOnFile.path),
           "and once Pi draws on nobody, the add-on is taken out again")
+
+    let personalExtension = Data("// My own Pi extension\n".utf8)
+    try! personalExtension.write(to: PiHarness.addOnFile)
+    check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: false, addOn: addOn) == .unwritable
+            && UsagePoolController.settlePi(wanted: false, relayReady: true, otherBuild: false, addOn: addOn) == .off
+            && (try? Data(contentsOf: PiHarness.addOnFile)) == personalExtension,
+          "turning Pi sharing on and off leaves an unrelated extension with the same name alone")
+    try? fm.removeItem(at: PiHarness.addOnFile)
+    try! fm.createSymbolicLink(at: PiHarness.addOnFile, withDestinationURL: addOn)
+    check(PiHarness.placeAddOn(from: addOn) == .failed && !PiHarness.removeAddOn() && Graft.isSymlink(PiHarness.addOnFile),
+          "a link to an add-on is neither installed nor removed by Graft")
+    try? fm.removeItem(at: PiHarness.addOnFile)
+    try! fm.createDirectory(at: PiHarness.addOnFile, withIntermediateDirectories: true)
+    let nestedExtension = PiHarness.addOnFile.appending(path: "index.ts")
+    try! personalExtension.write(to: nestedExtension)
+    check(!PiHarness.removeAddOn() && (try? Data(contentsOf: nestedExtension)) == personalExtension,
+          "removing Pi's add-on never removes a folder or anything in it")
+    try? fm.removeItem(at: PiHarness.addOnFile)
 
     let piSettings = piFolder.appending(path: "settings.json")
     check(PiHarness.sessionsDirectory == piFolder.appending(path: "sessions"),
@@ -8200,12 +8227,25 @@ do {
     journal([edited: PoolEnvironment.Entry(wanted: true, plain: "P", pooled: "Q")])
     PoolEnvironment.settle(beforeOpening: edited) { true }
     check(field(edited) == "edited since", "an environment changed since Graft read it is left for Graft to read again")
+    let waitingForRelay = profile("waitingForRelay", ["envVars": "P"])
+    journal([waitingForRelay: PoolEnvironment.Entry(wanted: true, plain: "P", pooled: "Q")])
+    PoolEnvironment.settle(beforeOpening: waitingForRelay) {
+        try! Data(#"{"envVars":"newer"}"#.utf8).write(to: PoolEnvironment.file(in: waitingForRelay))
+        return true
+    }
+    check(field(waitingForRelay) == "newer", "a change made while the launcher waits for the relay survives its reply")
     let tornSwap = profile("tornSwap", ["envVars": "P"])
     fm.createFile(atPath: tornSwap.appending(path: PoolEnvironment.fileName + ".journal").path, contents: Data())
     journal([tornSwap: PoolEnvironment.Entry(wanted: true, plain: "P", pooled: "Q")])
     PoolEnvironment.settle(beforeOpening: tornSwap) { true }
     try? fm.removeItem(at: tornSwap.appending(path: PoolEnvironment.fileName + ".journal"))
     check(field(tornSwap) == "P", "and so is one Claude was part way through writing")
+    fm.createFile(atPath: PoolEnvironment.file(in: tornSwap).path + ".journal", contents: Data())
+    _ = ClaudeCodeEnvironment.settle(wanted: [:], key: key, relay: nil, relayReady: true, running: { _ in false })
+    try! fm.removeItem(atPath: PoolEnvironment.file(in: tornSwap).path + ".journal")
+    PoolEnvironment.settle(beforeOpening: tornSwap) { true }
+    check(field(tornSwap) == "P" && PoolEnvironment.readJournal().profiles[PoolEnvironment.key(for: tornSwap)]?.wanted == false,
+          "stopping sharing during Claude's own write keeps the recovery pair but cancels adding the lines")
 
     // What removing Graft runs, as `graft-launch --stop-sharing`, with no key.
     let leftClosed = profile("leftClosed", ["envVars": "Q"])
