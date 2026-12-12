@@ -1554,8 +1554,11 @@ MainActor.assumeIsolated {
         <p>Ship <strong>roles</strong>, <em>exports</em> and <code>a_b</code>. See <a href="https://example.com/x">the notes</a>.</p>
         <ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> next
           <ol><li>first</li><li>second</li></ol></li></ul>
-        <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td></tr></table>
-        <pre>let x = 1</pre>
+        <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td><td hidden>hidden cell</td></tr>
+          <tr class="gone"><td>hidden row</td></tr><tfoot hidden><tr><td>hidden footer</td></tr></tfoot></table>
+        <ul><li>Visible<ul hidden><li>hidden list</li></ul></li></ul>
+        <pre>let x = 1<span hidden>hidden pre</span></pre>
+        <p><code>visible<span hidden>hidden code</span></code></p>
         <p class="gone">hidden words</p>
         <button>Press</button>
         <div id="later"></div>
@@ -1609,7 +1612,7 @@ MainActor.assumeIsolated {
     let missing = expected.filter { !markdown.contains($0) }
     check(failed[.markdown] == nil && missing.isEmpty,
           "export: Markdown keeps headings, emphasis, links, checkboxes, nested lists, tables and code \(failed[.markdown] ?? "") missing \(missing) in \(markdown.debugDescription)")
-    check(!markdown.contains("hidden words") && !markdown.contains("Press") && !markdown.contains("getElementById"),
+    check(!markdown.contains("hidden") && !markdown.contains("Press") && !markdown.contains("getElementById"),
           "export: Markdown leaves out what is hidden, controls and scripts, as claude.ai's own does")
     let pdf = results[.pdf].flatMap { PDFDocument(data: $0) }
     check(failed[.pdf] == nil && pdf?.string?.contains("Quarterly plan") == true

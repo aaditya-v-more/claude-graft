@@ -148,7 +148,8 @@ public sealed class ProjectCenter
     public List<SearchHit> Results { get; private set; } = [];
     public Dictionary<Guid, State> SearchStates { get; } = new();
     public string? Searched { get; private set; }
-    public SearchFilters Filters { get; set; } = new();
+    private SearchFilters _filters = new();
+    public SearchFilters Filters { get => _filters; set => _filters = value.WithAvailableProjects(Projects); }
     public bool Searching => SearchStates.Values.Contains(State.Loading);
 
     private int _searchGeneration;
@@ -294,6 +295,9 @@ public sealed class ProjectCenter
         Changed?.Invoke();
     }
 
-    private void Merge() =>
+    private void Merge()
+    {
         Projects = ClaudeAPI.Merge(Accounts.Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
+        _filters = _filters.WithAvailableProjects(Projects);
+    }
 }

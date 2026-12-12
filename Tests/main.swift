@@ -9306,6 +9306,10 @@ do {
           "who can open an artifact is read from its permissions as claude.ai has it now")
     check(ArtifactAPI.page(from: Data("<html>".utf8), account: mine, org: org) == nil,
           "a challenge page in place of a list is not taken for an empty one")
+    let noRelation = Data(#"{"artifacts":[{"id":"a1"}]}"#.utf8)
+    check(ArtifactAPI.page(from: noRelation, account: mine, org: org, rel: "shared")?.artifacts.first?.isOwn == false
+            && ArtifactAPI.page(from: noRelation, account: mine, org: org, rel: "mine")?.artifacts.first?.isOwn == true,
+          "an artifact without a relation takes it from the list that answered")
 
     let owned = Artifact(id: "x", account: mine, org: org, title: "Plan", kind: "page", openURL: nil,
                          audience: "users", rel: "mine", sortTime: Date(timeIntervalSince1970: 10),
@@ -9382,10 +9386,17 @@ do {
             && center.contains("if closed { throw Failure.signedOut }")
             && center.range(of: #"guard account\(id\) != nil else \{\s*session\.close\(\)"#, options: .regularExpression) != nil,
           "a store is removed only once every page on it has let go, and nothing builds a new one on it meanwhile")
-    check(center.range(of: #"release\(\)\s*let done = self\.done\s*Task \{ done\(identity\) \}"#,
+    check(center.range(of: #"release\(\)\s*let done = self\.done\s*Task \{ done\(self, identity\) \}"#,
                        options: .regularExpression) != nil
             && center.range(of: #"if signIn\?\.account == id \{\s*signIn\?\.close\(\)"#, options: .regularExpression) != nil,
           "a sign-in window lets go of its pages before its sign-in is acted on, and signing out closes it")
+    check(center.contains("guard let self, self.signIn === window else { return }")
+            && center.contains("done(self, nil)") && center.contains("self.retire(account.id)"),
+          "a cancelled sign-in discards its new store and a late answer cannot replace a newer window")
+    check(center.contains("guard answer.status == 200 else { throw Failure.unreachable }")
+            && !ArtifactAPI.meansSignedOut(429, at: ArtifactAPI.accountPath)
+            && !ArtifactAPI.meansSignedOut(503, at: ArtifactAPI.accountPath),
+          "a temporary account page failure leaves the sign-in alone")
     check(!center.contains("try? await WKWebsiteDataStore.remove")
             && center.contains(#"Diagnostics.note("artifacts.store removal failed""#),
           "a store that will not be removed is written down and tried again, never dropped in silence")
@@ -9647,6 +9658,11 @@ do {
             && sessions?.sessions[1].inCloud == true && sessions?.sessions[1].isArchived == true
             && sessions?.sessions[1].repository == "https://github.com/a/claude-graft",
           "a session list is read with its cursor, where each ran, and its repository")
+    check(ClaudeAPI.codeSessions(from: Data(#"{"data":[{"id":"cse_here"},{}]}"#.utf8)) == nil
+            && ClaudeAPI.codeSessions(from: Data(#"{"data":[{"id":""}]}"#.utf8)) == nil
+            && ClaudeAPI.codeSessions(from: Data(#"{"data":[],"next_cursor":17}"#.utf8)) == nil
+            && ClaudeAPI.codeSessions(from: Data(#"{"data":[],"next_cursor":null}"#.utf8))?.sessions.isEmpty == true,
+          "an unreadable session or cursor cannot end a complete list and make a transcript look gone")
     let transcriptHere = URL(fileURLWithPath: "/tmp/here.jsonl")
     let listedAt = Date().addingTimeInterval(60)
     let local = [
@@ -9740,9 +9756,14 @@ do {
     filters = SearchFilters(status: .any, place: .goneFromClaude)
     check(all.filter { filters.admits($0, now: now) }.count == 1, "gone from claude.ai can be asked for alone")
     filters = SearchFilters(status: .any, project: .none)
+    check(filters.projectIsAvailable(in: []), "No Project stays available when there are no projects")
     check(all.filter { filters.admits($0, now: now) }.map(\.id) == ["c-1"],
           "no project means a chat outside every project, not a Code session")
     filters = SearchFilters(status: .any, project: .project("p-1"))
+    let options = listed?.projects ?? []
+    check(filters.projectIsAvailable(in: options) && !filters.projectIsAvailable(in: [])
+            && !SearchFilters(account: lent, project: .project("p-1")).projectIsAvailable(in: options),
+          "a project filter expires when an organization or account change takes it out of the menu")
     check(all.filter { filters.admits($0, now: now) }.map(\.id) == ["c-2"], "one project shows its chats")
     filters = SearchFilters(status: .any, starredOnly: true)
     check(all.filter { filters.admits($0, now: now) }.map(\.id) == ["c-2"], "starred only shows starred chats")

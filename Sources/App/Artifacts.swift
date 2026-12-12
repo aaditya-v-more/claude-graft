@@ -399,7 +399,7 @@ enum ArtifactAPI {
         return Identity(accountUuid: uuid, email: email, org: org, organizations: offered)
     }
 
-    static func page(from data: Data, account: UUID, org: String) -> (artifacts: [Artifact], next: String?)? {
+    static func page(from data: Data, account: UUID, org: String, rel: String = "shared") -> (artifacts: [Artifact], next: String?)? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["artifacts"] as? [[String: Any]] else { return nil }
         let artifacts = rows.compactMap { row -> Artifact? in
@@ -410,7 +410,7 @@ enum ArtifactAPI {
                             kind: row["kind"] as? String ?? "page",
                             openURL: (row["open_url"] as? String).flatMap(URL.init(string:)),
                             audience: row["audience"] as? String ?? "owner",
-                            rel: row["rel"] as? String ?? "mine",
+                            rel: row["rel"] as? String ?? rel,
                             sortTime: (row["sort_time"] as? String).flatMap(date)
                                 ?? (row["updated_at"] as? String).flatMap(date),
                             ownerAccount: row["owner_account"] as? String,

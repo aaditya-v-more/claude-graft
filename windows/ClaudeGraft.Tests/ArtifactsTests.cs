@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using ClaudeGraft.Core;
 using Xunit;
@@ -77,6 +78,20 @@ public class ArtifactAPITests
         Assert.True(ArtifactAPI.NeedsAccountCheck(403, ArtifactAPI.InvitePath("aadd31ed", Org)));
         Assert.False(ArtifactAPI.NeedsAccountCheck(403, ArtifactAPI.AccountPath));
         Assert.False(ArtifactAPI.NeedsAccountCheck(404, ArtifactAPI.InvitePath("aadd31ed", Org)));
+        Assert.False(ArtifactAPI.MeansSignedOut(429, ArtifactAPI.AccountPath));
+        Assert.False(ArtifactAPI.MeansSignedOut(503, ArtifactAPI.AccountPath));
+        Assert.Contains("if (status != 200) throw new WebFailure(Failure.Unreachable);", AppSource("ClaudeWebSession.cs"));
+    }
+
+    private static string AppSource(string file, [CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "ClaudeGraft", "Artifacts", file));
+
+    [Fact(DisplayName = "a closed sign-in window discards its new store and ignores an answer still in flight")]
+    public void CancelledSignIn()
+    {
+        var window = AppSource("ArtifactSignInWindow.cs");
+        Assert.Contains("if (window is not null && !_finished) _cancelled();", window);
+        Assert.Matches(@"await ClaudeWebSession\.Evaluate[\s\S]*if \(_web\?\.CoreWebView2 != core\) return;[\s\S]*_done\(identity\);", window);
     }
 
     [Fact(DisplayName = "a page of artifacts is read with its link and next token, and a challenge page is no list")]
@@ -99,6 +114,31 @@ public class ArtifactAPITests
         Assert.Equal(ArtifactAccess.AnyoneWithLink, artifacts[1].Access);
         Assert.False(artifacts[1].Renamable || artifacts[1].Duplicable);
         Assert.Null(ArtifactAPI.Page("<html>", mine, Org));
+        const string noRelation = """{"artifacts":[{"id":"a1"}]}""";
+        Assert.False(Assert.Single(ArtifactAPI.Page(noRelation, mine, Org, "shared")!.Value.Artifacts).IsOwn);
+        Assert.True(Assert.Single(ArtifactAPI.Page(noRelation, mine, Org, "mine")!.Value.Artifacts).IsOwn);
+    }
+
+    [Fact(DisplayName = "editing a group during a share cannot add a recipient or raise a role")]
+    public void ShareKeepsItsGroup()
+    {
+        var group = new ArtifactGroup { Id = Guid.NewGuid(), Emails = ["a@example.com"] };
+        var sending = group.Copy();
+        group.Emails.Add("b@example.com");
+        group.SetRoleForEveryone(ArtifactRole.Editor);
+        Assert.Equal("a@example.com", Assert.Single(sending.Emails));
+        Assert.Equal(ArtifactRole.Reader, sending.RoleOf("a@example.com"));
+        Assert.Matches(@"void Share\([\s\S]*group = group\.Copy\(\);[\s\S]*await PermissionsOf", AppSource("ArtifactCenter.cs"));
+    }
+
+    [Fact(DisplayName = "rows keep their actions only while the whole item and its account still match")]
+    public void RowsFollowAccount()
+    {
+        foreach (var page in new[] { "Artifacts", "Projects", "Search" })
+        {
+            var source = AppSource(Path.Combine("..", page + "Page.xaml.cs"));
+            Assert.Contains("_shown.SequenceEqual(rows)", source);
+        }
     }
 
     [Fact(DisplayName = "asking an artifact to be what it already is changes nothing, and the organization keeps its own entry")]
