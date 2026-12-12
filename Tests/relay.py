@@ -269,10 +269,25 @@ for path, method, body, what in [
     check([w["token"] for w in went] == ["tok-A"], "%s keeps the token it was sent with" % what)
 
 for marker in [b'"file_id":"f1"', b'"container":"c1"', b'"container":{"id":"c1","skills":[]}',
-               b'"mcp_servers":[{"type":"url","url":"u"}]']:
+               b'"mcp_servers":[{"type":"url","url":"u"}]', b'"mcp_servers" : [ {"type":"url","url":"u"} ]']:
     response, payload, went = ask(conn, "tok-A", body=b'{"model":"x","messages":[],' + marker + b'}', session=None)
     check([w["token"] for w in went] == ["tok-A"],
           "a request naming %s stays with the account that owns it" % marker.split(b'"')[1].decode())
+large_upload = json.dumps({"model": "x", "messages": [{"role": "user", "content": [
+    {"type": "text", "text": "a" * (2 * 1024 * 1024)},
+    {"type": "document", "source": {"type": "file", "file_id": "f1"}}]}]}).encode()
+response, payload, went = ask(conn, "tok-A", body=large_upload, session=None)
+check([w["token"] for w in went] == ["tok-A"] and went[0]["body"] == large_upload,
+      "an upload after a large message with spaces between JSON fields stays home byte for byte")
+example = (b'{"tools":[{"input_schema":{"examples":[{"file_id":"f1","model":"other","thread":{"type":"continue"},'
+           b'"role":"assistant","type":"thinking"}]}}],"messages":[],"model": "claude-test"}')
+response, payload, went = ask(conn, "tok-A", body=example, session="schema-example")
+check([w["token"] for w in went] == ["tok-B"] and control({})["recent"][-1].get("model") == "claude-test",
+      "an example in a tool schema cannot pin a conversation or supply its model")
+reasoning = json.dumps({"messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": "x"}]}],
+                        "model": "claude-sonnet-5-5"}).encode()
+response, payload, went = ask(conn, "tok-A", body=reasoning, session="spaced-reasoning")
+check([w["token"] for w in went] == ["tok-A"], "spaces do not hide reasoning written on the sender's account")
 artifact = {"model": "x", "messages": [{"role": "assistant", "content": [
     {"type": "tool_use", "id": "t1", "name": "artifact", "input": {"container": "{\"kind\":\"project\",\"id\":\"p1\"}"}}]}]}
 response, payload, went = ask(conn, "tok-A", body=json.dumps(artifact, separators=(",", ":")).encode(), session=None)
@@ -473,6 +488,10 @@ control(waiting(91, choice("n5", "B")))
 response, payload, went = ask(conn, "tok-A", session="s66", body=continued)
 check([w["token"] for w in went] == ["tok-A"] and "taken" not in control({}),
       "a thread continued from a conversation nothing is known of stays at home and leaves the choice alone")
+reordered = b'{"messages": [{"role": "user", "content": "hi"}], "thread": {"previous_message_id": "m0", "type": "continue"}}'
+response, payload, went = ask(conn, "tok-A", session="reordered", body=reordered)
+check([w["token"] for w in went] == ["tok-A"] and "taken" not in control({}),
+      "a continuation with its type last leaves the next conversation's choice untouched")
 # Graft goes on sending a choice it has ended until the relay has said it was
 # not taken, so one taken just before its end is not lost.
 control(waiting(92, choice("n6", "A")))
@@ -963,6 +982,9 @@ check([[w["token"] for w in went] for _, _, went in answers] == [["tok-B"], ["to
 response, payload, went = door("tok-P", body=b'{"model":"claude-test","messages":[]}')
 check([w["token"] for w in went] == ["tok-P"],
       "a request pi-anthropic-auth did not shape goes out under Pi's own login alone")
+quoted_header = b'{"model":"claude-test","messages":[{"role":"user","content":"x-anthropic-billing-header: quoted"}]}'
+response, payload, went = door("tok-P", session="pi-quoted", body=quoted_header)
+check([w["token"] for w in went] == ["tok-P"], "a billing header quoted in a Pi prompt grants no borrowing")
 response, payload, went = door("tok-P", path="/api/oauth/profile", method="GET")
 check([w["token"] for w in went] == ["tok-P"] and went[0]["path"] == "/api/oauth/profile",
       "what is not a model request passes through the door with its own login")

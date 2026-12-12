@@ -126,7 +126,7 @@ public static partial class SidebarSync
     private static string StatusFile => Path.Combine(Root, "sidebar-sync-status.json");
 
     private static readonly object ProcessLock = new();
-    private const string LaunchLockName = "ClaudeGraftSidebarLaunch";
+    internal const string LaunchLockName = "ClaudeGraftSidebarLaunch";
     private static bool _storageBlocked;
 
     /// Test seam: return merged snapshots for a read (changes null), or apply a
@@ -154,16 +154,15 @@ public static partial class SidebarSync
     /// observe closed profiles and open the same databases at once. The callback
     /// is told whether the lock was actually acquired, so a caller that must not
     /// act without it — the launcher — can decline rather than run unserialized.
-    private static T RunLocked<T>(Func<bool, T> work)
+    private static T RunLocked<T>(Func<bool, T> work, int wait = Timeout.Infinite)
     {
-        lock (ProcessLock)
+        if (!Monitor.TryEnter(ProcessLock, wait)) throw new StateBusyException();
+        try
         {
             using var mutex = new Mutex(false, LaunchLockName);
             var held = false;
-            // Blocks rather than timing out, so contention never yields an
-            // unserialized run. A dead holder's mutex is released by the OS and
-            // surfaces as abandoned, i.e. now ours.
-            try { held = mutex.WaitOne(); }
+            // A dead holder's mutex is released by the OS and surfaces as abandoned, i.e. now ours.
+            try { held = mutex.WaitOne(wait); }
             catch (AbandonedMutexException) { held = true; }
             catch { held = false; }
             _storageBlocked = !held;
@@ -174,7 +173,11 @@ public static partial class SidebarSync
                 if (held) { try { mutex.ReleaseMutex(); } catch { } }
             }
         }
+        finally { Monitor.Exit(ProcessLock); }
     }
+
+    internal static T WithAvailableLaunchLock<T>(Func<T> work) =>
+        RunLocked(held => held ? work() : throw new StateBusyException(), 0);
 
     public static T WithLaunchLock<T>(Func<T> work) => RunLocked(_ => work());
     public static void WithLaunchLock(Action work) => RunLocked(_ => { work(); return 0; });

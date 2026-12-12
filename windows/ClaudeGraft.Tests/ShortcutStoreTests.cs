@@ -24,6 +24,63 @@ public sealed class ShortcutStoreTests : IDisposable
     public void DerivesFolderFromName(string name, string expected) =>
         Assert.Equal(expected, Shortcut.FolderName(name));
 
+    [Theory(DisplayName = "a shortcut cannot be saved under a path or reserved Windows name")]
+    [InlineData(@"..\Other")]
+    [InlineData(@"C:\Other")]
+    [InlineData("sub/name")]
+    [InlineData("NUL.txt")]
+    [InlineData("Claude.")]
+    [InlineData("cLaUdE")]
+    [InlineData("Claude Graft")]
+    public void InvalidLinkName(string name)
+    {
+        var store = new ShortcutStore();
+        Assert.NotNull(store.Conflict(Shortcut.New(name, folder: "Claude-Work"), null));
+    }
+
+    [Fact(DisplayName = "a shortcut passes a folder with spaces as one argument and recognises only its own links")]
+    public void LinkFolder()
+    {
+        var shortcut = Shortcut.New("Design", folder: "Work Account");
+        Assert.Equal("\"Work Account\"", shortcut.LinkArguments());
+        Assert.True(shortcut.MatchesLink(shortcut.LinkArguments()));
+        Assert.True(shortcut.MatchesLink("work account"));
+        Assert.False(shortcut.MatchesLink("Work"));
+        Assert.False(shortcut.MatchesLink("\"Work Account 2\""));
+        Assert.NotNull(Graft.ValidateFolder(ChimeHook.Flag));
+        Assert.NotNull(Graft.ValidateFolder("--stop-sharing"));
+    }
+
+    [Theory(DisplayName = "quoted and legacy commands keep every space in the profile folder")]
+    [InlineData("Work Account")]
+    [InlineData("Work  Account")]
+    [InlineData("Work   Team  Account")]
+    public void LinkSpacing(string folder)
+    {
+        var shortcut = Shortcut.New("Design", folder);
+        var legacy = folder.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var exe in new[] { "GraftLaunch.exe", "\"C:\\Program Files\\GraftLaunch.exe\"" })
+        {
+            var quoted = $"{exe} {shortcut.LinkArguments()}";
+            var unquoted = $"{exe} {folder}";
+            Assert.Equal(folder, Shortcut.LinkFolder([folder], quoted));
+            Assert.Equal(folder, Shortcut.LinkFolder(legacy, unquoted));
+            if (!OperatingSystem.IsWindows()) continue;
+            Assert.Equal(folder, Shortcut.LinkFolder(WindowsCommandLine.Parse(quoted)[1..], quoted));
+            Assert.Equal(folder, Shortcut.LinkFolder(WindowsCommandLine.Parse(unquoted)[1..], unquoted));
+        }
+        Assert.Null(Shortcut.LinkFolder(legacy, "GraftLaunch.exe Different Account"));
+    }
+
+    [Fact(DisplayName = "the desktop name is checked before a folder move or a change to the list")]
+    public void CheckBeforeMove()
+    {
+        var page = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Here())!, "..", "ClaudeGraft", "MainPage.xaml.cs"));
+        var check = page.IndexOf("Installer.CheckInstall(shortcut, previousLink)", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < page.IndexOf("Graft.MoveProfileFolder(", StringComparison.Ordinal));
+        Assert.True(check < page.IndexOf("App.Store.Add(shortcut)", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "the store round-trips through its json file")]
     public void RoundTrips()
     {
@@ -34,6 +91,32 @@ public sealed class ShortcutStoreTests : IDisposable
         Assert.Single(reloaded.Shortcuts);
         Assert.Equal("Work", reloaded.Shortcuts[0].Name);
         Assert.Equal(SourceKind.Own, reloaded.Shortcuts[0].Source.Kind);
+    }
+
+    [Fact(DisplayName = "an old chat prompt, editor and installation cannot undo an Auto-start opt-out")]
+    public void IndependentEdits()
+    {
+        var store = new ShortcutStore();
+        var row = Shortcut.New("Work", source: ShortcutSource.Own);
+        row.KeepWarm = true;
+        store.Add(row);
+        var draft = row.Copy();
+        draft.Name = "Studio";
+        store.SetKeepWarm(row.Id, false);
+        Assert.True(row.KeepWarm);
+        store.StopAskingChats(row.Id, "account");
+        Assert.False(new ShortcutStore().Get(row.Id)!.KeepWarm);
+        store.UpdateProfile(draft);
+        store.RecordInstallation(draft);
+        var saved = new ShortcutStore().Get(row.Id)!;
+        Assert.False(saved.KeepWarm);
+        Assert.Equal("account", saved.StopAskingChatsFor);
+        Assert.Equal("Studio", saved.InstalledName);
+
+        store.Delete(row.Id);
+        Assert.Throws<UnreadableStateException>(() => store.SetKeepWarm(row.Id, true));
+        Assert.Throws<UnreadableStateException>(() => store.StopAskingChats(row.Id, "other"));
+        Assert.Empty(new ShortcutStore().Shortcuts);
     }
 
     [Fact(DisplayName = "a source that would loop back is not offered")]
@@ -93,10 +176,67 @@ public sealed class ShortcutStoreTests : IDisposable
         var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(invalid.Id));
         store.Add(invalid);
         store.Add(borrower);
+        var path = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var bytes = File.ReadAllBytes(path);
         Assert.Throws<ProfileException>(() => store.Delete(invalid.Id, deletingProfile: true));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        Assert.Equal(invalid.Id, store.Get(borrower.Id)!.Source.ShortcutId);
         var reloaded = new ShortcutStore();
         Assert.NotNull(reloaded.Get(invalid.Id));
         Assert.Equal(invalid.Id, reloaded.Get(borrower.Id)!.Source.ShortcutId);
+    }
+
+    [Fact(DisplayName = "a locked list keeps the profile, its borrowers and the last saved choices until a retry succeeds")]
+    public void LockedList()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var store = new ShortcutStore();
+        var source = Shortcut.New("Source", source: ShortcutSource.Own);
+        var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(source.Id));
+        var edited = source.Copy();
+        edited.KeepWarm = true;
+        store.Add(source);
+        store.Add(borrower);
+        Directory.CreateDirectory(source.ProfileDir);
+        var marker = Path.Combine(source.ProfileDir, "keep");
+        File.WriteAllText(marker, "intact");
+        var path = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var bytes = File.ReadAllBytes(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            static void Refused(Action change) =>
+                Assert.True(Record.Exception(change) is IOException or UnauthorizedAccessException);
+            Refused(() => store.Add(Shortcut.New("Other")));
+            Refused(() => store.Update(edited));
+            Refused(() => store.Delete(source.Id, deletingProfile: true));
+        }
+        Assert.Equal(2, store.Shortcuts.Count);
+        Assert.False(store.Get(source.Id)!.KeepWarm);
+        Assert.Equal(source.Id, store.Get(borrower.Id)!.Source.ShortcutId);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal("intact", File.ReadAllText(marker));
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        store.Update(edited);
+        Assert.True(new ShortcutStore().Get(source.Id)!.KeepWarm);
+        Assert.Null(store.Delete(source.Id, deletingProfile: true));
+        Assert.False(Directory.Exists(source.ProfileDir));
+        Assert.Equal(SourceKind.Own, new ShortcutStore().Get(borrower.Id)!.Source.Kind);
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+    }
+
+    [Fact(DisplayName = "a stale confirmation cannot delete a folder that another shortcut has since adopted")]
+    public void ChangedList()
+    {
+        var store = new ShortcutStore();
+        var source = Shortcut.New("Source");
+        store.Add(source);
+        Directory.CreateDirectory(source.ProfileDir);
+        var other = Shortcut.New("Other", source.Folder);
+        new ShortcutStore().Add(other);
+        Assert.Throws<UnreadableStateException>(() => store.Delete(source.Id, deletingProfile: true));
+        Assert.True(Directory.Exists(source.ProfileDir));
+        Assert.NotNull(new ShortcutStore().Get(other.Id));
     }
 
     [Fact(DisplayName = "unique names start numbering at two")]
@@ -164,6 +304,22 @@ public sealed class ShortcutStoreTests : IDisposable
         var renamed = stale.Copy();
         renamed.Name = "Stale renamed";
         Assert.Null(store.Conflict(renamed, stale));
+        renamed.Folder = "Fresh";
+        Assert.NotNull(store.Conflict(renamed, stale));
+    }
+
+    [Fact(DisplayName = "two shortcuts claiming the same identity cannot replace the list on disk")]
+    public void AmbiguousShortcut()
+    {
+        var shortcut = Shortcut.New("Work");
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        var file = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var text = System.Text.Json.JsonSerializer.Serialize(new[] { shortcut, shortcut });
+        File.WriteAllText(file, text);
+        var store = new ShortcutStore();
+        Assert.NotNull(store.LoadError);
+        Assert.Throws<UnreadableStateException>(() => store.Save());
+        Assert.Equal(text, File.ReadAllText(file));
     }
 
     [Fact(DisplayName = "removing an open Claude together with its chats and login is refused before anything goes, while removing it alone is not")]

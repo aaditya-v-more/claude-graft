@@ -35,6 +35,8 @@ public sealed class Shortcut
     [JsonPropertyName("iconPreset")] public string IconPreset { get; set; } = Core.IconPreset.Original;
     /// Name the bundle was last installed under, so a rename can clean up.
     [JsonPropertyName("installedName")] public string? InstalledName { get; set; }
+    // A folder move can commit before Windows lets the desktop link be rewritten.
+    [JsonPropertyName("installedFolder")] public string? InstalledFolder { get; set; }
 
     /// Whether the app opens this account's five-hour window on its own when it
     /// finds it closed — the one thing it does off nobody's press. Off unless the
@@ -48,6 +50,42 @@ public sealed class Shortcut
     [JsonPropertyName("stopAskingChatsFor")] public string? StopAskingChatsFor { get; set; }
 
     [JsonIgnore] public string ProfileDir => GraftPaths.Profile(Folder);
+
+    public static string? ValidateName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return L10n.Text("The Claude needs a name.");
+        if (name.Trim().Equals("Claude", StringComparison.OrdinalIgnoreCase)
+            || name.Trim().Equals("Claude Graft", StringComparison.OrdinalIgnoreCase))
+            return L10n.Format("“{0}” is the name of Claude itself. Pick another.", name);
+        return Graft.ValidateWindowsName(name.Trim());
+    }
+
+    // WScript stores a command line. A folder containing spaces must reach the launcher whole.
+    public string LinkArguments() => Folder.Contains(' ') ? $"\"{Folder}\"" : Folder;
+
+    public static string? LinkFolder(string[] arguments, string commandLine)
+    {
+        if (arguments.Length == 0) return null;
+        if (arguments.Length == 1) return arguments[0].Trim();
+
+        // Older links did not quote the folder. Only the original command preserves repeated spaces.
+        var command = commandLine.Trim();
+        var end = command.StartsWith('"') ? command.IndexOf('"', 1) + 1 : command.IndexOfAny([' ', '\t']);
+        if (end <= 0) return null;
+        var folder = command[end..].Trim();
+        return folder.Split(' ', StringSplitOptions.RemoveEmptyEntries).SequenceEqual(arguments) ? folder : null;
+    }
+
+    public bool MatchesLink(string arguments)
+    {
+        var value = arguments.Trim();
+        return value.Equals(Folder, StringComparison.OrdinalIgnoreCase)
+            || value.Equals($"\"{Folder}\"", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool OwnsNamedLink(string arguments, Shortcut? previous) =>
+        MatchesLink(arguments) || (previous is not null && previous.Id == Id
+            && Name.Equals(previous.Name, StringComparison.OrdinalIgnoreCase) && previous.MatchesLink(arguments));
 
     /// Everything, so an edit that is cancelled or saved loses nothing it did
     /// not show.

@@ -8,7 +8,7 @@ public sealed class PoolState
 {
     /// Member null is a request from nobody in the pool; token null is the
     /// token the request arrived with.
-    public sealed record Attempt(string? Member, string? Token, string? Allowance = null);
+    public sealed record Attempt(string? Member, string? Token, string? Allowance = null, bool LastResort = false);
 
     private sealed class Runtime
     {
@@ -236,7 +236,9 @@ public sealed class PoolState
             // The last word is always the sender's own: whatever the lenders
             // said is about a login Claude Code never sent.
             if (ids[^1] != own) ids.Add(own);
-            return ids.Select(id => new Attempt(id, id == own ? null : candidates.First(c => c.Id == id).Token, AccountKey(id))).ToList();
+            var full = !accounts.Any(a => a.Id == own && a.Usable && PoolPolicy.HasRoom(a.Limits, now, family));
+            return ids.Select(id => new Attempt(id, id == own ? null : candidates.First(c => c.Id == id).Token,
+                AccountKey(id), LastResort: id == own && full)).ToList();
         }
     }
 

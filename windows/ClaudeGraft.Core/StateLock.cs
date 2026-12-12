@@ -23,16 +23,18 @@ public static class StateLock
     [ThreadStatic] private static int _depth;
     [ThreadStatic] private static Mutex? _held;
 
-    public static T Run<T>(Func<T> work)
+    public static T Run<T>(Func<T> work) => Run(work, Patience);
+
+    internal static T Run<T>(Func<T> work, TimeSpan patience)
     {
-        Enter();
+        Enter(patience);
         try { return work(); }
         finally { Leave(); }
     }
 
     public static void Run(Action work) => Run(() => { work(); return 0; });
 
-    private static void Enter()
+    private static void Enter(TimeSpan patience)
     {
         if (_depth == 0 && Staging.StateFailure is { } staged) throw staged();
         if (_depth++ > 0) return;
@@ -42,7 +44,7 @@ public static class StateLock
             Path.GetFullPath(GraftPaths.OwnData).ToUpperInvariant())))[..32];
         var mutex = new Mutex(false, @"Local\ClaudeGraft-state-" + key);
         bool owned;
-        try { owned = mutex.WaitOne(Patience); }
+        try { owned = mutex.WaitOne(patience); }
         catch (AbandonedMutexException) { owned = true; }
         if (owned) { _held = mutex; return; }
         _depth--;

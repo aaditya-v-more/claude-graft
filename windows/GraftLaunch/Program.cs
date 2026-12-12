@@ -33,13 +33,13 @@ if (args.Length == 1 && args[0] == "--stop-sharing")
     return 0;
 }
 
-if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0]))
+var folder = Shortcut.LinkFolder(args, WindowsCommandLine.Original);
+if (string.IsNullOrWhiteSpace(folder))
 {
     Diagnostics.Note("launcher.noArgs", null);
     return 1;
 }
 
-var folder = args[0].Trim();
 Diagnostics.Note("launcher.run", new Dictionary<string, object?> { ["folder"] = folder });
 try
 {

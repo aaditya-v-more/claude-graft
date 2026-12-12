@@ -84,8 +84,9 @@ public static partial class Graft
         for (var i = 0; i <= keys.Count; i++)
         {
             var round = 0;
+            // A missing lender may have left its only copies with a borrower awaiting handover.
             foreach (var key in keys)
-                if (PairFolders(key) is (string one, string other))
+                if (PairFolders(key) is (string one, string other) && Directory.Exists(other))
                     round += MirrorChatFolders(one, other);
             moved += round;
             if (round == 0) break;
@@ -133,7 +134,13 @@ public static partial class Graft
 
         var state = LoadMirrorState();
         var key = PairKey(one, other);
-        var baseline = state.Pairs.TryGetValue(key, out var b) ? new Dictionary<string, string>(b) : new();
+        if (!state.Pairs.TryGetValue(key, out var previous))
+        {
+            // A later switch needs to know where even the very first borrowed copy came from.
+            state.Pairs[key] = previous = new();
+            if (!SaveMirrorState(state)) return 0;
+        }
+        var baseline = new Dictionary<string, string>(previous);
         var recordsAsLoaded = LoadRecordBaselines(key);
         var records = new Dictionary<string, RecordBaseline>(recordsAsLoaded);
         var moved = 0;
@@ -350,10 +357,10 @@ public static partial class Graft
             .ToDictionary(kv => kv.Key, kv => kv.Value);
         // The file holds every pair, and a pass that moved nothing rewrote all
         // of it, once for each pair, every time Graft squared up.
-        if (b is null || !SameDigests(kept, b))
+        if (!SameDigests(kept, previous))
         {
             state.Pairs[key] = kept;
-            SaveMirrorState(state);
+            if (!SaveMirrorState(state)) return moved;
         }
         if (!SameBaselines(records, recordsAsLoaded)) SaveRecordBaselines(records, key);
         return moved;

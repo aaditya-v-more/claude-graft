@@ -167,10 +167,7 @@ public sealed partial class FlyoutView
             var name = profile?.Name ?? saved.First(a => a.Id == key).Title(saved);
             var usage = profile is null ? null : UsageMonitor.Peek(profile.ProfileDir)?.Usage;
             var limits = App.SharingResult?.Status?.Members.FirstOrDefault(m => m.Id == key)?.Limits;
-            var figures = usage is not null
-                ? usage.FiveHour is int five ? L10n.Format("5h {0}% · Week {1}%", five, usage.Week) : L10n.Format("Week {0}%", usage.Week)
-                : limits is not null ? L10n.Format("5h {0}% · Week {1}%", Math.Round(limits.FiveHour * 100), Math.Round(limits.Week * 100))
-                : L10n.Text("No usage reported yet");
+            var figures = UsageStatus.LenderFigures(usage, limits, DateTimeOffset.UtcNow);
             return new(name, MainPage.PresetIcon(MainPage.PresetOf(key, saved)), figures);
         }
     }

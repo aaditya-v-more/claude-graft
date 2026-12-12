@@ -19,7 +19,7 @@ public sealed partial class SearchPage : Page
         "Searches every account signed in under Artifacts, with the same sign-in: each account's chats as claude.ai's own search box finds them, and its Code sessions by title and folder.\n\nA Code session is placed by its transcript on this PC: run here, on another computer, in the cloud, or gone from claude.ai when a transcript here belongs to a session claude.ai no longer lists. Gone is only said once the account's whole session list has been read.\n\nclaude.ai is asked only when you press Return or Search. The filters narrow what came back and ask nothing.");
 
     private readonly ProjectCenter _center = ProjectCenter.Shared;
-    private string _shownSignature = "";
+    private List<(SearchHit Hit, string Account, string? Project)> _shown = [];
 
     public SearchPage()
     {
@@ -87,9 +87,9 @@ public sealed partial class SearchPage : Page
             : L10n.Text("Nothing matches");
         HitList.Visibility = shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var signature = string.Join("\n", shown.Select(h => $"{h.Id}|{h.Account}|{accounts.NameOf(h.Account)}|{_center.ProjectName(h.Project, h.Account)}"));
-        if (signature == _shownSignature) return;
-        _shownSignature = signature;
+        var rows = shown.Select(h => (h, accounts.NameOf(h.Account), _center.ProjectName(h.Project, h.Account))).ToList();
+        if (_shown.SequenceEqual(rows)) return;
+        _shown = rows;
         HitList.Items.Clear();
         foreach (var hit in shown) HitList.Items.Add(Row(hit));
     }
@@ -124,7 +124,7 @@ public sealed partial class SearchPage : Page
             filters.Age, v => filters with { Age = v }));
         menu.Items.Add(Choices(L10n.Text("Account"), [(L10n.Text("Every Account"), (Guid?)null), .. _center.Accounts.Accounts.Select(a => (_center.Accounts.NameOf(a.Id), (Guid?)a.Id))],
             filters.Account, v => filters with { Account = v }));
-        menu.Items.Add(Choices(L10n.Text("Project"), [(L10n.Text("Any Project"), (string?)null), (L10n.Text("No Project"), ""), .. _center.Projects.Where(p => !p.IsBeta).Select(p => (p.Name, (string?)p.Id))],
+        menu.Items.Add(Choices(L10n.Text("Project"), [(L10n.Text("Any Project"), (string?)null), (L10n.Text("No Project"), ""), .. _center.Projects.Where(filters.Offers).Select(p => (p.Name, (string?)p.Id))],
             filters.Project, v => filters with { Project = v }));
         var starred = new ToggleMenuFlyoutItem { Text = L10n.Text("Starred Only"), IsChecked = filters.StarredOnly };
         starred.Click += (_, _) => Set(filters with { StarredOnly = starred.IsChecked });

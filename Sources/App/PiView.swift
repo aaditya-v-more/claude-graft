@@ -78,7 +78,7 @@ struct PiView: View {
             }
 
             // Without pi-anthropic-auth a pass takes the add-on out, so there is nothing to put back.
-            if shaped, !pool.lenders(of: UsagePoolController.piKey).isEmpty { addOn }
+            if shaped, pool.canReinstallPiAddOn { addOn }
         }
         .formStyle(.grouped)
         .navigationSubtitle("Pi")

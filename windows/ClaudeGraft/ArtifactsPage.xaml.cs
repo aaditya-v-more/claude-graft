@@ -16,7 +16,8 @@ public sealed partial class ArtifactsPage : Page
     public static string SignInHintText => L10n.Text("Use Continue with email and the code claude.ai sends you");
 
     private readonly ArtifactCenter _center = ArtifactCenter.Shared;
-    private string _shownSignature = "";
+    private List<(Artifact Artifact, string Account)> _shown = [];
+    private string _menuSignature = "";
 
     public ArtifactsPage()
     {
@@ -79,11 +80,12 @@ public sealed partial class ArtifactsPage : Page
 
         // Rebuilt only when what it shows has changed: a rebuild closes any menu
         // open on a row, and a load raises Changed several times over.
-        var signature = string.Join("\n", shown.Select(a =>
-            $"{a.Id}|{a.Title}|{a.Audience}|{_center.NameOf(a.Account)}|{a.Duplicable}|{a.DuplicateAvailable}"))
-            + "\n" + string.Join(",", _center.Busy.Order()) + "\n" + string.Join(",", _center.Groups.Select(g => $"{g.Name}{g.Emails.Count}{g.CommonRole}"));
-        if (signature == _shownSignature) return;
-        _shownSignature = signature;
+        var rows = shown.Select(a => (a, _center.NameOf(a.Account))).ToList();
+        var menus = string.Join(",", _center.Busy.Order()) + "\n"
+            + string.Join(",", _center.Groups.Select(g => $"{g.Id}|{g.Name}|{g.Emails.Count}|{g.CommonRole}"));
+        if (_shown.SequenceEqual(rows) && menus == _menuSignature) return;
+        _shown = rows;
+        _menuSignature = menus;
         ArtifactList.Items.Clear();
         foreach (var artifact in shown) ArtifactList.Items.Add(new ArtifactRow(_center, artifact, XamlRoot).Element);
     }

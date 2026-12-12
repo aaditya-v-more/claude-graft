@@ -254,9 +254,10 @@ if git clone -q "$TAP_REPO" "$TAP" 2>/dev/null; then
     TAP_READY="yes"
     echo "cask updated to $VERSION in $TAP (was $WAS)"
 else
-    echo "could not reach the tap; the cask must be updated by hand:" >&2
+    echo "could not reach the tap. Retry when it is available. docs/appcast.xml is unchanged." >&2
     echo "  version \"$VERSION\"  sha256 \"$DMG_SHA\"" >&2
 fi
+[ "$TAP_READY" = "yes" ] || exit 1
 
 # Last, so a run that stopped anywhere above leaves the live feed as it was.
 # It goes live only when docs/ is pushed, which waits for the checks below. The

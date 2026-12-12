@@ -153,4 +153,65 @@ check('project rollback removes a key that did not exist rather than storing the
     assert.equal(values.get('unrelated'), 'keep');
     assert.equal(values.has('missing'), false);
 });
-console.log(`${checks}/${checks} sidebar storage checks passed`);
+async function checkPinRollback(helper, platform) {
+    const os = require('node:os'), path = require('node:path');
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'graft-pin-sync-'));
+    const original = '{\n\t"keep": 1,\n\t"keep": 2\n}\n';
+    const edit = '{"keep":"edited during sync"}';
+    const profile = (name, text) => {
+        const prefsPath = path.join(folder, name);
+        if (text !== null) fs.writeFileSync(prefsPath, text);
+        return {prefsPath, prefsText: text, prefsMode: 0o600, nextPrefs: prefs,
+            raw, next: changed, current: raw, ses: {flushStorageData() {}},
+            async evaluate(action, value) {
+                if (action === 'write') this.current = value;
+                return this.current;
+            }};
+    };
+    try {
+        const first = profile('first', original), last = profile('last', null);
+        let fail = true;
+        last.ses.flushStorageData = () => {
+            if (fail) { fail = false; throw Error('save-failed'); }
+        };
+        await assert.rejects(helper.writePins([first, last]), /save-failed/);
+        check(platform + ' rolls back every profile after a later write fails', () => {
+            assert.deepEqual(first.current, raw);
+            assert.deepEqual(last.current, raw);
+            assert.equal(fs.readFileSync(first.prefsPath, 'utf8'), original);
+            assert.equal(fs.existsSync(last.prefsPath), false);
+        });
+        const edited = profile('edited', original);
+        edited.evaluate = async function(action, value) {
+            if (action === 'write') this.current = value;
+            if (value === changed) fs.writeFileSync(this.prefsPath, edit);
+            return this.current;
+        };
+        await assert.rejects(helper.writePins([edited]), /changed-during-sync/);
+        check(platform + ' keeps a settings edit made during the browser write', () => {
+            assert.deepEqual(edited.current, raw);
+            assert.equal(fs.readFileSync(edited.prefsPath, 'utf8'), edit);
+        });
+        const concurrent = profile('concurrent', original);
+        concurrent.ses.flushStorageData = () => {
+            if (concurrent.current === changed) {
+                fs.writeFileSync(concurrent.prefsPath, edit);
+                throw Error('save-failed');
+            }
+        };
+        await assert.rejects(helper.writePins([concurrent]), /rollback-incomplete/);
+        check(platform + ' leaves a later settings edit intact during rollback', () => {
+            assert.deepEqual(concurrent.current, raw);
+            assert.equal(fs.readFileSync(concurrent.prefsPath, 'utf8'), edit);
+        });
+    } finally { fs.rmSync(folder, {recursive: true, force: true}); }
+}
+
+(async () => {
+    await checkPinRollback(api, 'Mac');
+    const windows = fs.readFileSync('windows/ClaudeGraft.Core/SidebarStorage.cs', 'utf8').replace(/\r\n/g, '\n');
+    const winContext = {require, module: {exports: {}}, process: {versions: {}}, structuredClone, Date};
+    vm.runInNewContext(windows.split('public const string Script = """\n')[1].split('\n""";')[0], winContext);
+    await checkPinRollback(winContext.module.exports, 'Windows');
+    console.log(`${checks}/${checks} sidebar storage checks passed`);
+})().catch(error => { console.error(error); process.exitCode = 1; });

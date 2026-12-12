@@ -660,8 +660,8 @@ public sealed partial class FlyoutView : UserControl
 
     private void Assign(string session, string? to)
     {
-        try { SharedChats.Assign(UsageSharing.Load(), session, to, DateTimeOffset.UtcNow).Save(); }
-        catch (IOException) { return; }
+        try { SharedChats.Assign(UsageSharing.Read(), session, to, DateTimeOffset.UtcNow).Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return; }
         ShowChats();
         App.Instance.SyncSharingSoon();
     }

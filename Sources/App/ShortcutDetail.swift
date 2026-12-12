@@ -560,24 +560,26 @@ struct ShortcutDetail: View {
         target.name = shortcut.name.trimmingCharacters(in: .whitespaces)
         target.folder = (folderDraft ?? shortcut.folder).trimmingCharacters(in: .whitespaces)
         let previous = shortcut
+        let store = self.store
         let sourceDir = store.sourceDir(for: target)
         let list = store.shortcuts
         installing = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try Installer.install(target, sourceDir: sourceDir, replacing: previous, among: list)
+                try Installer.install(target, sourceDir: sourceDir, replacing: previous, among: list) { publish in
+                    try DispatchQueue.main.sync {
+                        try store.recordInstallation(target, among: list, publish: publish)
+                    }
+                }
             }
             DispatchQueue.main.async {
                 installing = false
                 switch result {
                 case .success(let bundle):
-                    guard let index = store.shortcuts.firstIndex(where: { $0.id == target.id }) else { return }
-                    store.shortcuts[index].name = target.name
-                    store.shortcuts[index].folder = target.folder
-                    store.shortcuts[index].installedName = target.name
+                    guard let installed = store.shortcut(target.id) else { return }
                     folderDraft = nil
                     installedAt = bundle
-                    refresh(store.shortcuts[index])
+                    refresh(installed)
                 case .failure(let failure):
                     errorTitle = L10n.text("Could not create the shortcut")
                     error = failure.localizedDescription

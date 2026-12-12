@@ -19,9 +19,10 @@ public sealed class ArtifactCenter
     public List<Artifact> Artifacts { get; private set; } = [];
     public List<ArtifactGroup> Groups { get; private set; } = [];
     public string? Status { get; private set; }
+    public string? SignInProblem { get; private set; }
     /// The last sign-in to finish, from whichever pane, so every pane can ask
     /// for that account at once.
-    public (Guid Account, DateTimeOffset At)? LastSignIn { get; private set; }
+    public (Guid Account, DateTimeOffset At, Guid? Previous)? LastSignIn { get; private set; }
 
     private readonly Dictionary<Guid, AccountState> _states = new();
     private readonly Dictionary<Guid, ClaudeWebSession> _sessions = new();
@@ -67,7 +68,7 @@ public sealed class ArtifactCenter
     {
         foreach (var id in ClaudeWebSession.StoreIdentifiers())
         {
-            if (Account(id) is not null || _sessions.ContainsKey(id) || _signIn?.Account == id) continue;
+            if (Account(id) is not null || _sessions.ContainsKey(id) || _signIn?.Store == id) continue;
             Diagnostics.Note("artifacts.store stray", new Dictionary<string, object?> { ["store"] = id.ToString()[..8] });
             await ClaudeWebSession.Forget(id);
         }
@@ -80,10 +81,8 @@ public sealed class ArtifactCenter
         return moved is not null;
     }
 
-    private void SaveAccounts()
-    {
-        if (_mayWriteAccounts) ArtifactFiles.Save(Accounts, ArtifactFiles.Accounts);
-    }
+    private bool SaveAccounts(List<ArtifactAccount>? list = null) =>
+        _mayWriteAccounts && ArtifactFiles.Save(list ?? Accounts, ArtifactFiles.Accounts);
 
     public void SaveGroups(List<ArtifactGroup> groups)
     {
@@ -109,7 +108,7 @@ public sealed class ArtifactCenter
     /// Requests under way, by action and artifact, so a control waits for its own.
     public HashSet<string> Busy { get; } = [];
     public bool AnyLoading => _states.Values.Contains(AccountState.Loading);
-    public void ClearStatus() { Status = null; Changed?.Invoke(); }
+    public void ClearStatus() { Status = SignInProblem = null; Changed?.Invoke(); }
 
     /// What another pane learned about a sign-in, so every pane says the same.
     public void NoteSignIn(Guid account, bool accepted)
@@ -119,43 +118,43 @@ public sealed class ArtifactCenter
         Changed?.Invoke();
     }
 
-    public void SignInNewAccount() => SignIn(Guid.NewGuid());
+    public void SignInNewAccount() => SignIn(null);
 
     public void SignInAgain(Guid id)
     {
         if (Account(id) is not null) SignIn(id);
     }
 
-    private void SignIn(Guid id)
+    private void SignIn(Guid? replacing)
     {
         _signIn?.Close();
-        ArtifactSignInWindow? window = null;
-        window = new ArtifactSignInWindow(id, identity => SignedIn(id, identity), () =>
-        {
-            if (_signIn != window) return;
-            _signIn = null;
-            // A folder made for a new account that never finished signing in
-            // holds nothing worth keeping.
-            if (Account(id) is null && !_sessions.ContainsKey(id)) _ = ClaudeWebSession.Forget(id);
-        });
-        _signIn = window;
-        window.Show();
+        _signIn = new ArtifactSignInWindow(replacing, SignInEnded);
+        _signIn.Show();
     }
 
-    private void SignedIn(Guid id, ArtifactAPI.Identity identity)
+    private void SignInEnded(ArtifactSignInWindow window, ArtifactAPI.Identity? identity)
     {
+        if (_signIn != window) return;
         _signIn = null;
+        var id = window.Store;
+        if (identity is null) { Retire(id); return; }
         identity = ArtifactAccounts.Starting(identity, _claudeNames);
-        var before = Account(id);
-        var (accounts, retired) = ArtifactAccounts.SignedIn(Accounts, id, identity);
+        var (accounts, retired) = ArtifactAccounts.SignedIn(Accounts, id, identity, window.Replacing);
+        if (!SaveAccounts(accounts))
+        {
+            Retire(id);
+            Status = SignInProblem = L10n.Text("Could not save the account change");
+            Changed?.Invoke();
+            return;
+        }
+        SignInProblem = null;
+        var previous = accounts.First(a => a.Id == id).PreviousStore(Accounts);
+        var renewed = Accounts.Any(a => a.AccountUuid == identity.AccountUuid);
         Accounts = accounts;
-        SaveAccounts();
         foreach (var earlier in retired) Retire(earlier);
-        if (before is not null && (before.AccountUuid != identity.AccountUuid || before.Org != Account(id)?.Org)) _lists.Remove(id);
         Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
-        if (retired.Count > 0) Status = L10n.Format("Signed in to {0} again", identity.Email);
-        _sessions.GetValueOrDefault(id)?.Reset();
-        LastSignIn = (id, DateTimeOffset.UtcNow);
+        Status = renewed ? L10n.Format("Signed in to {0} again", identity.Email) : null;
+        LastSignIn = (id, DateTimeOffset.UtcNow, previous);
         Changed?.Invoke();
         _ = Load(id, again: true);
     }
@@ -167,13 +166,13 @@ public sealed class ArtifactCenter
         SaveAccounts();
         _lists.Remove(id);
         Artifacts = ArtifactAPI.Merge(Accounts.Where(a => _lists.ContainsKey(a.Id)).Select(a => _lists[a.Id]));
-        LastSignIn = (id, DateTimeOffset.UtcNow);
+        LastSignIn = (id, DateTimeOffset.UtcNow, null);
         _ = Load(id, again: true);
     }
 
     public void SignOut(Guid id)
     {
-        if (_signIn?.Account == id)
+        if (_signIn?.Replacing == id)
         {
             _signIn.Close();
             _signIn = null;
@@ -251,7 +250,7 @@ public sealed class ArtifactCenter
 
     public void SetPublic(Artifact artifact, bool isPublic)
     {
-        if (!artifact.Access.ChangesToPublic(isPublic)) return;
+        if (!artifact.IsOwn || !artifact.Access.ChangesToPublic(isPublic)) return;
         _ = Run($"access-{artifact.Id}", artifact.Account, async () =>
         {
             var session = Session(artifact.Account);
@@ -280,14 +279,16 @@ public sealed class ArtifactCenter
     /// also emails the person; an address that fails does not stop the rest.
     public void Share(Artifact artifact, ArtifactGroup group)
     {
-        if (group.Emails.Count == 0) return;
+        if (!artifact.IsOwn || group.Emails.Count == 0) return;
+        // Editing a group while the permissions are in flight must not change who is invited or their roles.
+        group = group.Copy();
         _ = Run($"share-{artifact.Id}", artifact.Account, async () =>
         {
             var session = Session(artifact.Account);
             var permissions = await PermissionsOf(artifact, session);
             int invited = 0, lowered = 0;
             string? refusal = null;
-            foreach (var email in group.Emails.ToList())
+            foreach (var email in group.Emails)
             {
                 var wanted = group.RoleOf(email);
                 var role = wanted.OfferedBy(permissions);
@@ -323,7 +324,7 @@ public sealed class ArtifactCenter
     public void Rename(Artifact artifact, string title)
     {
         title = title.Trim();
-        if (!artifact.IsOwn || title.Length == 0 || title == artifact.Title) return;
+        if (!artifact.IsOwn || !artifact.Renamable || title.Length == 0 || title == artifact.Title) return;
         _ = Run($"rename-{artifact.Id}", artifact.Account, async () =>
         {
             var answer = await Session(artifact.Account).Send("POST", ArtifactAPI.RetitlePath(artifact.Id, artifact.Org), ArtifactAPI.RetitleBody(title));
@@ -337,7 +338,7 @@ public sealed class ArtifactCenter
     /// for it rather than guessed.
     public void Duplicate(Artifact artifact)
     {
-        if (!artifact.Duplicable) return;
+        if (!artifact.Duplicable || !artifact.DuplicateAvailable) return;
         _ = Run($"duplicate-{artifact.Id}", artifact.Account, async () =>
         {
             var answer = await Session(artifact.Account).Send("POST", ArtifactAPI.DuplicatePath(artifact.Id, artifact.Org));
@@ -531,7 +532,7 @@ public sealed class ArtifactCenter
                 for (var i = 0; i < ArtifactAPI.MaximumPages; i++)
                 {
                     var (status, body) = await session.Send("GET", ArtifactAPI.ListPath(rel, org, token));
-                    if (status != 200 || ArtifactAPI.Page(body, id, org) is not { } page)
+                    if (status != 200 || ArtifactAPI.Page(body, id, org, rel) is not { } page)
                         throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
                     found.AddRange(page.Artifacts);
                     token = page.Next;

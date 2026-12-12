@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using ClaudeGraft.Core;
 using Xunit;
@@ -77,6 +78,27 @@ public class ArtifactAPITests
         Assert.True(ArtifactAPI.NeedsAccountCheck(403, ArtifactAPI.InvitePath("aadd31ed", Org)));
         Assert.False(ArtifactAPI.NeedsAccountCheck(403, ArtifactAPI.AccountPath));
         Assert.False(ArtifactAPI.NeedsAccountCheck(404, ArtifactAPI.InvitePath("aadd31ed", Org)));
+        Assert.False(ArtifactAPI.MeansSignedOut(429, ArtifactAPI.AccountPath));
+        Assert.False(ArtifactAPI.MeansSignedOut(503, ArtifactAPI.AccountPath));
+        Assert.Contains("if (status != 200) throw new WebFailure(Failure.Unreachable);", AppSource("ClaudeWebSession.cs"));
+    }
+
+    private static string AppSource(string file, [CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "ClaudeGraft", "Artifacts", file));
+
+    [Fact(DisplayName = "a closed sign-in window discards its new store and ignores an answer still in flight")]
+    public void CancelledSignIn()
+    {
+        var window = AppSource("ArtifactSignInWindow.cs");
+        Assert.Contains("Guid Store { get; } = Guid.NewGuid();", window);
+        Assert.Contains("ClaudeWebSession.EnvironmentFor(Store)", window);
+        Assert.Contains("if (window is not null && !_finished) _done(this, null);", window);
+        Assert.Matches(@"await ClaudeWebSession\.Evaluate[\s\S]*if \(_web\?\.CoreWebView2 != core\) return;[\s\S]*_done\(this, identity\);", window);
+        var center = AppSource("ArtifactCenter.cs");
+        Assert.Contains("if (_signIn?.Replacing == id)", center);
+        Assert.Contains("if (_signIn != window) return;", center);
+        Assert.Contains("if (identity is null) { Retire(id); return; }", center);
+        Assert.Matches(@"if \(!SaveAccounts\(accounts\)\)[\s\S]*Retire\(id\);[\s\S]*return;[\s\S]*Accounts = accounts;", center);
     }
 
     [Fact(DisplayName = "a page of artifacts is read with its link and next token, and a challenge page is no list")]
@@ -99,6 +121,31 @@ public class ArtifactAPITests
         Assert.Equal(ArtifactAccess.AnyoneWithLink, artifacts[1].Access);
         Assert.False(artifacts[1].Renamable || artifacts[1].Duplicable);
         Assert.Null(ArtifactAPI.Page("<html>", mine, Org));
+        const string noRelation = """{"artifacts":[{"id":"a1"}]}""";
+        Assert.False(Assert.Single(ArtifactAPI.Page(noRelation, mine, Org, "shared")!.Value.Artifacts).IsOwn);
+        Assert.True(Assert.Single(ArtifactAPI.Page(noRelation, mine, Org, "mine")!.Value.Artifacts).IsOwn);
+    }
+
+    [Fact(DisplayName = "editing a group during a share cannot add a recipient or raise a role")]
+    public void ShareKeepsItsGroup()
+    {
+        var group = new ArtifactGroup { Id = Guid.NewGuid(), Emails = ["a@example.com"] };
+        var sending = group.Copy();
+        group.Emails.Add("b@example.com");
+        group.SetRoleForEveryone(ArtifactRole.Editor);
+        Assert.Equal("a@example.com", Assert.Single(sending.Emails));
+        Assert.Equal(ArtifactRole.Reader, sending.RoleOf("a@example.com"));
+        Assert.Matches(@"void Share\([\s\S]*group = group\.Copy\(\);[\s\S]*await PermissionsOf", AppSource("ArtifactCenter.cs"));
+    }
+
+    [Fact(DisplayName = "rows keep their actions only while the whole item and its account still match")]
+    public void RowsFollowAccount()
+    {
+        foreach (var page in new[] { "Artifacts", "Projects", "Search" })
+        {
+            var source = AppSource(Path.Combine("..", page + "Page.xaml.cs"));
+            Assert.Contains("_shown.SequenceEqual(rows)", source);
+        }
     }
 
     [Fact(DisplayName = "asking an artifact to be what it already is changes nothing, and the organization keeps its own entry")]
@@ -222,19 +269,27 @@ public class ArtifactAccountsTests
     [Fact(DisplayName = "signing in again to one account as another listed one leaves that one listed once, on the store now holding it")]
     public void Crossed()
     {
-        var (accounts, retired) = ArtifactAccounts.SignedIn([First, Second], First.Id, new("acc-b", "b@example.com", "org-b"));
-        Assert.Equal([First.Id], accounts.Select(a => a.Id));
+        var fresh = Guid.NewGuid();
+        var (accounts, retired) = ArtifactAccounts.SignedIn([First, Second], fresh, new("acc-b", "b@example.com", "org-b"), First.Id);
+        Assert.Equal([fresh], accounts.Select(a => a.Id));
         Assert.Equal("acc-b", accounts[0].AccountUuid);
-        Assert.Equal([Second.Id], retired);
+        Assert.Equal([First.Id, Second.Id], retired);
     }
 
-    [Fact(DisplayName = "signing in again to an account as itself keeps its store and its place")]
-    public void Same()
+    [Fact(DisplayName = "signing in again uses a fresh store even when the new login shares the same organization")]
+    public void StagedSignIn()
     {
-        var (accounts, retired) = ArtifactAccounts.SignedIn([First, Second], Second.Id, new("acc-b", "b@example.com", "org-b2"));
-        Assert.Equal([First.Id, Second.Id], accounts.Select(a => a.Id));
-        Assert.Equal("org-b2", accounts[1].Org);
-        Assert.Empty(retired);
+        var fresh = Guid.NewGuid();
+        var before = new[] { First, Second };
+        var (accounts, retired) = ArtifactAccounts.SignedIn(before, fresh, new("acc-c", "c@example.com", "org-a"), First.Id);
+        Assert.Equal([fresh, Second.Id], accounts.Select(a => a.Id));
+        Assert.Equal([First.Id], retired);
+        Assert.Null(accounts[0].PreviousStore(before));
+        Assert.Equal("acc-a", before[0].AccountUuid);
+        var (same, replaced) = ArtifactAccounts.SignedIn(before, fresh, new("acc-b", "b@example.com", "org-b"), Second.Id);
+        Assert.Equal([First.Id, fresh], same.Select(a => a.Id));
+        Assert.Equal([Second.Id], replaced);
+        Assert.Equal(Second.Id, same[1].PreviousStore(before));
     }
 }
 

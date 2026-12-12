@@ -30,16 +30,17 @@ public sealed class DictationHistory
     public void Draft(Entry entry, int capacity)
     {
         if (capacity <= 0 || string.IsNullOrWhiteSpace(entry.Words)) return;
-        _draft = entry.Id;
-        Write(_unfinished, entry);
+        if (Write(_unfinished, entry)) _draft = entry.Id;
     }
 
-    public void Finish(Entry? entry, Guid id, int capacity)
+    public void Finish(Entry? entry, Guid id, int capacity, bool correctionOnly = false)
     {
         var saved = true;
         if (entry is { Words.Length: > 0 } && capacity > 0)
         {
             var index = _entries.FindIndex(e => e.Id == id);
+            // A late correction must respect a removal or a smaller history limit.
+            if (index < 0 && correctionOnly) return;
             if (index >= 0) _entries[index] = _entries[index] with { Words = entry.Words };
             else
             {
@@ -54,6 +55,7 @@ public sealed class DictationHistory
 
     public void Remove(Guid id)
     {
+        if (_draft == id && Delete(_unfinished)) _draft = null;
         _entries.RemoveAll(e => e.Id == id);
         Save();
     }

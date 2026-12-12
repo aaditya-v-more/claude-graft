@@ -114,17 +114,31 @@ enum SidebarSync {
 
     /// Serializes launchers as well as the main app. Otherwise two shortcuts
     /// can each observe closed profiles and open the same databases at once.
-    static func withLaunchLock<T>(_ work: () -> T) -> T {
+    static func withLaunchLock<T>(_ work: () throws -> T) rethrows -> T {
         processLock.lock()
         defer { processLock.unlock() }
+        return try withLaunchFileLock(waiting: true, work)
+    }
+
+    private static func withLaunchFileLock<T>(waiting: Bool, _ work: () throws -> T) rethrows -> T {
         try? Graft.fm.createDirectory(at: root, withIntermediateDirectories: true)
         let fd = Darwin.open(root.appending(path: "sidebar-launch.lock").path, O_CREAT | O_RDWR, 0o600)
-        storageBlocked = fd < 0 || flock(fd, LOCK_EX) != 0
+        storageBlocked = fd < 0 || flock(fd, waiting ? LOCK_EX : LOCK_EX | LOCK_NB) != 0
         defer {
             storageBlocked = false
             if fd >= 0 { _ = flock(fd, LOCK_UN); Darwin.close(fd) }
         }
-        return work()
+        return try work()
+    }
+
+    static func withRequiredLaunchLock<T>(_ work: () throws -> T) throws -> T {
+        // A deletion runs on the main thread and already holds the state lock.
+        guard processLock.try() else { throw Graft.StateLockError.unavailable }
+        defer { processLock.unlock() }
+        return try withLaunchFileLock(waiting: false) {
+            guard !storageBlocked else { throw Graft.StateLockError.unavailable }
+            return try work()
+        }
     }
 
     private static func sessionIDs(_ directory: URL) throws -> Set<String> {
@@ -139,7 +153,8 @@ enum SidebarSync {
     }
 
     private static func candidates() -> [Pair] {
-        Graft.loadMirrorState().pairs.keys.sorted().compactMap { key in
+        guard let mirrors = Graft.readableMirrorState() else { return [] }
+        return mirrors.pairs.keys.sorted().compactMap { key in
             guard let folders = Graft.pairFolders(key) else { return nil }
             func profile(_ store: URL) -> URL? {
                 let code = store.deletingLastPathComponent().deletingLastPathComponent()
@@ -243,7 +258,8 @@ enum SidebarSync {
                 try updateRecordFlags(pair.borrowerStore, shared: pair.shared, pins: Set(wanted[pair.borrower.path]!.pins))
                 try updateRecordFlags(pair.sourceStore, shared: pair.shared, pins: Set(wanted[pair.source.path]!.pins))
             }
-            let liveKeys = Set(Graft.loadMirrorState().pairs.keys)
+            guard let mirrors = Graft.readableMirrorState() else { throw Failure("unreadable-mirrors") }
+            let liveKeys = Set(mirrors.pairs.keys)
             state.pairs = state.pairs.filter { liveKeys.contains($0.key) }
             try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
             recordStatus("synced", profiles: affected)

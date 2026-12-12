@@ -139,7 +139,7 @@
 "“%@” is not a usable folder name." = "“%@” is not a usable folder name.";
 "“%@” is the name of Claude itself. Pick something else." = "“%@” is the name of Claude itself. Pick something else.";
 "“%@” already uses the folder %@. Give this shortcut a folder of its own." = "“%@” already uses the folder %@. Give this shortcut a folder of its own.";
-"“%@” was created as %@. Give this shortcut another name." = "“%@” was created as %@. Give this shortcut another name.";
+"“%@” already uses %@. Give this shortcut another name." = "“%@” already uses %@. Give this shortcut another name.";
 "There is already an application at %@ that Claude Graft did not create. Rename this shortcut." = "There is already an application at %@ that Claude Graft did not create. Rename this shortcut.";
 "The shortcut could not be signed. Its existing app was kept." = "The shortcut could not be signed. Its existing app was kept.";
 "Check for Claude Updates" = "Check for Claude Updates";
@@ -290,6 +290,17 @@
 "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again." = "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again.";
 "Nothing came back from the browser, so the sign-in was abandoned." = "Nothing came back from the browser, so the sign-in was abandoned.";
 "Graft could not listen for the browser's answer on this Mac." = "Graft could not listen for the browser's answer on this Mac.";
+"Graft could not read mirrored-chats.json. No changes were made." = "Graft could not read mirrored-chats.json. No changes were made.";
+"The shortcut list could not be read" = "The shortcut list could not be read";
+"The shortcut list could not be saved" = "The shortcut list could not be saved";
+"The shortcut list changed. Reopen Graft before editing it." = "The shortcut list changed. Reopen Graft before editing it.";
+"The shortcut list changed during removal. Review the current list and its backup at %@ before reopening Graft." = "The shortcut list changed during removal. Review the current list and its backup at %@ before reopening Graft.";
+"Graft could not undo the shortcut update. Check %@ and %@ before opening it." = "Graft could not undo the shortcut update. Check %@ and %@ before opening it.";
+"This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft." = "This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft.";
+"Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Restore %@ as shortcuts.json and reopen Graft before changing profiles.";
+"Choose a profile and source directly inside Application Support, without symbolic links." = "Choose a profile and source directly inside Application Support, without symbolic links.";
+"Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft could not read %@. Restore the file and reopen Graft to edit this list.";
+"Graft could not save %@. Check the folder and try again." = "Graft could not save %@. Check the folder and try again.";
 "Graft could not lock the shared chat data. Try again in a moment." = "Graft could not lock the shared chat data. Try again in a moment.";
 "The sign-in was not completed: %@" = "The sign-in was not completed: %@";
 "The sign-in was not completed." = "The sign-in was not completed.";
@@ -524,6 +535,8 @@
 "That account's login has expired. Sign in to it again." = "That account's login has expired. Sign in to it again.";
 "That account's login could not be read on this Mac." = "That account's login could not be read on this Mac.";
 "That account's login was refused. Sign in to it again." = "That account's login was refused. Sign in to it again.";
+"This account is already listed for that organization. Sign in again from its other row." = "This account is already listed for that organization. Sign in again from its other row.";
+"Return to Claude Graft to check whether the login was renewed." = "Return to Claude Graft to check whether the login was renewed.";
 "That is a different account from the one being signed in again. Switch accounts in the browser, then try again." = "That is a different account from the one being signed in again. Switch accounts in the browser, then try again.";
 "Anthropic granted that login for too short a time to keep." = "Anthropic granted that login for too short a time to keep.";
 "Sign In Again" = "Sign In Again";

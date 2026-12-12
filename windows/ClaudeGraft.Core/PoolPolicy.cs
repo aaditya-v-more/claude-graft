@@ -110,8 +110,10 @@ public sealed record PoolLimits
     public static PoolLimits? Parse(IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset now)
     {
         string? Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
-        var five = Number(Value(Prefix + "5h-utilization"));
-        var week = Number(Value(Prefix + "7d-utilization"));
+        double? Fraction(string name) => Number(Value(Prefix + name)) is double used && used >= 0 && used * 100 <= int.MaxValue
+            ? used : null;
+        var five = Fraction("5h-utilization");
+        var week = Fraction("7d-utilization");
         var fiveReset = Reset(Value(Prefix + "5h-reset"));
         var status = Value(Prefix + "status");
         if (five is null && week is null && status is null) return null;
@@ -270,80 +272,105 @@ public static class PoolRequest
     public static bool IsInference(string method, string target) =>
         method == "POST" && target.Split('?', 2)[0] == "/v1/messages";
 
-    /// A file or server-side MCP connection lives in the organization that
-    /// made it. Matched with the start of the value that makes it a reference:
-    /// a tool schema can carry the bare key.
-    public static readonly string[] AccountBoundMarks =
-    [
-        "\"file_id\":\"",
-        "\"mcp_servers\":[{",
-    ];
-
-    public static bool MustStayWithSender(byte[] body, string? contentEncoding)
-    {
-        if (!string.IsNullOrEmpty(contentEncoding) && !contentEncoding.Equals("identity", StringComparison.OrdinalIgnoreCase)) return true;
-        // A container is read off the top level: an artifact tool calls its own
-        // argument "container", and one call in the history pinned every turn after it.
-        try
-        {
-            using var request = JsonDocument.Parse(body);
-            if (request.RootElement.ValueKind != JsonValueKind.Object) return true;
-            if (request.RootElement.TryGetProperty("container", out var container)
-                && (container is { ValueKind: JsonValueKind.String } && container.GetString() is { Length: > 0 }
-                    || container.ValueKind == JsonValueKind.Object
-                       && container.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String))
-                return true;
-        }
-        catch (JsonException) { return true; }
-        return AccountBoundMarks.Any(m => Has(body, m));
-    }
-
-    /// For some models the service honours earlier reasoning only from the
-    /// account that wrote it, and drops it silently anywhere else.
-    public static readonly string[] ReasoningKeys = ["\"type\":\"thinking\"", "\"type\":\"redacted_thinking\""];
-
-    /// Measured surviving a move between organizations; any other is bound.
+    public static readonly byte[] ThreadMissing = "thread_not_found"u8.ToArray();
     public static readonly string[] ReasoningTravels = ["claude-opus-5-5"];
 
-    public static bool CarriesBoundReasoning(byte[] body)
+    public sealed record Routing
     {
-        if (!ReasoningKeys.Any(k => Has(body, k))) return false;
-        return Model(body) is not string model || !ReasoningTravels.Any(model.StartsWith);
+        public bool MustStayWithSender { get; init; } = true;
+        public string? Model { get; init; }
+        public bool CarriesBoundReasoning { get; init; }
+        public bool CarriesThread { get; init; }
+        public bool ContinuesThread { get; init; }
+        public bool StartsConversation { get; init; }
+        public bool StartsTurn { get; init; }
     }
 
-    /// A thread is stored with the account that answered it; any other answers
-    /// thread_not_found. JSON.stringify writes type first.
-    public const string ThreadContinuation = "\"thread\":{\"type\":\"continue\"";
-    public const string ThreadKey = "\"thread\":{";
-    public static readonly byte[] ThreadMissing = "thread_not_found"u8.ToArray();
-
-    public static bool ContinuesThread(byte[] body) => Has(body, ThreadContinuation);
-    public static bool CarriesThread(byte[] body) => Has(body, ThreadKey);
-
-    /// A first message carries no answer yet.
-    public static bool StartsConversation(byte[] body) => !Has(body, "\"role\":\"assistant\"");
-
-    /// A turn a person typed: on the thread, its last user message holding no
-    /// tool's answer.
-    public static bool StartsTurn(byte[] body)
+    // Tool schemas can include examples of uploads without referring to a file.
+    private static bool NamesFile(JsonElement value)
     {
-        if (!CarriesThread(body)) return false;
-        var last = body.AsSpan().LastIndexOf("\"role\":\"user\""u8);
-        return last >= 0 && body.AsSpan(last).IndexOf("\"type\":\"tool_result\""u8) < 0;
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in value.EnumerateArray())
+                if (NamesFile(child)) return true;
+        }
+        else if (value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in value.EnumerateObject())
+            {
+                if (property.NameEquals("file_id") && property.Value.ValueKind == JsonValueKind.String) return true;
+                if (!property.NameEquals("input_schema") && NamesFile(property.Value)) return true;
+            }
+        }
+        return false;
     }
 
-    public static string? Model(byte[] body)
+    // Only the envelope names the model, thread and container. A tool in the
+    // history can have any of the same keys.
+    public static Routing Inspect(byte[] body, string? contentEncoding = null, bool atPiDoor = false)
     {
-        var reader = new Utf8JsonReader(body);
+        if (!string.IsNullOrEmpty(contentEncoding) && !contentEncoding.Equals("identity", StringComparison.OrdinalIgnoreCase)) return new();
         try
         {
-            while (reader.Read())
-                if (reader.CurrentDepth == 1 && reader.TokenType == JsonTokenType.PropertyName && reader.ValueTextEquals("model"u8))
-                    return reader.Read() && reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return new();
+            static JsonElement Field(JsonElement obj, string key) =>
+                obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var value) ? value : default;
+            static string? Text(JsonElement obj, string key) =>
+                Field(obj, key) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+            var model = Text(root, "model");
+            var container = Field(root, "container");
+            var servers = Field(root, "mcp_servers");
+            var thread = Field(root, "thread");
+            var threaded = thread.ValueKind == JsonValueKind.Object;
+            var reasoning = false;
+            var starts = true;
+            var prompted = false;
+            if (Field(root, "messages") is { ValueKind: JsonValueKind.Array } messages)
+            {
+                foreach (var message in messages.EnumerateArray())
+                {
+                    var role = Text(message, "role");
+                    if (role == "assistant") starts = false;
+                    var toolResult = false;
+                    if (Field(message, "content") is { ValueKind: JsonValueKind.Array } blocks)
+                        foreach (var block in blocks.EnumerateArray())
+                        {
+                            var type = Text(block, "type");
+                            if (type is "thinking" or "redacted_thinking") reasoning = true;
+                            if (type == "tool_result") toolResult = true;
+                        }
+                    if (role == "user") prompted = threaded && !toolResult;
+                }
+            }
+
+            return new Routing
+            {
+                MustStayWithSender = atPiDoor && !PiDoor.Shaped(root)
+                    || container.ValueKind == JsonValueKind.String && !container.ValueEquals("")
+                    || Field(container, "id").ValueKind == JsonValueKind.String
+                    || servers.ValueKind == JsonValueKind.Array && servers.GetArrayLength() > 0 && servers[0].ValueKind == JsonValueKind.Object
+                    || NamesFile(root),
+                Model = model,
+                CarriesBoundReasoning = reasoning && (model == null || !ReasoningTravels.Any(name => model.StartsWith(name, StringComparison.Ordinal))),
+                CarriesThread = threaded,
+                ContinuesThread = Text(thread, "type") == "continue",
+                StartsConversation = starts,
+                StartsTurn = prompted,
+            };
         }
-        catch (JsonException) { }
-        return null;
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return new(); }
     }
+
+    public static bool MustStayWithSender(byte[] body, string? contentEncoding) => Inspect(body, contentEncoding).MustStayWithSender;
+    public static bool CarriesBoundReasoning(byte[] body) => Inspect(body).CarriesBoundReasoning;
+    public static bool ContinuesThread(byte[] body) => Inspect(body).ContinuesThread;
+    public static bool CarriesThread(byte[] body) => Inspect(body).CarriesThread;
+    public static bool StartsConversation(byte[] body) => Inspect(body).StartsConversation;
+    public static bool StartsTurn(byte[] body) => Inspect(body).StartsTurn;
+    public static string? Model(byte[] body) => Inspect(body).Model;
 
     public static string? Family(string? model) => string.IsNullOrWhiteSpace(model) ? null :
         model.ToLowerInvariant().Split('-', StringSplitOptions.RemoveEmptyEntries)
@@ -377,6 +404,4 @@ public static class PoolRequest
     /// Tokens are known by digest, so the relay can say whose a request is
     /// without holding tokens it was not handed to lend.
     public static string Digest(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-
-    private static bool Has(byte[] body, string text) => body.AsSpan().IndexOf(Encoding.UTF8.GetBytes(text)) >= 0;
 }

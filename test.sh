@@ -21,6 +21,7 @@ swiftc -swift-version 5 \
     "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Shared/PiHarness.swift" \
     "$ROOT/Sources/Shared/PoolHTTP.swift" \
+    "$ROOT/Sources/Relay/PoolState.swift" \
     "$ROOT/Sources/App/Model.swift" \
     "$ROOT/Sources/App/ChatConflict.swift" \
     "$ROOT/Sources/App/Installer.swift" \

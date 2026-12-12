@@ -42,7 +42,7 @@ enum CommandLineEnvironment {
     static func read() -> Reading? {
         let file = settingsFile.resolvingSymlinksInPath()
         guard let data = try? Data(contentsOf: file) else {
-            return FileManager.default.fileExists(atPath: file.path) ? nil : .empty
+            return Graft.exists(settingsFile) ? nil : .empty
         }
         return read(data)
     }
@@ -133,7 +133,7 @@ enum CommandLineEnvironment {
         // A settings file kept as a link into a dotfiles folder stays one.
         let file = settingsFile.resolvingSymlinksInPath()
         let existing = try? Data(contentsOf: file)
-        if existing == nil, FileManager.default.fileExists(atPath: file.path) { return .refused }
+        if existing == nil, Graft.exists(settingsFile) { return .refused }
         var members: [OrderedJSON.Member] = []
         if let existing {
             guard let found = topLevel(existing) else { return .refused }
@@ -167,7 +167,9 @@ enum CommandLineEnvironment {
                             attributes: [.posixPermissions: permissions ?? NSNumber(value: 0o644)])
         else { return false }
         // Claude Code saving the file in the meantime wins; the next pass reads its version.
-        guard (try? Data(contentsOf: file)) == before, rename(temporary.path, file.path) == 0 else {
+        let unchanged = before == nil ? !Graft.exists(settingsFile)
+            : settingsFile.resolvingSymlinksInPath().path == file.path && (try? Data(contentsOf: file)) == before
+        guard unchanged, rename(temporary.path, file.path) == 0 else {
             unlink(temporary.path)
             return false
         }
@@ -177,7 +179,8 @@ enum CommandLineEnvironment {
     /// Strict JSON only: a file the system parser refuses is not one to rewrite.
     private static func topLevel(_ data: Data) -> [OrderedJSON.Member]? {
         guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any],
-              case .object(let members)? = OrderedJSON.parse(data) else { return nil }
+              case .object(let members)? = OrderedJSON.parse(data),
+              members.filter({ $0.key == "env" }).count <= 1 else { return nil }
         return members
     }
 

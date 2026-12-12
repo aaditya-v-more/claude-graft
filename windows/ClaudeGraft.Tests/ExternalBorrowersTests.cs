@@ -54,6 +54,30 @@ public class ExternalBorrowersTests
         finally { GraftPaths.ProfilesRootOverride = null; }
     }
 
+    [Fact(DisplayName = "reinstalling or removing Pi's add-on leaves a link to another copy in place")]
+    public void LinkedPiExtension()
+    {
+        using var tmp = new TempDir();
+        GraftPaths.ProfilesRootOverride = tmp.Path;
+        try
+        {
+            _ = tmp.Write("settings.json", """{"packages":["npm:@gotgenes/pi-anthropic-auth"]}""");
+            var target = tmp.Write("other.ts", "// Claude Graft for Pi.\n// Local copy");
+            var path = Path.Combine(tmp.Dir("extensions"), "claude-graft.ts");
+            try { File.CreateSymbolicLink(path, target); }
+            catch (UnauthorizedAccessException) { return; }
+            catch (IOException e) when ((e.HResult & 0xffff) == 1314) { return; }
+            Assert.False(PiHarness.RemoveAddOn(tmp.Path));
+            Assert.Equal(PiHarness.Route.Unwritable, PiHarness.Settle(true, true, tmp.Path));
+            Assert.True(Fs.IsReparsePoint(path));
+            Assert.Equal("// Claude Graft for Pi.\n// Local copy", File.ReadAllText(target));
+            File.Delete(target);
+            Assert.Equal(PiHarness.Route.Unwritable, PiHarness.Settle(true, true, tmp.Path));
+            Assert.True(Fs.IsReparsePoint(path));
+        }
+        finally { GraftPaths.ProfilesRootOverride = null; }
+    }
+
     [Fact(DisplayName = "Pi's transcript names follow renames, incomplete writes and deletion")]
     public void PiNames()
     {

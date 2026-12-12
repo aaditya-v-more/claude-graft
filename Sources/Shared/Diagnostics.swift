@@ -183,8 +183,7 @@ extension Graft {
 
     /// Everything worth knowing about the chat stores on this machine, read
     /// in one pass and in one place.
-    static func stateReport(checkingRunning: Bool = true) -> [ProfileReport] {
-        let remembered = loadSessionRecordState().records
+    private static func stateReport(checkingRunning: Bool, remembered: [String: String]) -> [ProfileReport] {
         var counted: [String: Int] = [:]
         for store in remembered.values { counted[store, default: 0] += 1 }
 
@@ -299,9 +298,11 @@ extension Graft {
     /// Built as a string rather than written straight out, so the suite can
     /// read what a given arrangement of folders produces.
     static func stateReportText(checkingRunning: Bool = true) -> String {
-        let report = stateReport(checkingRunning: checkingRunning)
+        let sessions = readableSessionRecordState()
+        let report = stateReport(checkingRunning: checkingRunning, remembered: sessions?.records ?? [:])
         let login = commandLineLogin()
-        let findings = stateFindings(report, login: login)
+        var findings = stateFindings(report, login: login)
+        if sessions == nil { findings.append("session-records.json could not be read. Session recovery is paused.") }
         var lines: [String] = []
 
         lines.append("Claude Graft — state of the chat stores")
@@ -340,10 +341,13 @@ extension Graft {
             lines.append("")
         }
 
-        let mirrors = loadMirrorState().pairs
-        lines.append("Mirrored folder pairs: \(mirrors.count)")
-        for key in mirrors.keys.sorted() {
-            lines.append("  \(key.replacingOccurrences(of: "\0", with: "\n    against "))")
+        if let mirrors = readableMirrorState()?.pairs {
+            lines.append("Mirrored folder pairs: \(mirrors.count)")
+            for key in mirrors.keys.sorted() {
+                lines.append("  \(key.replacingOccurrences(of: "\0", with: "\n    against "))")
+            }
+        } else {
+            findings.append("mirrored-chats.json could not be read. Chat mirroring is paused.")
         }
         lines.append("")
 

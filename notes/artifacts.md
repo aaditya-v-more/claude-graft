@@ -94,10 +94,14 @@ signed in under a new id, found A already listed, removed the new store and
 reloaded A from its old, empty one, so A stayed signed out while the status
 line said it was already signed in, however often it was tried. A sign-in
 cannot be moved from one store to another without reading it, which the rules
-forbid, so the record is what moves. Sign In Again… on A finished as some
-other account B is the same move: B's record goes to A's store, B's old store
-is removed, and A's record goes with the sign-in it had. `ArtifactAccounts.signedIn`
-decides all of this, and the suite holds it.
+forbid, so the record is what moves.
+
+Sign In Again opens a fresh store too. Closing the window while identity is
+being checked discards that store and leaves the listed account alone. If a
+sign-in opened for A finishes as an already listed B, the new store takes
+B's place. Only after the list saves can both old stores be removed. Projects
+and Search keep B's project selection while its list reloads if the account
+and organization match. Changing either invalidates the old selection.
 
 ## Topic guides
 

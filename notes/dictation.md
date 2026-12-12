@@ -53,7 +53,9 @@ What is kept is the service's final text, not its guesses. A recording cut short
 
 A recording under way is written to `dictation-history-unfinished.json` every two seconds (`DictationLimits.historyEvery`), each write replacing the last. A sentence corrected mid-recording, hands-free, is there in its corrected form within two seconds; what a crash leaves is the last write, its last words possibly still a guess. It holds that recording alone, so the whole history is not rewritten each time, and the next launch folds whatever a crash or a forced quit left there into the history. The entry keeps the recording's id, so one that ended just as Graft was quit is not listed twice. Asked for by the owner on 29 Nov, after a recording the mouse ended left nothing in the history.
 
-Turning the count down drops what is over it at once, and turning History off deletes both files; there is no keeping "for later" behind an off switch. The five files that record, send and type still write nothing to disk, and the suite holds them to it: the history is the one place words are kept, and it is its own file so that stays easy to see. The log still never carries the words.
+Turning the count down drops what is over it at once, and turning History off deletes both files. A late correction may supply the first words of a recording, but once an entry has been listed a correction can only replace it while it is still there. Clearing History or turning it off also excludes recordings still under way, even if History is turned back on before the words arrive.
+
+The five files that record, send and type still write nothing to disk, and the suite holds them to it. History alone keeps the words. The log still never carries them.
 
 This changed the app's promise from "keeps neither the sound nor the words" to "never keeps the sound, and keeps the words only if you turn History on". The page, the README and the release notes all say it that way; change one and change the others.
 

@@ -38,8 +38,8 @@ final class AccountSignIn: ObservableObject {
     @Published private(set) var phase: Phase = .idle
 
     private let pool: UsagePoolController
-    private var cancelled = false
-    private let lock = NSLock()
+    // Two attempts can start from the same row before the first listener has exited.
+    private var current: Progress?
 
     init(pool: UsagePoolController) {
         self.pool = pool
@@ -50,36 +50,49 @@ final class AccountSignIn: ObservableObject {
     func start(for claude: String, interactive: Bool) {
         let known = pool.allowance(of: claude)
         let profile = pool.profile(of: claude)
-        begin(at: claude) {
+        begin(at: claude) { attempt in
             // Before the first pass has read it, the profile is asked directly.
             let own = known ?? profile.flatMap(Graft.account(of:)).map { Allowance(account: $0) }
-            return self.run(excluding: own, expecting: nil, interactive: interactive)
-        } then: { self.pool.add($0, to: claude) }
+            return self.run(attempt, excluding: own, expecting: nil, interactive: interactive)
+        } then: {
+            self.pool.add($0, to: claude)
+            return self.pool.loadProblem ?? self.pool.saveProblem
+        }
     }
 
     /// Signs an account already here in again, from `place`: a new login in
     /// the old one's place, and nothing else about the account moves.
     func renew(_ account: String, at place: String, interactive: Bool) {
         let expected = pool.allowance(of: account)
-        begin(at: place) {
-            self.run(excluding: nil, expecting: expected, interactive: interactive)
+        begin(at: place) { attempt in
+            guard let expected else { return .failure(.unreadable) }
+            return self.run(attempt, excluding: nil, expecting: expected, interactive: interactive)
         } then: { self.pool.renew(account, with: $0) }
     }
 
     private func begin(at place: String,
-                       _ signIn: @escaping () -> Result<PoolAccount, Failure>,
-                       then keep: @escaping (PoolAccount) -> Void) {
+                       _ signIn: @escaping (Progress) -> Result<PoolAccount, Failure>,
+                       then keep: @escaping (PoolAccount) -> String?) {
         if case .waiting = phase { return }
+        if let problem = pool.loadProblem {
+            phase = .failed(place, message: problem)
+            return
+        }
         phase = .waiting(place)
-        setCancelled(false)
+        let attempt = Progress(totalUnitCount: 1)
+        current = attempt
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = signIn()
+            let result = signIn(attempt)
             DispatchQueue.main.async {
-                guard case .waiting(place) = self.phase else { return }
+                guard self.current === attempt else { return }
+                self.current = nil
                 switch result {
                 case .success(let account):
-                    keep(account)
-                    self.phase = .idle
+                    if let problem = keep(account) {
+                        self.phase = .failed(place, message: problem)
+                    } else {
+                        self.phase = .idle
+                    }
                 case .failure(.cancelled):
                     self.phase = .idle
                 case .failure(let failure):
@@ -90,24 +103,13 @@ final class AccountSignIn: ObservableObject {
     }
 
     func cancel() {
-        setCancelled(true)
+        current?.cancel()
+        current = nil
         phase = .idle
     }
 
     func dismissFailure() {
         if case .failed = phase { phase = .idle }
-    }
-
-    private func setCancelled(_ value: Bool) {
-        lock.lock()
-        cancelled = value
-        lock.unlock()
-    }
-
-    private var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
     }
 
     enum Failure: Error, Equatable {
@@ -156,10 +158,7 @@ final class AccountSignIn: ObservableObject {
                     Switch accounts in the browser, then try again.
                     """)
             case .otherAccount:
-                return L10n.text("""
-                    That is a different account from the one being signed in again. \
-                    Switch accounts in the browser, then try again.
-                    """)
+                return Allowance.renewalMismatch
             case .shortLived:
                 return L10n.text("Anthropic granted that login for too short a time to keep.")
             case .keychain:
@@ -170,7 +169,7 @@ final class AccountSignIn: ObservableObject {
 
     // MARK: - The flow
 
-    private func run(excluding ownAccount: Allowance?, expecting: Allowance?,
+    private func run(_ attempt: Progress, excluding ownAccount: Allowance?, expecting: Allowance?,
                      interactive: Bool) -> Result<PoolAccount, Failure> {
         guard let listener = Loopback() else { return .failure(.listener) }
         defer { listener.close() }
@@ -178,12 +177,13 @@ final class AccountSignIn: ObservableObject {
         var verifier = Self.randomToken()
         var state = Self.randomToken()
         let redirect = "http://localhost:\(listener.port)/callback"
+        guard !attempt.isCancelled else { return .failure(.cancelled) }
         NSWorkspace.shared.open(Self.authorizeURL(redirect: redirect, verifier: verifier, state: state,
                                                   scopes: asking))
 
         let deadline = Date().addingTimeInterval(Self.patience)
         while true {
-            guard !isCancelled else { return .failure(.cancelled) }
+            guard !attempt.isCancelled else { return .failure(.cancelled) }
             guard Date() < deadline else { return .failure(.timedOut) }
             guard let connection = listener.accept(within: 0.25) else { continue }
             defer { Darwin.close(connection) }
@@ -193,6 +193,7 @@ final class AccountSignIn: ObservableObject {
             }
             // Anything without the state this sign-in opened with came from
             // somewhere else: a stale tab, or a page poking at the port.
+            guard !attempt.isCancelled else { return .failure(.cancelled) }
             guard query["state"] == state else {
                 Loopback.respond(connection, status: 400,
                                  page: Self.page(L10n.text("This sign-in link is out of date. Start again from Claude Graft.")))
@@ -214,18 +215,21 @@ final class AccountSignIn: ObservableObject {
                 Loopback.respond(connection, status: 200, page: Self.page(failure.message))
                 return .failure(failure)
             }
-            let result = finish(code: code, redirect: redirect, verifier: verifier, state: state,
+            let result = finish(attempt, code: code, redirect: redirect, verifier: verifier, state: state,
                                 asked: asking, excluding: ownAccount, expecting: expecting,
                                 interactive: interactive)
+            guard !attempt.isCancelled else { return .failure(.cancelled) }
             if asking.count > 1, case .failure(let failure) = result, failure.isOfTheGrant {
                 askNarrowly()
                 continue
             }
             switch result {
             case .success(let account):
-                Loopback.respond(connection, status: 200, page: Self.page(
-                    L10n.format("%@ is signed in. You can close this tab and go back to Claude Graft.",
-                                account.email ?? L10n.text("The account"))))
+                let message = expecting != nil
+                    ? L10n.text("Return to Claude Graft to check whether the login was renewed.")
+                    : L10n.format("%@ is signed in. You can close this tab and go back to Claude Graft.",
+                                  account.email ?? L10n.text("The account"))
+                Loopback.respond(connection, status: 200, page: Self.page(message))
             case .failure(let failure):
                 Loopback.respond(connection, status: 200, page: Self.page(failure.message))
             }
@@ -233,7 +237,7 @@ final class AccountSignIn: ObservableObject {
         }
     }
 
-    private func finish(code: String, redirect: String, verifier: String, state: String,
+    private func finish(_ attempt: Progress, code: String, redirect: String, verifier: String, state: String,
                         asked: [String], excluding ownAccount: Allowance?, expecting: Allowance?,
                         interactive: Bool) -> Result<PoolAccount, Failure> {
         let body: [String: Any] = [
@@ -251,19 +255,16 @@ final class AccountSignIn: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        var payload: Data?
-        var response: URLResponse?
-        let done = DispatchSemaphore(value: 0)
-        let session = URLSession(configuration: .ephemeral)
-        session.dataTask(with: request) { data, answer, _ in
-            payload = data
-            response = answer
-            done.signal()
-        }.resume()
-        _ = done.wait(timeout: .now() + 35)
-        session.invalidateAndCancel()
-
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let payload: Data?
+        let status: Int
+        do {
+            let answer = try UsageAPI.perform(request, attempt: attempt)
+            payload = answer.data
+            status = answer.response.statusCode
+        } catch {
+            return .failure(attempt.isCancelled ? .cancelled : .refused(0, error.localizedDescription))
+        }
+        guard !attempt.isCancelled else { return .failure(.cancelled) }
         let object = payload.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         guard status == 200 else {
             let reason = object?["error_description"] as? String
@@ -279,14 +280,16 @@ final class AccountSignIn: ObservableObject {
         // The same login in its other organization is another allowance.
         let login = uuid.map { Allowance(account: $0, organization: inside) }
         if let login, let ownAccount, login.isSame(as: ownAccount) { return .failure(.ownAccount) }
-        if let login, let expecting, !login.isSame(as: expecting) { return .failure(.otherAccount) }
-        let lifetime = (object["expires_in"] as? Double) ?? Double(Self.lifetime)
+        if let expecting, !expecting.acceptsRenewal(login) { return .failure(.otherAccount) }
+        guard let lifetime = Self.grantedLifetime(object["expires_in"]),
+              let scopes = Self.grantedScopes(object["scope"], requested: asked)
+        else { return .failure(.unreadable) }
         guard lifetime >= Self.shortest else { return .failure(.shortLived) }
 
+        guard !attempt.isCancelled else { return .failure(.cancelled) }
         guard let key = try? ClaudeCredentials.safeStorageKey(prompting: interactive ? .yes : .no),
               let sealed = ClaudeCredentials.seal(Data(token.utf8), key: key)
         else { return .failure(.keychain) }
-        let scopes = (object["scope"] as? String)?.split(separator: " ").map(String.init) ?? asked
         let id = UsagePoolController.accountPrefix + (uuid ?? UUID().uuidString.lowercased())
         return .success(PoolAccount(id: id, accountUuid: uuid,
                                     email: account?["email_address"] as? String,
@@ -294,6 +297,22 @@ final class AccountSignIn: ObservableObject {
                                     organizationUuid: inside,
                                     scopes: scopes, expires: Date().addingTimeInterval(lifetime),
                                     added: Date(), sealed: sealed))
+    }
+
+    static func grantedScopes(_ value: Any?, requested: [String]) -> [String]? {
+        // An omitted scope means the request was granted unchanged.
+        guard let value else { return requested }
+        guard let list = value as? String else { return nil }
+        let granted = list.split(separator: " ").map(String.init)
+        return granted.contains(scope) ? granted : nil
+    }
+
+    static func grantedLifetime(_ value: Any?) -> TimeInterval? {
+        guard let value else { return Double(lifetime) }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite, number.doubleValue > 0,
+              number.doubleValue < Date.distantFuture.timeIntervalSinceNow else { return nil }
+        return number.doubleValue
     }
 
     static func authorizeURL(redirect: String, verifier: String, state: String,
