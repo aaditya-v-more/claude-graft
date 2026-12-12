@@ -945,6 +945,28 @@ let fewHeight = few.contentView?.fittingSize.height ?? 0
 check(fewHeight > 100 && fewHeight < 400,
       "a dropdown with a few accounts keeps the height it asks for (\(Int(fewHeight)))")
 few.orderOut(nil)
+do {
+    let constrained = NSHostingView(rootView: DropdownColumn(maxHeight: 400) {
+        Text(verbatim: "Head").padding(.vertical, 8)
+    } list: {
+        ForEach(0..<30, id: \.self) { Text("Account \($0)").padding(14) }
+    } foot: {
+        Text(verbatim: "First\nSecond\nThird\nFourth").padding(.vertical, 6)
+        Button("Quit") {}
+    })
+    // A popover can propose a smaller height before it receives the menu's fitting size.
+    constrained.sizingOptions = [.intrinsicContentSize]
+    let window = LayoutWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 340),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = constrained
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    window.orderBack(nil)
+    settle()
+    let height = constrained.fittingSize.height
+    check(height > 399 && height <= 400,
+          "the dropdown leaves room for every line below the list even in a short first frame (\(height))")
+    window.orderOut(nil)
+}
 check(DropdownColumn<EmptyView, EmptyView, EmptyView>.listHeight(list: 900, head: 600, foot: 300, limit: 800)
         == DropdownColumn<EmptyView, EmptyView, EmptyView>.leastList,
       "however crowded the rest, some of the account list stays in view")
