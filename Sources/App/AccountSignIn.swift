@@ -280,9 +280,10 @@ final class AccountSignIn: ObservableObject {
         let login = uuid.map { Allowance(account: $0, organization: inside) }
         if let login, let ownAccount, login.isSame(as: ownAccount) { return .failure(.ownAccount) }
         if let expecting, !expecting.acceptsRenewal(login) { return .failure(.otherAccount) }
-        let lifetime = (object["expires_in"] as? Double) ?? Double(Self.lifetime)
+        guard let lifetime = Self.grantedLifetime(object["expires_in"]) else { return .failure(.unreadable) }
         guard lifetime >= Self.shortest else { return .failure(.shortLived) }
 
+        guard !attempt.isCancelled else { return .failure(.cancelled) }
         guard let key = try? ClaudeCredentials.safeStorageKey(prompting: interactive ? .yes : .no),
               let sealed = ClaudeCredentials.seal(Data(token.utf8), key: key)
         else { return .failure(.keychain) }
@@ -294,6 +295,14 @@ final class AccountSignIn: ObservableObject {
                                     organizationUuid: inside,
                                     scopes: scopes, expires: Date().addingTimeInterval(lifetime),
                                     added: Date(), sealed: sealed))
+    }
+
+    static func grantedLifetime(_ value: Any?) -> TimeInterval? {
+        guard let value else { return Double(lifetime) }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite, number.doubleValue > 0,
+              number.doubleValue < Date.distantFuture.timeIntervalSinceNow else { return nil }
+        return number.doubleValue
     }
 
     static func authorizeURL(redirect: String, verifier: String, state: String,

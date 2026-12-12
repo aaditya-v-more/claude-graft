@@ -64,8 +64,14 @@ struct PoolAccount: Codable, Equatable, Identifiable {
 /// A login and the organization it was made in. One login can sit in two
 /// organizations, and each has an allowance of its own.
 struct Allowance: Equatable {
-    var account: String
-    var organization: String?
+    let account: String
+    let organization: String?
+
+    init(account: String, organization: String? = nil) {
+        // Desktop, the CLI and a renewal can spell the same UUID with different casing.
+        self.account = account.lowercased()
+        self.organization = organization?.lowercased()
+    }
 
     /// An organization nobody has seen is taken for the other's.
     func isSame(as other: Allowance) -> Bool {
@@ -75,10 +81,9 @@ struct Allowance: Equatable {
 
     // An old entry can learn its organization. A known one needs a positive match.
     func acceptsRenewal(_ login: Allowance?) -> Bool {
-        guard let login, !account.isEmpty, account.caseInsensitiveCompare(login.account) == .orderedSame
-        else { return false }
+        guard let login, !account.isEmpty, account == login.account else { return false }
         guard let organization else { return true }
-        return login.organization?.caseInsensitiveCompare(organization) == .orderedSame
+        return login.organization == organization
     }
 
     /// What each goes by wherever accounts are counted: the login alone,
@@ -537,7 +542,7 @@ final class UsagePoolController: ObservableObject {
         var next = sharing
         next.lenders[claude]?.removeAll { $0 == lender }
         if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
-        if save(next) { forgetUnusedAccounts() }
+        save(next, pruning: true)
     }
 
     func assign(_ session: String, to member: String?) {
@@ -705,17 +710,11 @@ final class UsagePoolController: ObservableObject {
                 .map(preset(of:)) ?? Shortcut.IconPreset.next(besides: coloursInUse)
             updated.append(stored)
         }
-        let previous = accounts
-        guard saveAccounts(updated) else { return }
+        var next = sharing
         if !lenders(of: claude).contains(stored.id) {
-            var next = sharing
             next.lenders[claude, default: []].append(stored.id)
-            guard persist(next) else {
-                // A failed second write must not leave an unlisted login behind.
-                if Graft.writePrivateJSON(previous, to: UsagePool.accountsFile) { accounts = previous }
-                return
-            }
         }
+        guard persist(next, accounts: updated) else { return }
         sync()
         askUsage(of: stored.id)
     }
@@ -763,7 +762,7 @@ final class UsagePoolController: ObservableObject {
             next.lenders[claude]?.removeAll { $0 == id }
             if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
         }
-        if save(next) { forgetUnusedAccounts() }
+        save(next, pruning: true)
     }
 
     /// The Claudes drawing on an account, the command line and Pi.
@@ -771,13 +770,15 @@ final class UsagePoolController: ObservableObject {
         (claudes + [Self.commandLineKey, Self.piKey]).filter { lenders(of: $0).contains(lender) }
     }
 
-    private func forgetUnusedAccounts() {
-        let used = Set(sharing.lenders.values.flatMap { $0 })
+    @discardableResult
+    private func persistAndPrune(_ next: UsageSharing) -> Bool {
+        let used = Set(next.lenders.values.flatMap { $0 })
         let kept = accounts.filter { used.contains($0.id) }
-        guard kept.count != accounts.count else { return }
-        guard saveAccounts(kept) else { return }
+        guard kept.count != accounts.count else { return persist(next) }
+        guard persist(next, accounts: kept) else { return false }
         heard = heard.filter { used.contains($0.key) }
         seenOnWeb = seenOnWeb.filter { used.contains($0.key) }
+        return true
     }
 
     /// Only an account's own login is renewed from here; a Claude's is
@@ -1073,8 +1074,8 @@ final class UsagePoolController: ObservableObject {
     }
 
     @discardableResult
-    private func save(_ next: UsageSharing) -> Bool {
-        guard persist(next) else { return false }
+    private func save(_ next: UsageSharing, pruning: Bool = false) -> Bool {
+        guard pruning ? persistAndPrune(next) : persist(next) else { return false }
         Diagnostics.note("usage sharing changed", ["borrowers": next.lenders.count,
                                                    "lenders": next.lenders.values.map(\.count).reduce(0, +)])
         sync()
@@ -1083,6 +1084,30 @@ final class UsagePoolController: ObservableObject {
 
     private func persist(_ next: UsageSharing) -> Bool {
         guard write(next, to: UsagePool.settingsFile) else { return false }
+        sharing = next
+        return true
+    }
+
+    // A failed borrower write must neither strand a new login nor discard an old one.
+    private func persist(_ next: UsageSharing, accounts updated: [PoolAccount]) -> Bool {
+        guard loadProblem == nil else { return false }
+        if next == sharing { return saveAccounts(updated) }
+        let file = UsagePool.accountsFile
+        let before = try? Data(contentsOf: file)
+        guard !Graft.isSymlink(file), before != nil || !Graft.exists(file) else {
+            saveProblem = Graft.unreadableList(file)
+            return false
+        }
+        guard write(updated, to: file) else { return false }
+        guard write(next, to: UsagePool.settingsFile) else {
+            let restored = before.map { Graft.writePrivateData($0, to: file) } ?? (unlink(file.path) == 0)
+            if !restored {
+                readProblem = Graft.unreadableList(file)
+                saveProblem = readProblem
+            }
+            return false
+        }
+        accounts = updated
         sharing = next
         return true
     }
@@ -1132,7 +1157,7 @@ final class UsagePoolController: ObservableObject {
         let held = Self.holders(next.holders ?? [:], hearing: status?.sessions ?? [], known: known)
         next.holders = held.isEmpty ? nil : held
         guard next != sharing else { return }
-        if persist(next) { forgetUnusedAccounts() }
+        persistAndPrune(next)
     }
 
     static let holdersKept = 256

@@ -7610,6 +7610,10 @@ do {
     let personal = Allowance(account: "login", organization: "org-a")
     let team = Allowance(account: "login", organization: "org-b")
     let unseen = Allowance(account: "login")
+    let differentlyCased = Allowance(account: "LOGIN", organization: "ORG-A")
+    check(personal.isSame(as: differentlyCased)
+            && Set(Allowance.names(["one": personal, "two": differentlyCased]).values) == ["login"],
+          "two spellings of the same account and organization share one allowance")
     check(Allowance.names(["main": personal, "account:login": unseen,
                            "other": Allowance(account: "else", organization: "org-a")])
             == ["main": "login", "account:login": "login", "other": "else"],
@@ -8355,18 +8359,35 @@ do {
                 && (try? Data(contentsOf: list)) == saved && (try? Data(contentsOf: settings)) == sharing,
               "a damaged shortcut list is never replaced with a draft or treated as a reason to forget lenders")
         try! fm.removeItem(at: profiles)
+        try! fm.removeItem(at: list)
+        try! fm.createDirectory(at: list, withIntermediateDirectories: true)
+        here.removeLender(work.id, from: main)
+        check(here.saveProblem != nil && here.accounts.count == 2 && here.lenders(of: main).contains(work.id)
+                && (try? Data(contentsOf: settings)) == sharing,
+              "removing the last borrower waits until the account list can be saved too")
+        try! fm.removeItem(at: list)
+        try! saved.write(to: list)
         try! fm.removeItem(at: settings)
         try! fm.createDirectory(at: settings, withIntermediateDirectories: true)
         here.remove(account: work.id)
-        check(here.saveProblem != nil && here.accounts.count == 2 && here.lenders(of: main).contains(work.id),
+        check(here.saveProblem != nil && here.accounts.count == 2 && here.lenders(of: main).contains(work.id)
+                && (try? Data(contentsOf: list)) == saved,
               "a failed save keeps the borrower and its account together")
         here.add(account("account:b", uuid: "b", sealed: "third"), to: main)
-        check(here.saveProblem != nil && here.accounts.count == 2 && UsagePoolController().accounts.count == 2,
+        check(here.saveProblem != nil && here.accounts.count == 2 && UsagePoolController().accounts.count == 2
+                && (try? Data(contentsOf: list)) == saved,
               "a failed second save leaves no unlisted login behind")
         try! fm.removeItem(at: settings)
         here.remove(account: work.id)
         check(here.saveProblem == nil && UsagePoolController().accounts.map(\.sealed) == ["unknown"],
               "the change can be tried again as soon as the folder is writable")
+        try! fm.removeItem(at: list)
+        try! fm.removeItem(at: settings)
+        let empty = UsagePoolController()
+        try! fm.createDirectory(at: settings, withIntermediateDirectories: true)
+        empty.add(work, to: main)
+        check(empty.saveProblem != nil && empty.accounts.isEmpty && empty.sharing.lenders.isEmpty && !Graft.exists(list),
+              "a failed first borrower write leaves no account file behind")
     }
 
     try? fm.createDirectory(at: Graft.mainProfile, withIntermediateDirectories: true)
@@ -8633,6 +8654,11 @@ do {
           "and once it closes the copies come out, leaving everything else in every folder as it was")
     _ = ClaudeCodeEnvironment.settle(wanted: [:], key: key, relay: nil, relayReady: false, running: { _ in false })
 
+    let invalidLifetimes: [Any] = [true, "invalid", Double.infinity, -30.0, 1e100, NSNull()]
+    check(AccountSignIn.grantedLifetime(nil) == Double(AccountSignIn.lifetime)
+            && AccountSignIn.grantedLifetime(3600) == 3600
+            && invalidLifetimes.allSatisfy { AccountSignIn.grantedLifetime($0) == nil },
+          "an invalid lifetime cannot turn into a year of access or an impossible date")
     let verifier = AccountSignIn.randomToken()
     check(verifier.count == 43 && !verifier.contains { "+/=".contains($0) },
           "a sign-in's secrets are thirty-two random bytes, written the way a URL can carry them")

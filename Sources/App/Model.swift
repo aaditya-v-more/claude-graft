@@ -144,6 +144,13 @@ struct Shortcut: Codable, Identifiable, Hashable {
 
 extension Graft {
     static func writePrivateJSON<Value: Encodable>(_ value: Value, to file: URL, sortedKeys: Bool = false) -> Bool {
+        let encoder = JSONEncoder()
+        if sortedKeys { encoder.outputFormatting = .sortedKeys }
+        guard let data = try? encoder.encode(value) else { return false }
+        return writePrivateData(data, to: file)
+    }
+
+    static func writePrivateData(_ data: Data, to file: URL) -> Bool {
         let folder = file.deletingLastPathComponent()
         let manager = FileManager.default
         try? manager.createDirectory(at: folder, withIntermediateDirectories: true,
@@ -151,10 +158,7 @@ extension Graft {
         // Both the temporary file and its replacement can contain private text or a sealed login.
         let staged = folder.appending(path: ".\(file.lastPathComponent)-\(UUID().uuidString).tmp")
         defer { try? manager.removeItem(at: staged) }
-        let encoder = JSONEncoder()
-        if sortedKeys { encoder.outputFormatting = .sortedKeys }
-        guard let data = try? encoder.encode(value),
-              manager.createFile(atPath: staged.path, contents: data, attributes: [.posixPermissions: 0o600])
+        guard manager.createFile(atPath: staged.path, contents: data, attributes: [.posixPermissions: 0o600])
         else { return false }
         return rename(staged.path, file.path) == 0
     }
