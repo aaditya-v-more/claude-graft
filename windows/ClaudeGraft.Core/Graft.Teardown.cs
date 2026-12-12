@@ -82,7 +82,7 @@ public static partial class Graft
             {
                 var here = File.ReadAllBytes(Path.Combine(mine, name));
                 var there = File.ReadAllBytes(Path.Combine(theirs, name));
-                if (!here.AsSpan().SequenceEqual(there)) continue;
+                if (!MirrorData(here).AsSpan().SequenceEqual(MirrorData(there))) continue;
                 File.Delete(Path.Combine(mine, name));
                 removed++;
             }

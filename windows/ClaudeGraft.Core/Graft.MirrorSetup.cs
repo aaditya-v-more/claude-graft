@@ -79,7 +79,7 @@ public static partial class Graft
             {
                 var mine = File.ReadAllBytes(Path.Combine(folder, name));
                 var theirs = File.ReadAllBytes(Path.Combine(source, name));
-                if (!mine.AsSpan().SequenceEqual(theirs)) continue;
+                if (!MirrorData(mine).AsSpan().SequenceEqual(MirrorData(theirs))) continue;
                 File.Delete(Path.Combine(folder, name));
                 dropped++;
             }
@@ -187,19 +187,27 @@ public static partial class Graft
             return Path.Combine(ownAccountPath, CounterpartDirectory(ownAccountPath, org) ?? org);
         }).ToList();
         var theirs = orgs.Select(org => Path.Combine(theirAccount, org)).ToList();
+        // A lender signing into the borrower's account can move the source of an existing pair.
+        var paired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in MirrorPairsBorrowedBy(dst))
+        {
+            if (PairFolders(key) is not (string folder, string old)) continue;
+            var i = mine.FindIndex(path => Fs.SamePath(path, folder));
+            if (i < 0) continue;
+            paired.Add(mine[i]);
+            if (!Fs.SamePath(old, theirs[i])) Repair(mine[i], old);
+        }
         ForgetStalePairs(dst, mine.Zip(theirs).Select(p => (p.First, p.Second)).ToList());
 
-        // Read before the store is opened, and held for every organization: the
-        // first pass stashes the store as a whole, so asking again after the
-        // first pairing would say no to seeding the rest.
-        var firstPass = MirrorPairsBorrowedBy(dst).Count == 0;
-        if (firstPass)
-            for (var i = 0; i < mine.Count; i++) DropBorrowedCopies(mine[i], theirs[i], dst);
-        OpenForMirror(dst, firstPass);
+        // Only the first pass over the whole store can put every organization away together.
+        for (var i = 0; i < mine.Count; i++)
+            if (!paired.Contains(mine[i])) DropBorrowedCopies(mine[i], theirs[i], dst);
+        OpenForMirror(dst, firstPass: paired.Count == 0);
         for (var i = 0; i < mine.Count; i++)
         {
-            OpenForMirror(mine[i], firstPass: false);
-            if (firstPass) SeedOwnChats(mine[i], dst);
+            var newOrg = !paired.Contains(mine[i]);
+            OpenForMirror(mine[i], firstPass: newOrg && paired.Count != 0);
+            if (newOrg) SeedOwnChats(mine[i], dst);
             MirrorChatFolders(mine[i], theirs[i]);
         }
     }

@@ -1067,6 +1067,7 @@ enum Graft {
     /// record filed through a link counts the same as one filed beside it.
     static func sessionStoreContents() -> StoreContents {
         var contents = StoreContents()
+        var visitedStores: Set<String> = []
         var walked: Set<String> = []
 
         for profile in sessionStoreProfiles() {
@@ -1082,12 +1083,15 @@ enum Graft {
                     let orgDir = accountDir.appending(path: org)
                     guard let names = try? fm.contentsOfDirectory(atPath: orgDir.path) else { continue }
                     let resolved = orgDir.resolvingSymlinksInPath().path
-                    contents.stores.insert(resolved)
+                    guard visitedStores.insert(resolved).inserted else { continue }
+                    var wholeRead = true
                     for name in names.sorted() {
                         let file = orgDir.appending(path: name).resolvingSymlinksInPath()
-                        guard walked.insert(file.path).inserted else { continue }
+                        walked.insert(file.path)
                         if name.hasPrefix("local_"), name.hasSuffix(".json") {
                             let sessions = sessions(ofRecordAt: file)
+                            // A torn record can hide the very session a second pass would withdraw.
+                            if sessions.cliSessionId == nil { wholeRead = false }
                             // The first store to hold it keeps it. A mirrored
                             // record sits in two, and letting the last one win
                             // left the place a session was filed changing from
@@ -1111,6 +1115,7 @@ enum Graft {
                             }
                         }
                     }
+                    if wholeRead { contents.stores.insert(resolved) }
                 }
             }
         }
@@ -1153,9 +1158,12 @@ enum Graft {
                                   forkedFrom: record?["forkedFromSessionId"] as? String)
         }
 
-        recordCacheLock.lock()
-        recordCache[url.path] = (stamp, size, sessions)
-        recordCacheLock.unlock()
+        // A failed read can recover without a change of size or timestamp.
+        if sessions.cliSessionId != nil {
+            recordCacheLock.lock()
+            recordCache[url.path] = (stamp, size, sessions)
+            recordCacheLock.unlock()
+        }
         return sessions
     }
 
@@ -3135,28 +3143,31 @@ enum Graft {
                     in: dst.appending(path: ownAccountDir), for: org) ?? org)
         }
         let theirs = orgs.map { theirAccount.appending(path: $0) }
+        // A lender signing into the borrower's account can move the source of an existing pair.
+        var paired: Set<URL> = []
+        for key in mirrorPairs(borrowedBy: dst) {
+            guard let old = pairFolders(key),
+                  let i = mine.firstIndex(where: { samePath($0, old.one) }) else { continue }
+            paired.insert(mine[i])
+            if !samePath(old.other, theirs[i]) { repair(mine[i], from: old.other) }
+        }
         forgetStalePairs(under: dst,
                          keeping: zip(mine, theirs).map { (mine: $0, theirs: $1) })
 
-        // Read before the store is opened, and held for every organization
-        // under it: the first pass stashes the store as a whole, so asking
-        // again after the first organization has been paired would say no to
-        // seeding all the rest.
-        let firstPass = mirrorPairs(borrowedBy: dst).isEmpty
-        if firstPass {
-            for (folder, source) in zip(mine, theirs) {
-                dropBorrowedCopies(from: folder, sharing: source, store: dst)
-            }
+        // Only the first pass over the whole store can put every organization away together.
+        for (folder, source) in zip(mine, theirs) where !paired.contains(folder) {
+            dropBorrowedCopies(from: folder, sharing: source, store: dst)
         }
-        openForMirror(dst, firstPass: firstPass)
+        openForMirror(dst, firstPass: paired.isEmpty)
         for (folder, source) in zip(mine, theirs) {
             // The path is made here, where the profile is known to be a real one
             // being configured, rather than in the keeping-in-step pass, which
             // must not build a deleted profile back up around a folder it wanted
             // to write into. Without this the pass found no parent and did
             // nothing, which is a same-account graft that mirrored not one file.
-            openForMirror(folder, firstPass: false)
-            if firstPass { seedOwnChats(into: folder, store: dst) }
+            let newOrg = !paired.contains(folder)
+            openForMirror(folder, firstPass: newOrg && !paired.isEmpty)
+            if newOrg { seedOwnChats(into: folder, store: dst) }
             mirrorChatFolders(folder, source)
         }
     }
@@ -3241,7 +3252,8 @@ enum Graft {
     /// own history to the one it borrowed from and keep nothing back.
     private static func handBack(_ mine: URL, to theirs: URL) -> Int {
         let profilePath = profile(ofChatFolder: mine).resolvingSymlinksInPath().path + "/"
-        guard mine.resolvingSymlinksInPath().path.hasPrefix(profilePath),
+        guard isDirectory(mine), isDirectory(theirs),
+              mine.resolvingSymlinksInPath().path.hasPrefix(profilePath),
               !samePath(mine, theirs) else { return 0 }
         mirrorChatFolders(mine, theirs)
         let store = mine.deletingLastPathComponent().deletingLastPathComponent()

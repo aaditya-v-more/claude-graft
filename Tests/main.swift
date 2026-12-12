@@ -4335,6 +4335,38 @@ do {
 }
 
 do {
+    try? fm.removeItem(at: Graft.claudeProjects)
+    try? fm.removeItem(at: Graft.sessionRecordStateFile)
+    let account = "a4a4a4a4-a4a4-4a4a-8a4a-a4a4a4a4a4a4"
+    let org = "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b4"
+    let id = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4"
+    let home = makeProfile("Claude-Torn", account: account, org: org)
+    let alias = makeProfile("Claude-Torn-Link", account: "OTHER", org: "LINK")
+    defer { for profile in [home, alias] { try? fm.removeItem(at: profile) } }
+    let folder = home.appending(path: "claude-code-sessions/\(account)/\(org)")
+    linkTheOldWay(alias.appending(path: "claude-code-sessions/OTHER/LINK"), to: folder)
+    let record = folder.appending(path: "local_original.json")
+    let good = Data("{\"cliSessionId\":\"\(id)\",\"isArchived\":true}".utf8)
+    let stamp = Date(timeIntervalSince1970: 1_600_000_000)
+    try! Data(repeating: 123, count: good.count).write(to: record)
+    try! fm.setAttributes([.modificationDate: stamp], ofItemAtPath: record.path)
+    _ = makeTranscript(session: id, owner: account, org: org)
+
+    check(Graft.fileMissingSessionRecords(filingInto: [home]).isEmpty,
+          "a torn record seen through two profiles does not get a second, unarchived copy")
+    let store = folder.resolvingSymlinksInPath().path
+    Graft.saveSessionRecordState(Graft.SessionRecordState(records: [id: store]))
+    for _ in 0..<2 { Graft.fileMissingSessionRecords(filingInto: [home]) }
+    let state = Graft.loadSessionRecordState()
+    check(state.withdrawn.isEmpty && state.vanished.isEmpty && state.records[id] == store,
+          "two passes unable to read a record never count it as deleted")
+    try! good.write(to: record)
+    try! fm.setAttributes([.modificationDate: stamp], ofItemAtPath: record.path)
+    check(Graft.sessionStoreContents().records[id] == store,
+          "a failed read is retried even when the size and timestamp are unchanged")
+}
+
+do {
     // A store this pass could not read is not a store with nothing in it.
     // Everything sitting in one looks unfiled from outside, and a record
     // written fresh says the session is not archived — so a graft that
@@ -5406,6 +5438,31 @@ do {
 }
 
 do {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let lender = makeProfile("Claude-Joins", account: "FIRST", org: "OLD", chats: ["first"])
+    let borrower = makeProfile("Claude-Joins-B", account: "NEXT", org: "HOME", chats: ["own"])
+    Graft.graft(from: lender, into: borrower)
+    let mine = borrower.appending(path: "claude-code-sessions/NEXT/HOME")
+    try! Data("{}".utf8).write(to: mine.appending(path: "local_during.json"))
+
+    _ = makeProfile("Claude-Joins", account: "NEXT", org: "HOME", chats: ["second"])
+    _ = makeProfile("Claude-Joins", account: "NEXT", org: "EXTRA", chats: ["shared"])
+    _ = makeProfile("Claude-Joins-B", account: "NEXT", org: "EXTRA", chats: ["private"])
+    Graft.graft(from: lender, into: borrower)
+    check(records(in: lender.appending(path: "claude-code-sessions/FIRST/OLD"))
+          == ["local_during.json", "local_first.json", "local_own.json"],
+          "when a lender joins the borrower's account, a chat started earlier stays with the old account")
+    check(records(in: lender.appending(path: "claude-code-sessions/NEXT/HOME"))
+          == ["local_own.json", "local_second.json"],
+          "the old account's history never crosses into the new one")
+    check(records(in: mine) == ["local_own.json", "local_second.json"],
+          "the borrower now sees the new account's chats and its own")
+    Graft.ungraft(borrower)
+    check(chatsVisible(to: borrower) == ["local_own.json", "local_private.json"],
+          "going back keeps the borrower's own chats from both the existing and newly shared organizations")
+}
+
+do {
     // The pass that must never happen: `apply` runs on every launch, so a
     // second one that put the borrowed chats away as though they were the
     // profile's own would empty the sidebar and fetch it all again, for ever.
@@ -5455,6 +5512,18 @@ do {
           "with the source gone there is nowhere to hand the copies back, so they stay")
     check(Graft.loadMirrorState().pairs.isEmpty,
           "the pair still goes, since there is nothing left to keep in step")
+}
+
+do {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let lender = makeProfile("Claude-Gone-Org", account: "GONE", org: "ORG", chats: ["borrowed"])
+    let borrower = makeProfile("Claude-Gone-Org-B", account: "MINE", org: "ORG")
+    Graft.graft(from: lender, into: borrower)
+    let folder = lender.appending(path: "claude-code-sessions/GONE/ORG")
+    try! fm.removeItem(at: folder)
+    Graft.ungraft(borrower)
+    check(!Graft.exists(folder) && chatsVisible(to: borrower) == ["local_borrowed.json"],
+          "a handover keeps the remaining copy when just the lender's organization folder is gone")
 }
 
 do {
@@ -6310,7 +6379,7 @@ do {
     // A plugin folder sits beside the account directories without being one. A
     // walk that took it for an account reported its organization folders as
     // chat stores of their own.
-    let profile = makeProfile("Claude-Plugin-Walk", account: "6a6a6a6a", org: "6b6b6b6b", chats: ["p"])
+    let profile = makeProfile("Claude-Plugin-Walk", account: "6a6a6a6a", org: "6b6b6b6b")
     try! fm.createDirectory(at: profile.appending(path: "claude-code-sessions/skills-plugin/6b6b6b6b"),
                             withIntermediateDirectories: true)
     let read = Graft.sessionStoreContents().stores.filter { $0.hasPrefix(profile.path + "/") }
