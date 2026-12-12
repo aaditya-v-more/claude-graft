@@ -43,6 +43,21 @@ func openProfile(_ shortcut: Shortcut) {
 func pids(_ profile: URL) -> [pid_t] {
     Graft.processes().filter { Graft.isClaudeProcess($0.command) && Graft.carriesDataDir($0.command, profile) }.map(\.id)
 }
+func checkFrontWindow(_ pid: pid_t?, _ message: String) {
+    var frontBeforeWindow = false
+    let visible = until {
+        guard let pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        // Electron can take focus before it orders its window in front of the next profile.
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let showing = (windows as? [[String: Any]])?.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
+        } == true
+        if !showing { frontBeforeWindow = true }
+        return showing
+    }
+    if frontBeforeWindow { print("    the profile took focus before a window appeared") }
+    check(visible, message)
+}
 func launches(_ profile: URL) -> Int {
     let log = (try? String(contentsOf: Diagnostics.file, encoding: .utf8)) ?? ""
     return log.split(separator: "\n").filter { line in
@@ -79,24 +94,22 @@ do {
     openProfile(first)
     check(until { pids(first.profileDir).count == 1 }, "the selected profile opens its own Claude while another pass holds the state lock")
 }
-// The first browser process appears before its window can take focus from a later one.
-check(until { pids(first.profileDir).first.map { NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 } == true },
-      "the first profile reaches the front before the second is requested")
+let firstPID = pids(first.profileDir).first
+checkFrontWindow(firstPID, "the first profile has a window in front before the second is requested")
 openProfile(second)
 check(until { pids(second.profileDir).count == 1 }, "the renamed second shortcut launches while the first is running")
 check(launches(second.profileDir) == 1, "the selected shortcut actually reaches its launcher")
 let secondPID = pids(second.profileDir).first
-check(until { secondPID != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == secondPID },
-      "the second profile's window is brought forward")
+checkFrontWindow(secondPID, "the second profile's window is brought forward")
 openProfile(first)
-check(until { pids(first.profileDir).first.map { NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 } == true },
-      "Open can bring the first profile forward again")
+check(until { launches(first.profileDir) == 2 }, "switching back runs the first shortcut again")
+checkFrontWindow(firstPID, "Open can bring the first profile forward again")
 openProfile(second)
 check(until { launches(second.profileDir) >= 2 }, "a repeated click still runs the shortcut's profile check")
-check(until { secondPID != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == secondPID },
-      "reopening the second profile activates its existing window")
+checkFrontWindow(secondPID, "reopening the second profile activates its existing window")
 settle(1)
-check(pids(second.profileDir) == secondPID.map { [$0] }, "repeated Open never creates a second Claude on the same profile")
+check(pids(first.profileDir) == firstPID.map { [$0] } && pids(second.profileDir) == secondPID.map { [$0] },
+      "repeated Open keeps exactly the original Claude on each profile")
 
 let hidden = temporary.appending(path: "Missing shortcut.app")
 try fm.moveItem(at: renamed, to: hidden)
