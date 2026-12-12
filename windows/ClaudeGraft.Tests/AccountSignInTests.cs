@@ -102,6 +102,18 @@ public sealed class PoolAccountsTests : IDisposable
         Assert.Equal("new", PoolAccounts.Unseal(Assert.Single(PoolAccounts.Load()).Sealed));
     }
 
+    [Fact(DisplayName = "adding a login with no organization cannot overwrite a known organization's login")]
+    public void MissingOrganization()
+    {
+        var work = new PoolAccount { Id = "account:u", AccountUuid = "u", OrganizationUuid = "org", Sealed = "work" };
+        PoolAccounts.Save([work]);
+        var other = PoolAccounts.Add(work with { OrganizationUuid = null, Sealed = "unknown" });
+        Assert.NotEqual(work.Id, other.Id);
+        Assert.Equal("work", PoolAccounts.Load().Single(a => a.Id == work.Id).Sealed);
+        Assert.Equal(work.Id, PoolAccounts.Add(work with { Sealed = "updated" }).Id);
+        Assert.Equal("unknown", PoolAccounts.Load().Single(a => a.Id == other.Id).Sealed);
+    }
+
     [Fact(DisplayName = "renewing changes only the selected login and requires the same account and organization")]
     public void Renew()
     {

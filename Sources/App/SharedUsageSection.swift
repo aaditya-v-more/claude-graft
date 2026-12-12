@@ -55,7 +55,9 @@ struct SharedUsageSection: View {
 
     var body: some View {
         Section {
-            if !UsagePoolController.isSupported {
+            if let message = pool.loadProblem {
+                OneLineNote(text: message, more: nil, topic: "Shared usage", attention: true, id: "shared-usage.problem")
+            } else if !UsagePoolController.isSupported {
                 Text("Sharing usage needs macOS 15 or later.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -81,7 +83,7 @@ struct SharedUsageSection: View {
                           info: isPi ? Self.piExplanation
                               : isCommandLine ? Self.commandLineExplanation : Self.explanation,
                           id: "shared-usage-info", caution: Self.caution) {
-                if UsagePoolController.isSupported { headerTrailing }
+                if UsagePoolController.isSupported && pool.loadProblem == nil { headerTrailing }
             }
         }
     }
@@ -188,7 +190,7 @@ struct SharedUsageSection: View {
     /// on, then the reminder.
     private var noteLines: [(text: String, attention: Bool, id: String)] {
         var lines: [(text: String, attention: Bool, id: String)] = []
-        if !lenders.isEmpty, let problem = problem ?? pool.problem {
+        if let problem = pool.saveProblem ?? (lenders.isEmpty ? nil : problem ?? pool.problem) {
             lines.append((problem, true, "shared-usage.problem"))
         }
         if let line = environmentLine {

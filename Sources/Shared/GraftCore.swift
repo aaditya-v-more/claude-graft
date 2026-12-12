@@ -1220,7 +1220,7 @@ enum Graft {
     }
 
     // Only a missing file starts a new history. A failed read must leave withdrawals and pairs intact.
-    private static func readState<State: Decodable>(at file: URL, empty: State) -> State? {
+    static func readState<State: Decodable>(at file: URL, empty: State) -> State? {
         var info = stat()
         if lstat(file.path, &info) != 0, errno == ENOENT { return empty }
         do {

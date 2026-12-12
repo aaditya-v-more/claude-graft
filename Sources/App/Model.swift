@@ -141,19 +141,43 @@ struct Shortcut: Codable, Identifiable, Hashable {
     var profileDir: URL { Graft.applicationSupport.appending(path: folder) }
 }
 
+extension Graft {
+    static func writePrivateJSON<Value: Encodable>(_ value: Value, to file: URL) -> Bool {
+        let folder = file.deletingLastPathComponent()
+        let manager = FileManager.default
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                     attributes: [.posixPermissions: 0o700])
+        // Both the temporary file and its replacement can contain private text or a sealed login.
+        let staged = folder.appending(path: ".\(file.lastPathComponent)-\(UUID().uuidString).tmp")
+        defer { try? manager.removeItem(at: staged) }
+        guard let data = try? JSONEncoder().encode(value),
+              manager.createFile(atPath: staged.path, contents: data, attributes: [.posixPermissions: 0o600])
+        else { return false }
+        return rename(staged.path, file.path) == 0
+    }
+
+    static func unreadableList(_ file: URL) -> String {
+        L10n.format("Graft could not read %@. Restore the file and reopen Graft to edit this list.", file.lastPathComponent)
+    }
+}
+
 final class ShortcutStore: ObservableObject {
     @Published var shortcuts: [Shortcut] = [] { didSet { save() } }
+    private(set) var loadProblem: String?
 
     private let file: URL = Graft.shortcutsFile
 
     init() {
-        if let data = try? Data(contentsOf: file),
-           let decoded = try? JSONDecoder().decode([Shortcut].self, from: data) {
-            shortcuts = decoded
+        guard let decoded = Graft.readState(at: file, empty: [Shortcut]()),
+              Set(decoded.map(\.id)).count == decoded.count else {
+            loadProblem = Graft.unreadableList(file)
+            return
         }
+        shortcuts = decoded
     }
 
     private func save() {
+        guard loadProblem == nil else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         // Sorted, because the encoder's own key order changes from one run to
@@ -194,6 +218,7 @@ final class ShortcutStore: ObservableObject {
     /// Returns a message when the profile could not be removed.
     @discardableResult
     func delete(_ id: UUID, deletingProfile: Bool = false) -> String? {
+        if let loadProblem { return loadProblem }
         guard let shortcut = shortcut(id) else { return nil }
         guard Graft.enterStateLock() else { return Graft.StateLockError.unavailable.localizedDescription }
         defer { Graft.leaveStateLock() }

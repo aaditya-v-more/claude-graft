@@ -71,6 +71,10 @@ final class AccountSignIn: ObservableObject {
                        _ signIn: @escaping (Progress) -> Result<PoolAccount, Failure>,
                        then keep: @escaping (PoolAccount) -> Void) {
         if case .waiting = phase { return }
+        if let problem = pool.loadProblem {
+            phase = .failed(place, message: problem)
+            return
+        }
         phase = .waiting(place)
         let attempt = Progress(totalUnitCount: 1)
         current = attempt
@@ -82,7 +86,11 @@ final class AccountSignIn: ObservableObject {
                 switch result {
                 case .success(let account):
                     keep(account)
-                    self.phase = .idle
+                    if let problem = self.pool.saveProblem {
+                        self.phase = .failed(place, message: problem)
+                    } else {
+                        self.phase = .idle
+                    }
                 case .failure(.cancelled):
                     self.phase = .idle
                 case .failure(let failure):

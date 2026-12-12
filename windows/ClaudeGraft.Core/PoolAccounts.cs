@@ -157,8 +157,8 @@ public static class PoolAccounts
 
     internal static int Existing(List<PoolAccount> accounts, PoolAccount account)
     {
-        if (Allowance.For(account.AccountUuid, account.OrganizationUuid) is not { } identity) return -1;
-        var matching = accounts.FindAll(a => identity.Matches(Allowance.For(a.AccountUuid, a.OrganizationUuid)));
+        if (string.IsNullOrWhiteSpace(account.AccountUuid)) return -1;
+        var matching = accounts.FindAll(a => a.AcceptsRenewal(account.AccountUuid, account.OrganizationUuid));
         var exact = matching.FirstOrDefault(a => string.Equals(a.OrganizationUuid, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase));
         var previous = exact ?? (matching.Count == 1 ? matching[0] : null);
         return previous is null ? -1 : accounts.IndexOf(previous);

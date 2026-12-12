@@ -64,7 +64,7 @@ final class DictationHistory: ObservableObject {
     /// What a recording has heard so far, until it ends.
     func keepUnfinished(_ words: String, for recording: Recording, keeping limit: Int, at: Date = Date()) {
         guard recording.generation == generation, limit > 0, !words.isEmpty else { return }
-        if write(Entry(id: recording.id, at: at, words: words), to: unfinished) {
+        if Graft.writePrivateJSON(Entry(id: recording.id, at: at, words: words), to: unfinished) {
             unfinishedID = recording.id
         }
     }
@@ -113,20 +113,7 @@ final class DictationHistory: ObservableObject {
             try? FileManager.default.removeItem(at: file)
             return !FileManager.default.fileExists(atPath: file.path)
         }
-        return write(entries, to: file)
-    }
-
-    private func write<Value: Encodable>(_ value: Value, to place: URL) -> Bool {
-        let manager = FileManager.default
-        let folder = place.deletingLastPathComponent()
-        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        // The words must be private even before the rename.
-        let staged = folder.appending(path: ".dictation-\(UUID().uuidString).tmp")
-        defer { try? manager.removeItem(at: staged) }
-        guard let data = try? JSONEncoder().encode(value),
-              manager.createFile(atPath: staged.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { return false }
-        return rename(staged.path, place.path) == 0
+        return Graft.writePrivateJSON(entries, to: file)
     }
 
     private static func read<Value: Decodable>(_ type: Value.Type, from place: URL) -> Value? {

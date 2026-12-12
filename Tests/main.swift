@@ -8198,6 +8198,71 @@ do {
     check(pool.accounts.isEmpty && pool.sharing.lenders.isEmpty && UsagePoolController().accounts.isEmpty,
           "removing an account takes it out of every Claude at once, and its login with it")
 
+    do {
+        let previous = Graft.applicationSupportOverride
+        Graft.applicationSupportOverride = root.appending(path: "account-storage")
+        defer { Graft.applicationSupportOverride = previous }
+        let list = UsagePool.accountsFile
+        let settings = UsagePool.settingsFile
+        let profiles = Graft.shortcutsFile
+        let here = UsagePoolController()
+        var work = account("account:a", uuid: "a", sealed: "work")
+        work.organizationUuid = "org"
+        here.add(work, to: main)
+        here.add(account("account:a", uuid: "a", sealed: "unknown"), to: main)
+        check(here.accounts.map(\.sealed) == ["work", "unknown"] && Set(here.accounts.map(\.id)).count == 2,
+              "adding a login with no organization does not replace a known organization's login or reuse its key")
+        work.sealed = "updated"
+        here.add(work, to: main)
+        check(here.accounts.map(\.sealed) == ["updated", "unknown"],
+              "an exact organization still wins when an older login has no organization")
+        let saved = try! Data(contentsOf: list)
+        let sharing = try! Data(contentsOf: settings)
+        check([list, settings].allSatisfy { (try? fm.attributesOfItem(atPath: $0.path)[.posixPermissions] as? Int) == 0o600 },
+              "only this user can read the account file and its list of borrowers")
+        let broken = Data("[".utf8)
+        for bad in [broken, try! JSONEncoder().encode([work, work])] {
+            try! bad.write(to: list)
+            let damaged = UsagePoolController()
+            damaged.add(work, to: main)
+            damaged.remove(account: work.id)
+            check(damaged.loadProblem != nil && (try? Data(contentsOf: list)) == bad
+                    && (try? Data(contentsOf: settings)) == sharing,
+                  "an unreadable or ambiguous account list leaves both the logins and their borrowers intact")
+        }
+        try! saved.write(to: list)
+        try! broken.write(to: settings)
+        let damaged = UsagePoolController()
+        damaged.removeLender(work.id, from: main)
+        damaged.rename(work.id, to: "New")
+        check(damaged.loadProblem != nil && (try? Data(contentsOf: list)) == saved
+                && (try? Data(contentsOf: settings)) == broken,
+              "an unreadable list of borrowers cannot cost a login its place or its name")
+        try! sharing.write(to: settings)
+        try! broken.write(to: profiles)
+        let store = ShortcutStore()
+        store.shortcuts.append(Shortcut(name: "Draft"))
+        let blocked = UsagePoolController()
+        blocked.attach(store: store, usage: UsageMonitor())
+        blocked.remove(account: work.id)
+        check(store.loadProblem != nil && blocked.loadProblem != nil && (try? Data(contentsOf: profiles)) == broken
+                && (try? Data(contentsOf: list)) == saved && (try? Data(contentsOf: settings)) == sharing,
+              "a damaged shortcut list is never replaced with a draft or treated as a reason to forget lenders")
+        try! fm.removeItem(at: profiles)
+        try! fm.removeItem(at: settings)
+        try! fm.createDirectory(at: settings, withIntermediateDirectories: true)
+        here.remove(account: work.id)
+        check(here.saveProblem != nil && here.accounts.count == 2 && here.lenders(of: main).contains(work.id),
+              "a failed save keeps the borrower and its account together")
+        here.add(account("account:b", uuid: "b", sealed: "third"), to: main)
+        check(here.saveProblem != nil && here.accounts.count == 2 && UsagePoolController().accounts.count == 2,
+              "a failed second save leaves no unlisted login behind")
+        try! fm.removeItem(at: settings)
+        here.remove(account: work.id)
+        check(here.saveProblem == nil && UsagePoolController().accounts.map(\.sealed) == ["unknown"],
+              "the change can be tried again as soon as the folder is writable")
+    }
+
     try? fm.createDirectory(at: Graft.mainProfile, withIntermediateDirectories: true)
     let mainConfig = Graft.mainProfile.appending(path: "config.json")
     let hadConfig = fm.fileExists(atPath: mainConfig.path)

@@ -83,6 +83,12 @@ struct ContentView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onAppear {
+            if let message = store.loadProblem {
+                problemTitle = L10n.text("The shortcut list could not be read")
+                problem = message
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(action: add) {
@@ -428,6 +434,11 @@ struct ContentView: View {
     /// before this change means by a Claude with no source written down, so
     /// none of those changes what it reads.
     private func add() {
+        if let message = store.loadProblem {
+            problemTitle = L10n.text("The shortcut list could not be read")
+            problem = message
+            return
+        }
         var shortcut = Shortcut(name: store.uniqueName(), source: .own)
         // Set once, here: an existing Claude keeps the colour it has, so
         // nobody's Dock changes under them when this rule arrived.

@@ -291,6 +291,9 @@
 "Nothing came back from the browser, so the sign-in was abandoned." = "Браузер ничего не вернул, поэтому вход прерван.";
 "Graft could not listen for the browser's answer on this Mac." = "Graft не смог принять ответ браузера на этом Mac.";
 "Graft could not read mirrored-chats.json. No changes were made." = "Graft не удалось прочитать mirrored-chats.json. Изменения не внесены.";
+"The shortcut list could not be read" = "Не удалось прочитать список ярлыков";
+"Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft не удалось прочитать %@. Чтобы изменить список, восстановите файл и перезапустите Graft.";
+"Graft could not save %@. Check the folder and try again." = "Graft не удалось сохранить %@. Проверьте папку и попробуйте снова.";
 "Graft could not lock the shared chat data. Try again in a moment." = "Graft не удалось заблокировать общие данные чатов. Повторите попытку чуть позже.";
 "The sign-in was not completed: %@" = "Вход не завершён: %@";
 "The sign-in was not completed." = "Вход не завершён.";
