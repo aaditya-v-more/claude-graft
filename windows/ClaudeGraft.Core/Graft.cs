@@ -304,8 +304,7 @@ public static partial class Graft
     /// sat both name the old path, and a mirror whose baseline has gone reads as a
     /// first pass and stashes the live history away — the "moved, not cleared"
     /// mistake, reached here by a rename rather than a sign-in. The caller is
-    /// responsible for the other half of the safety: a profile whose Claude is
-    /// running must not have its files moved out from under it.
+    /// responsible for telling the person to close Claude before moving it.
     public static ProfileMove MoveProfileFolder(string oldFolder, string newFolder, Action? saveShortcut = null) =>
         StateLock.Run(() => MoveProfileFolderUnlocked(oldFolder, newFolder, saveShortcut));
 
@@ -327,6 +326,9 @@ public static partial class Graft
         SidebarSync.WithLaunchLock(held =>
         {
             if (!held) return;
+            // The editor's earlier check can predate a concurrent launch.
+            try { if (ClaudeProcesses.IsRunning(from)) return; }
+            catch (IOException) { return; }
             result = CommitMove(from, to, mirror, records, saveShortcut);
             if (result != ProfileMove.Moved || mirror is null) return;
             // A rollback still needs the baselines for the original paths.

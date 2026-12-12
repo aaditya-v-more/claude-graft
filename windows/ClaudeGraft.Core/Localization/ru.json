@@ -510,6 +510,7 @@
   "The profile was not moved": "Профиль не перемещён",
   "Claude Graft could not read {0}. Try again when the file is readable.": "Claude Graft не удалось прочитать файл {0}. Повторите попытку, когда файл будет доступен для чтения.",
   "That folder is already in use": "Эта папка уже используется",
+  "Another shortcut uses this profile too. Remove the extra shortcut before moving the folder.": "Этот профиль использует и другой ярлык. Удалите лишний ярлык, прежде чем перемещать папку.",
   "A folder named “{0}” already exists. Pick a name that is not in use, so nothing there is overwritten.": "Папка «{0}» уже существует. Выберите неиспользуемое имя, чтобы ничего в ней не перезаписать.",
   "Could not move the profile": "Не удалось переместить профиль",
   "The profile and shortcut were kept. Close Claude and check that Graft can save its files before trying again.": "Профиль и ярлык сохранены без изменений. Закройте Claude и убедитесь, что Graft может сохранять файлы, прежде чем повторить попытку.",

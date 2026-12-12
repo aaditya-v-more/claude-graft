@@ -8,6 +8,22 @@ namespace ClaudeGraft.Core;
 /// </summary>
 public sealed class GraftConfig
 {
+    // A move can complete while Open is waiting for the state or launch lock.
+    internal Guid? ShortcutId { get; init; }
+
+    internal bool StillCurrent()
+    {
+        if (ShortcutId is not Guid id) return true;
+        var store = new ShortcutStore();
+        if (store.Get(id) is not { } current || Graft.ValidateFolder(current.Folder) is not null
+            || !Fs.SamePath(current.ProfileDir, ProfileDir) || Fs.IsReparsePoint(ProfileDir)) return false;
+        if (current.Source.Kind == SourceKind.Shortcut && current.Source.ShortcutId is Guid lender
+            && store.Get(lender) is { } other && Graft.ValidateFolder(other.Folder) is not null) return false;
+        var source = store.SourceDir(current);
+        return source is null ? SourceDir is null
+            : SourceDir is not null && Fs.SamePath(source, SourceDir) && !Fs.SamePath(source, ProfileDir);
+    }
+
     /// Absolute path of the --user-data-dir this shortcut launches with.
     [JsonPropertyName("profileDir")]
     public string ProfileDir { get; set; } = "";

@@ -200,6 +200,22 @@ public sealed class ShortcutStoreTests : IDisposable
         var renamed = stale.Copy();
         renamed.Name = "Stale renamed";
         Assert.Null(store.Conflict(renamed, stale));
+        renamed.Folder = "Fresh";
+        Assert.NotNull(store.Conflict(renamed, stale));
+    }
+
+    [Fact(DisplayName = "two shortcuts claiming the same identity cannot replace the list on disk")]
+    public void AmbiguousShortcut()
+    {
+        var shortcut = Shortcut.New("Work");
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        var file = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var text = System.Text.Json.JsonSerializer.Serialize(new[] { shortcut, shortcut });
+        File.WriteAllText(file, text);
+        var store = new ShortcutStore();
+        Assert.NotNull(store.LoadError);
+        Assert.Throws<UnreadableStateException>(() => store.Save());
+        Assert.Equal(text, File.ReadAllText(file));
     }
 
     [Fact(DisplayName = "removing an open Claude together with its chats and login is refused before anything goes, while removing it alone is not")]

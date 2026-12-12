@@ -42,6 +42,8 @@ public static class Installer
     {
         if ((Shortcut.ValidateName(shortcut.Name) ?? Graft.ValidateFolder(shortcut.Folder)) is string problem)
             throw new InstallException(InstallError.ReservedName, problem);
+        if (Fs.IsReparsePoint(shortcut.ProfileDir))
+            throw new InstallException(InstallError.NameTaken, L10n.Text("That folder is already in use"));
         if (LauncherExe is null)
             throw new InstallException(InstallError.MissingLauncher, L10n.Text("This copy of Claude Graft is missing its launcher."));
 
@@ -62,7 +64,7 @@ public static class Installer
             WriteLink(LinkPath(shortcut.Name), launcher, shortcut.LinkArguments(), ShortcutIcons.LinkIcon(shortcut),
                       L10n.Format("Open {0} — a Claude Desktop profile", shortcut.Name));
             AddToStartMenu(shortcut, launcher, previous);
-            RefreshPinnedCopies(shortcut, launcher);
+            RefreshPinnedCopies(shortcut, launcher, previous);
         }
         catch (Exception e)
         {
@@ -200,19 +202,29 @@ public static class Installer
 
     /// A copy of the link pinned to the taskbar or Start menu is a separate
     /// file, and keeps the launcher and icon it was pinned with unless told.
-    private static void RefreshPinnedCopies(Shortcut shortcut, string launcher)
+    private static void RefreshPinnedCopies(Shortcut shortcut, string launcher, Shortcut? previous)
     {
         var (file, index) = ShortcutIcons.LinkIcon(shortcut);
         var desktop = LinkPath(shortcut.Name);
+        var moved = previous is not null && !previous.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase);
+        var oldLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (moved && Shortcut.ValidateName(previous!.Name) is null)
+        {
+            // These two are removed after a rename, so leave their old arguments intact.
+            oldLinks.Add(LinkPath(previous.Name));
+            oldLinks.Add(StartMenuPath(previous.Name));
+        }
         var rewritten = false;
         foreach (var path in LinksToRetarget())
         {
-            if (string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase) || oldLinks.Contains(path)) continue;
             try
             {
                 dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
                 var link = shell.CreateShortcut(path);
-                if (!IsLauncher((string)link.TargetPath) || !shortcut.MatchesLink((string)link.Arguments))
+                var arguments = (string)link.Arguments;
+                if (!IsLauncher((string)link.TargetPath)
+                    || !(shortcut.MatchesLink(arguments) || (moved && previous!.MatchesLink(arguments))))
                     continue;
                 link.TargetPath = launcher;
                 link.Arguments = shortcut.LinkArguments();

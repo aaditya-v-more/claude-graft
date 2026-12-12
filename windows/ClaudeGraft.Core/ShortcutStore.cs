@@ -33,7 +33,8 @@ public sealed class ShortcutStore
         try
         {
             var shortcuts = StateFile.Read<List<Shortcut>>(File, Options);
-            if (shortcuts.Any(s => s is null || s.Name is null || s.Folder is null
+            var ids = new HashSet<Guid>();
+            if (shortcuts.Any(s => s is null || !ids.Add(s.Id) || s.Name is null || s.Folder is null
                 || s.Source is null || !Enum.IsDefined(s.Source.Kind)))
                 throw new UnreadableStateException(File, new JsonException("Invalid shortcut in list."));
             Shortcuts = shortcuts;
@@ -177,6 +178,15 @@ public sealed class ShortcutStore
         var others = Shortcuts.Where(s => s.Id != shortcut.Id).ToList();
         var movesHere = existing is null
             || !existing.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase);
+        if (movesHere && existing is not null)
+        {
+            try
+            {
+                if (SharesFolder(existing))
+                    return L10n.Text("Another shortcut uses this profile too. Remove the extra shortcut before moving the folder.");
+            }
+            catch (IOException) { return L10n.Text("Could not move the profile"); }
+        }
         if (movesHere && others.FirstOrDefault(s =>
                 s.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase)
                 || Fs.SamePath(s.ProfileDir, shortcut.ProfileDir)) is { } holder)
@@ -194,6 +204,7 @@ public sealed class ShortcutStore
     /// The GraftConfig a shortcut launches with — profile plus resolved source.
     public GraftConfig ConfigFor(Shortcut shortcut) => new()
     {
+        ShortcutId = shortcut.Id,
         ProfileDir = shortcut.ProfileDir,
         SourceDir = SourceDir(shortcut),
     };

@@ -281,6 +281,40 @@ public sealed class WindowsSafetyTests : IDisposable
         });
     }
 
+    [Fact(DisplayName = "an Open waiting on a moved shortcut cannot recreate or start the previous profile")]
+    public void StaleOpen()
+    {
+        var store = new ShortcutStore();
+        var work = Shortcut.New("Work", source: ShortcutSource.Own);
+        store.Add(work);
+        var old = store.ConfigFor(work);
+        var edited = work.Copy();
+        edited.Folder = "New Work";
+        var started = new List<string>();
+        Launcher.Starter = (profile, _) => started.Add(profile);
+        var checkedProcesses = false;
+        ClaudeProcesses.Enumerate = () =>
+        {
+            if (!checkedProcesses) store.Update(edited);
+            checkedProcesses = true;
+            return [];
+        };
+        Launcher.Open(old);
+        Assert.True(checkedProcesses);
+        Assert.Empty(started);
+        Assert.False(Directory.Exists(work.ProfileDir));
+    }
+
+    [Fact(DisplayName = "a Claude that opened after the editor checked it stops the folder move")]
+    public void OpenDuringMove()
+    {
+        var work = _temp.Dir("profiles", "work");
+        ClaudeProcesses.Enumerate = () => [(1, $@"C:\AnthropicClaude\app-1.0\claude.exe --user-data-dir=""{work}""")];
+        Assert.Equal(Graft.ProfileMove.Failed, Graft.MoveProfileFolder("work", "research"));
+        Assert.True(Directory.Exists(work));
+        Assert.False(Directory.Exists(GraftPaths.Profile("research")));
+    }
+
     [Fact(DisplayName = "opening a profile while the state lock is held still opens it and touches no state")]
     public void OpenWhileBusyStillOpens()
     {
