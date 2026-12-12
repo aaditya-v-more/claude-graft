@@ -46,8 +46,12 @@ COLD = installed("pi-cold-compact")
 KEEPER = installed("pi-cache-keeper")
 if not os.path.exists(PI) or not SHAPER:
     sys.exit("needs Pi with @gotgenes/pi-anthropic-auth installed")
-print("Pi", subprocess.run([PI, "--version"], capture_output=True, text=True).stdout.strip(),
-      "with", ", ".join(os.path.basename(p) for p in [SHAPER, COLD, KEEPER] if p))
+version = subprocess.run([PI, "--version"], capture_output=True, text=True, check=True).stdout.strip()
+release = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", version)
+before_threads = release is not None and tuple(map(int, release.groups())) < (1, 5, 1)
+print("Pi", version, "with", ", ".join(os.path.basename(p) for p in [SHAPER, COLD, KEEPER] if p))
+if before_threads:
+    print("  this Pi predates threads and sends the whole conversation on each turn")
 if not COLD:
     print("  pi-cold-compact is not installed: its checks are skipped")
 
@@ -96,12 +100,15 @@ class Service(http.server.BaseHTTPRequestHandler):
             request = {}
         text = body.decode("utf-8", "replace")
         entrypoint = re.search(r"cc_entrypoint=([^;\"\\\s]*)", text)
+        messages = request.get("messages") or []
         seen.append({"path": self.path, "host": self.headers.get("Host"),
                      "token": (self.headers.get("Authorization") or "")[7:], "model": request.get("model"),
                      "shaped": "x-anthropic-billing-header:" in text,
                      "entrypoint": entrypoint.group(1) if entrypoint else None,
                      "thread": (request.get("thread") or {}).get("type"),
-                     "messages": len(request.get("messages") or [])})
+                     "messages": len(messages),
+                     "previous_reply": any(m.get("role") == "assistant" and "Done." in str(m.get("content"))
+                                           for m in messages)})
         payload = answer_stream(request.get("model") or "")
         self.send_response(200)
         for name, value in [("anthropic-ratelimit-unified-status", "allowed"),
@@ -260,10 +267,15 @@ try:
           "and reaches the service at its own address, without the relay's door in the path")
     check(one.get("shaped") is True, "pi-anthropic-auth shaped it the way a subscription login is taken")
     follow = more[0] if more else {}
-    # A turn can be more than one message; sent whole, the follow-up would also carry the first and its reply.
-    check(one.get("thread") == "create" and follow.get("thread") == "continue"
-            and 0 < follow.get("messages", 0) <= one.get("messages", 0),
-          "Pi keeps the conversation on the service as a thread, the second time sending only the new turn")
+    if before_threads:
+        check(one.get("thread") is None and follow.get("thread") is None and follow.get("previous_reply")
+                and 0 < one.get("messages", 0) < follow.get("messages", 0),
+              "Pi sends the earlier answer with the follow-up on versions before threads")
+    else:
+        # A turn can be more than one message, even when it carries only the new prompt.
+        check(one.get("thread") == "create" and follow.get("thread") == "continue" and not follow.get("previous_reply")
+                and 0 < follow.get("messages", 0) <= one.get("messages", 0),
+              "Pi keeps the conversation on the service as a thread, the second time sending only the new turn")
     check(follow.get("token") == LENT and follow.get("shaped") is True,
           "and that follow-up is shaped and answered by the same account")
     if COLD:

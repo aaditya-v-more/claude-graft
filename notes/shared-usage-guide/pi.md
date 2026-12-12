@@ -181,8 +181,10 @@ went even after the first has room again. Given a relay that ignores the session
 in the address, those last checks fail. `./test-pi.sh` runs the
 Pi on the Mac, with whichever of pi-anthropic-auth, pi-cold-compact and
 pi-cache-keeper it has, through a test relay to a stand-in, on a scratch folder
-with a made-up login: the lent answer, a follow-up sent as a thread, the label,
-a cold compaction whose
+with a made-up login. It checks the lent answer and the follow-up. Pi 1.5.1
+introduced message threads for the Anthropic provider. Earlier versions send
+the previous reply again, while a thread continues with just the new turn.
+The other checks cover the label, a cold compaction whose
 summary is written by the fallback model in the same conversation on the same
 account, a new session, and the way to the service once the relay is gone. The
 signed-in run is [`Tests/manual/pi.md`](../../Tests/manual/pi.md).
