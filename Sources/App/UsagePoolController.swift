@@ -51,6 +51,8 @@ struct PoolAccount: Codable, Equatable, Identifiable {
         accountUuid.map { Allowance(account: $0, organization: organizationUuid) }
     }
 
+    var permitsInference: Bool { scopes.contains(ClaudeCredentials.inferenceScope) }
+
     /// Two organizations of one login would read as the same line, so each
     /// then says which it is.
     func title(among others: [PoolAccount]) -> String? {
@@ -1550,7 +1552,7 @@ final class UsagePoolController: ObservableObject {
                 if let account = input.account {
                     let token = key.flatMap { ClaudeCredentials.unseal(account.sealed, key: $0) }
                         .map { String(decoding: $0, as: UTF8.self) }
-                    let current = token != nil && account.expires > Date().addingTimeInterval(120)
+                    let current = token != nil && account.permitsInference && account.expires > Date().addingTimeInterval(120)
                     lending[input.key] = token == nil ? .unreadable : current ? .ready : .expired
                     return PoolMember(id: input.key, name: input.name, account: allowances[input.key],
                                       identify: token.map { [UsagePool.digest($0)] } ?? [],

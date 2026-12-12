@@ -280,14 +280,15 @@ final class AccountSignIn: ObservableObject {
         let login = uuid.map { Allowance(account: $0, organization: inside) }
         if let login, let ownAccount, login.isSame(as: ownAccount) { return .failure(.ownAccount) }
         if let expecting, !expecting.acceptsRenewal(login) { return .failure(.otherAccount) }
-        guard let lifetime = Self.grantedLifetime(object["expires_in"]) else { return .failure(.unreadable) }
+        guard let lifetime = Self.grantedLifetime(object["expires_in"]),
+              let scopes = Self.grantedScopes(object["scope"], requested: asked)
+        else { return .failure(.unreadable) }
         guard lifetime >= Self.shortest else { return .failure(.shortLived) }
 
         guard !attempt.isCancelled else { return .failure(.cancelled) }
         guard let key = try? ClaudeCredentials.safeStorageKey(prompting: interactive ? .yes : .no),
               let sealed = ClaudeCredentials.seal(Data(token.utf8), key: key)
         else { return .failure(.keychain) }
-        let scopes = (object["scope"] as? String)?.split(separator: " ").map(String.init) ?? asked
         let id = UsagePoolController.accountPrefix + (uuid ?? UUID().uuidString.lowercased())
         return .success(PoolAccount(id: id, accountUuid: uuid,
                                     email: account?["email_address"] as? String,
@@ -295,6 +296,14 @@ final class AccountSignIn: ObservableObject {
                                     organizationUuid: inside,
                                     scopes: scopes, expires: Date().addingTimeInterval(lifetime),
                                     added: Date(), sealed: sealed))
+    }
+
+    static func grantedScopes(_ value: Any?, requested: [String]) -> [String]? {
+        // An omitted scope means the request was granted unchanged.
+        guard let value else { return requested }
+        guard let list = value as? String else { return nil }
+        let granted = list.split(separator: " ").map(String.init)
+        return granted.contains(scope) ? granted : nil
     }
 
     static func grantedLifetime(_ value: Any?) -> TimeInterval? {

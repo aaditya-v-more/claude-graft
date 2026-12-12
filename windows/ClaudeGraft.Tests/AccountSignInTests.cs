@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using ClaudeGraft.Core;
 using Xunit;
 
@@ -7,6 +8,39 @@ namespace ClaudeGraft.Tests;
 
 public class AccountSignInTests
 {
+    [Fact(DisplayName = "an omitted permission keeps the request and an explicit answer keeps only what was granted")]
+    public void GrantedScopes()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var now = DateTimeOffset.UnixEpoch;
+        var defaults = AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { }), now);
+        Assert.NotNull(defaults);
+        Assert.Equal(AccountSignIn.Scope, Assert.Single(defaults.Value.Scopes));
+        Assert.Equal(now.AddDays(365), defaults.Value.Expires);
+        var granted = AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new {
+            scope = "user:profile user:inference", expires_in = 3600,
+        }), now);
+        Assert.NotNull(granted);
+        Assert.Equal(new[] { "user:profile", "user:inference" }, granted.Value.Scopes);
+        Assert.Equal(now.AddHours(1), granted.Value.Expires);
+    }
+
+    [Fact(DisplayName = "an unusable permission or lifetime cannot replace the saved login")]
+    public void InvalidGrant()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var now = DateTimeOffset.UnixEpoch;
+        foreach (var scope in new object?[] { "", "user:profile", "user:inference-extra", null, new[] { "user:inference" } })
+            Assert.Null(AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { scope }), now));
+        foreach (var expires_in in new object?[] { -30, 0, 1e100, null, true, "3600" })
+            Assert.Null(AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { expires_in }), now));
+        var profile = new PoolAccount { Id = "account:test", Sealed = "fixture", Scopes = ["user:profile"], Expires = now.AddDays(1) };
+        Assert.False(profile.CanLendAt(now));
+        var usable = profile with { Scopes = [AccountSignIn.Scope] };
+        Assert.True(usable.CanLendAt(now));
+        Assert.False(usable.CanLendAt(usable.Expires.AddMinutes(-2)));
+    }
+
     [Fact(DisplayName = "the browser is sent to sign in with a proof of this sign-in, asking only for model requests")]
     public void AuthorizeUrl()
     {

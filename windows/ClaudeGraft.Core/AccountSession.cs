@@ -84,7 +84,7 @@ internal static class AccountSession
             var now = DateTimeOffset.UtcNow;
             if (account is not { KeepWarm: true } || account.Schedule?.Due(now, TimeZoneInfo.Local) == false)
                 return L10n.Text("Auto-start is off or its time has passed.");
-            if (account.Sealed != selected.Sealed || account.Expires <= now.AddMinutes(2) || !account.Scopes.Contains(ClaudeCredentials.InferenceScope)
+            if (account.Sealed != selected.Sealed || !account.CanLendAt(now)
                 || PoolAccounts.Unseal(account.Sealed) is not { Length: > 0 } token) return RenewLogin;
 
             var start = Command(exe, directory.FullName, "--safe-mode", "--setting-sources", "", "--strict-mcp-config",

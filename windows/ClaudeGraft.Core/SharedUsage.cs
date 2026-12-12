@@ -151,7 +151,7 @@ public sealed class SharedUsage
             if (accounts.TryGetValue(key, out var account))
             {
                 var token = PoolAccounts.Unseal(account.Sealed);
-                var current = token is not null && account.Expires > now.AddSeconds(120);
+                var current = token is not null && account.CanLendAt(now);
                 lending[key] = token is null ? Lending.Unreadable : current ? Lending.Ready : Lending.Expired;
                 members.Add(new PoolMember
                 {

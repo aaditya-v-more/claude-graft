@@ -100,6 +100,9 @@ enum SessionStarter {
     /// endpoint will not answer is the only figure there is.
     static func start(account: PoolAccount, interactive: Bool = false,
                       prompt: String = "hi") -> (failure: Failure?, limits: PoolLimits?) {
+        guard account.permitsInference else {
+            return (.refused(L10n.text("That account's login was refused. Sign in to it again.")), nil)
+        }
         guard claim(key: account.id) else { return (.inFlight, nil) }
         defer { release(key: account.id) }
 

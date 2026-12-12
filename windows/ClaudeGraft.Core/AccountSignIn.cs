@@ -161,10 +161,8 @@ public static class AccountSignIn
             throw new Failure(L10n.Text("That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again."));
         if (renewing is not null && !renewing.AcceptsRenewal(uuid, org))
             throw new Failure(L10n.Text("Choose the same account and organization to sign in again."));
-        double lifetime = Lifetime;
-        if (root?.TryGetProperty("expires_in", out var x) == true &&
-            (x.ValueKind != JsonValueKind.Number || !x.TryGetDouble(out lifetime) || !double.IsFinite(lifetime) ||
-             lifetime <= 0 || lifetime >= (DateTimeOffset.MaxValue - DateTimeOffset.UtcNow).TotalSeconds))
+        var now = DateTimeOffset.UtcNow;
+        if (root is not { } answer || ReadGrant(answer, now) is not { } grant)
             throw new Failure(L10n.Text("Anthropic's answer to the sign-in could not be read."));
         cancel.ThrowIfCancellationRequested();
         var id = uuid is null ? Guid.NewGuid().ToString() : org is null ? uuid : uuid + "/" + org;
@@ -175,11 +173,29 @@ public static class AccountSignIn
             OrganizationUuid = org,
             Email = Str(account, "email_address"),
             OrganizationName = Str(organization, "name"),
-            Scopes = Str(root, "scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [Scope],
-            Expires = DateTimeOffset.UtcNow.AddSeconds(lifetime),
-            Added = DateTimeOffset.UtcNow,
+            Scopes = grant.Scopes,
+            Expires = grant.Expires,
+            Added = now,
             Sealed = PoolAccounts.Seal(token),
         };
+    }
+
+    internal static (string[] Scopes, DateTimeOffset Expires)? ReadGrant(JsonElement answer, DateTimeOffset now)
+    {
+        if (answer.ValueKind != JsonValueKind.Object) return null;
+        // Only an omitted scope means the request was granted unchanged.
+        string[] scopes = [Scope];
+        if (answer.TryGetProperty("scope", out var value))
+        {
+            if (value.ValueKind != JsonValueKind.String) return null;
+            scopes = value.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (!scopes.Contains(Scope)) return null;
+        }
+        double lifetime = Lifetime;
+        if (answer.TryGetProperty("expires_in", out var seconds) &&
+            (seconds.ValueKind != JsonValueKind.Number || !seconds.TryGetDouble(out lifetime) || !double.IsFinite(lifetime)
+             || lifetime <= 0 || lifetime >= (DateTimeOffset.MaxValue - now).TotalSeconds)) return null;
+        return (scopes, now.AddSeconds(lifetime));
     }
 
     private static string? Str(JsonElement? e, string name) =>

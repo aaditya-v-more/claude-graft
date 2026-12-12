@@ -375,7 +375,7 @@ final class DictationController: ObservableObject {
                 continue
             }
         }
-        for account in accounts where account.scopes.contains(ClaudeCredentials.inferenceScope) {
+        for account in accounts where account.permitsInference {
             if let token = try? UsageMonitor.token(of: account, prompting: .onceIfShut) { return (token, "") }
         }
         return (nil, L10n.text("No Claude here is signed in with a login dictation can use. Open one and sign in."))

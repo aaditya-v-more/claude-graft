@@ -1720,6 +1720,10 @@ do {
     let inferenceOnly = PoolAccount(id: "account:a-1", accountUuid: "a-1", email: "one@example.com",
                                     organizationName: nil, scopes: ["user:inference"],
                                     expires: Date().addingTimeInterval(3e7), added: Date(), sealed: "")
+    var profileOnly = inferenceOnly
+    profileOnly.scopes = [ClaudeCredentials.usageScope]
+    check(inferenceOnly.permitsInference && !profileOnly.permitsInference,
+          "a saved account with only profile access cannot lend or start a session")
     let sameSignIn = ArtifactAccount(id: UUID(), email: "one@example.com", accountUuid: "a-1", org: "o-1",
                                      organizations: [ArtifactOrganization(id: "o-1", name: "One"),
                                                      ArtifactOrganization(id: "O-2", name: "Two")])
@@ -8659,6 +8663,13 @@ do {
             && AccountSignIn.grantedLifetime(3600) == 3600
             && invalidLifetimes.allSatisfy { AccountSignIn.grantedLifetime($0) == nil },
           "an invalid lifetime cannot turn into a year of access or an impossible date")
+    let requested = AccountSignIn.scopes
+    check(AccountSignIn.grantedScopes(nil, requested: requested) == requested
+            && AccountSignIn.grantedScopes("user:inference", requested: requested) == [AccountSignIn.scope],
+          "a missing list keeps the requested permissions and a narrower answer keeps only what was granted")
+    let insufficient: [Any] = ["user:profile", "user:inference-extra", "", NSNull(), ["user:inference"]]
+    check(insufficient.allSatisfy { AccountSignIn.grantedScopes($0, requested: requested) == nil },
+          "an answer without permission for model requests cannot replace the saved login")
     let verifier = AccountSignIn.randomToken()
     check(verifier.count == 43 && !verifier.contains { "+/=".contains($0) },
           "a sign-in's secrets are thirty-two random bytes, written the way a URL can carry them")
