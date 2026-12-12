@@ -945,6 +945,28 @@ let fewHeight = few.contentView?.fittingSize.height ?? 0
 check(fewHeight > 100 && fewHeight < 400,
       "a dropdown with a few accounts keeps the height it asks for (\(Int(fewHeight)))")
 few.orderOut(nil)
+do {
+    let constrained = NSHostingView(rootView: DropdownColumn(maxHeight: 400) {
+        Text(verbatim: "Head").padding(.vertical, 8)
+    } list: {
+        ForEach(0..<30, id: \.self) { Text("Account \($0)").padding(14) }
+    } foot: {
+        Text(verbatim: "First\nSecond\nThird\nFourth").padding(.vertical, 6)
+        Button("Quit") {}
+    })
+    // A popover can propose a smaller height before it receives the menu's fitting size.
+    constrained.sizingOptions = [.intrinsicContentSize]
+    let window = LayoutWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 340),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = constrained
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    window.orderBack(nil)
+    settle()
+    let height = constrained.fittingSize.height
+    check(height > 399 && height <= 400,
+          "the dropdown leaves room for every line below the list even in a short first frame (\(height))")
+    window.orderOut(nil)
+}
 check(DropdownColumn<EmptyView, EmptyView, EmptyView>.listHeight(list: 900, head: 600, foot: 300, limit: 800)
         == DropdownColumn<EmptyView, EmptyView, EmptyView>.leastList,
       "however crowded the rest, some of the account list stays in view")
@@ -1554,8 +1576,11 @@ MainActor.assumeIsolated {
         <p>Ship <strong>roles</strong>, <em>exports</em> and <code>a_b</code>. See <a href="https://example.com/x">the notes</a>.</p>
         <ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> next
           <ol><li>first</li><li>second</li></ol></li></ul>
-        <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td></tr></table>
-        <pre>let x = 1</pre>
+        <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td><td hidden>hidden cell</td></tr>
+          <tr class="gone"><td>hidden row</td></tr><tfoot hidden><tr><td>hidden footer</td></tr></tfoot></table>
+        <ul><li>Visible<ul hidden><li>hidden list</li></ul></li></ul>
+        <pre>let x = 1<span hidden>hidden pre</span></pre>
+        <p><code>visible<span hidden>hidden code</span></code></p>
         <p class="gone">hidden words</p>
         <button>Press</button>
         <div id="later"></div>
@@ -1609,7 +1634,7 @@ MainActor.assumeIsolated {
     let missing = expected.filter { !markdown.contains($0) }
     check(failed[.markdown] == nil && missing.isEmpty,
           "export: Markdown keeps headings, emphasis, links, checkboxes, nested lists, tables and code \(failed[.markdown] ?? "") missing \(missing) in \(markdown.debugDescription)")
-    check(!markdown.contains("hidden words") && !markdown.contains("Press") && !markdown.contains("getElementById"),
+    check(!markdown.contains("hidden") && !markdown.contains("Press") && !markdown.contains("getElementById"),
           "export: Markdown leaves out what is hidden, controls and scripts, as claude.ai's own does")
     let pdf = results[.pdf].flatMap { PDFDocument(data: $0) }
     check(failed[.pdf] == nil && pdf?.string?.contains("Quarterly plan") == true

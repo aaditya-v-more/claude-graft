@@ -144,6 +144,34 @@ public sealed class PoolEnvironmentTests : IDisposable
         Assert.False(PoolEnvironment.Write("x", p));
     }
 
+    [Fact(DisplayName = "a change made while the launcher waits for the relay survives its reply")]
+    public void EditedDuringRelayStartup()
+    {
+        var p = Profile("Claude-2");
+        Settle(new() { [p] = true }, relayReady: false);
+        var edit = ClaudeCodeEnvironment.Seal(new Dictionary<string, string> { ["KEEP"] = "newer" }, _key);
+        PoolEnvironment.SettleBeforeOpening(p, () =>
+        {
+            Assert.True(PoolEnvironment.Write(edit, p));
+            return true;
+        });
+        Assert.Equal(edit, PoolEnvironment.Read(p).Text);
+    }
+
+    [Fact(DisplayName = "stopping sharing during Claude's own write keeps the recovery pair but cancels adding the lines")]
+    public void StopDuringWrite()
+    {
+        var p = Profile("Claude-2");
+        Settle(new() { [p] = true }, relayReady: false);
+        var journal = PoolEnvironment.FileIn(p) + ".journal";
+        File.WriteAllText(journal, "");
+        Settle(new());
+        File.Delete(journal);
+        PoolEnvironment.SettleBeforeOpening(p, () => true);
+        Assert.IsType<PoolEnvironment.FieldValue.Absent>(PoolEnvironment.Read(p));
+        Assert.False(PoolEnvironment.ReadJournal().Profiles[PoolEnvironment.Key(p)].Wanted);
+    }
+
     [Fact(DisplayName = "stopping sharing puts each closed Claude back, leaves an open one, and marks every entry unwanted")]
     public void StopSharing()
     {

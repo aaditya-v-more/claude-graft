@@ -134,7 +134,7 @@ public static class AutoStarter
     private static bool AccountDue(PoolAccount account, SharedUsage.Result? sharing, UsageEntry? reading, DateTimeOffset now)
     {
         var id = account.Id;
-        if (account.Expires <= now.AddMinutes(2) || !account.Scopes.Contains(ClaudeCredentials.InferenceScope)
+        if (!account.CanLendAt(now)
             || sharing?.Lending.GetValueOrDefault(id) is SharedUsage.Lending.Expired or SharedUsage.Lending.Unreadable
             || sharing?.Status?.Members.FirstOrDefault(m => m.Id == id)?.TokenRefused == true)
         {

@@ -492,10 +492,15 @@ struct TokenAttribution {
         return .unknown
     }
 
+    static func name(account: String, organization: String, among allowances: Set<String>) -> String {
+        let scoped = account + "/" + organization
+        return allowances.contains(scoped) ? scoped : account
+    }
+
     /// Every record, by the sessions it speaks for, under the account folder
     /// it sits in. A profile writes records only under its own account, and
     /// the sweep files the rest where the command line's account lives.
-    static func readRecords() -> [String: String] {
+    static func readRecords(among allowances: Set<String> = []) -> [String: String] {
         var found: [String: String] = [:]
         let fm = FileManager.default
         func list(_ url: URL) -> [String] {
@@ -507,11 +512,12 @@ struct TokenAttribution {
             for account in list(store) where !Graft.nonAccountStoreItems.contains(account) {
                 for org in list(store.appending(path: account)) {
                     let orgDir = store.appending(path: account).appending(path: org)
+                    let owner = name(account: account, organization: org, among: allowances)
                     for name in list(orgDir) where name.hasPrefix("local_") && name.hasSuffix(".json") {
                         let sessions = Graft.sessions(ofRecordAt: orgDir.appending(path: name))
                         for session in [sessions.cliSessionId].compactMap({ $0 }) + sessions.prior
                         where found[session] == nil {
-                            found[session] = account
+                            found[session] = owner
                         }
                     }
                 }

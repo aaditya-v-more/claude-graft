@@ -139,7 +139,7 @@
 "“%@” is not a usable folder name." = "«%@» нельзя использовать как имя папки.";
 "“%@” is the name of Claude itself. Pick something else." = "«%@» — имя самого Claude. Выберите другое.";
 "“%@” already uses the folder %@. Give this shortcut a folder of its own." = "«%@» уже использует папку %@. Выберите для этого ярлыка свою папку.";
-"“%@” was created as %@. Give this shortcut another name." = "«%@» создан как %@. Выберите для этого ярлыка другое имя.";
+"“%@” already uses %@. Give this shortcut another name." = "«%@» уже использует %@. Выберите для этого ярлыка другое имя.";
 "There is already an application at %@ that Claude Graft did not create. Rename this shortcut." = "В %@ уже находится приложение, созданное не Claude Graft. Переименуйте этот ярлык.";
 "The shortcut could not be signed. Its existing app was kept." = "Не удалось подписать ярлык. Существующее приложение сохранено.";
 "Check for Claude Updates" = "Проверить обновления Claude";
@@ -290,6 +290,13 @@
 "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again." = "Этой учётной записью этот Claude уже пользуется, так что ей нечего добавить. Смените учётную запись в браузере и попробуйте снова.";
 "Nothing came back from the browser, so the sign-in was abandoned." = "Браузер ничего не вернул, поэтому вход прерван.";
 "Graft could not listen for the browser's answer on this Mac." = "Graft не смог принять ответ браузера на этом Mac.";
+"Graft could not read mirrored-chats.json. No changes were made." = "Graft не удалось прочитать mirrored-chats.json. Изменения не внесены.";
+"The shortcut list could not be read" = "Не удалось прочитать список ярлыков";
+"The shortcut list could not be saved" = "Не удалось сохранить список ярлыков";
+"Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Восстановите файл %@ под именем shortcuts.json и снова откройте Graft, прежде чем менять профили.";
+"Choose a profile and source directly inside Application Support, without symbolic links." = "Выберите профиль и источник непосредственно в Application Support, без символических ссылок.";
+"Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft не удалось прочитать %@. Чтобы изменить список, восстановите файл и перезапустите Graft.";
+"Graft could not save %@. Check the folder and try again." = "Graft не удалось сохранить %@. Проверьте папку и попробуйте снова.";
 "Graft could not lock the shared chat data. Try again in a moment." = "Graft не удалось заблокировать общие данные чатов. Повторите попытку чуть позже.";
 "The sign-in was not completed: %@" = "Вход не завершён: %@";
 "The sign-in was not completed." = "Вход не завершён.";

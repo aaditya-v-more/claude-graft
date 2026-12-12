@@ -25,6 +25,21 @@ identical. The one place that still lets `Claude` through, the manual-update
 library for the main profile, asks the same way, so a profile reached through a
 lower-case path is not refused there.
 
+The launcher checks saved paths too. A shortcut's folder and the folder it
+borrows from must be direct children of the profiles directory. A link or
+junction in place of either folder could send a later open to a different
+account. This check leaves links inside the profile alone. On a Mac, only
+the source may be Claude's main profile.
+
+**Removal starts with the list.** A confirmation can stay up long enough for
+another shortcut to adopt the folder. Both systems compare the saved list
+again, save the removal and the borrowers' choices together, and keep the old
+bytes until the requested folder removal succeeds. A refused removal puts
+those bytes back. If the restore itself fails, the error names the backup
+and further edits stop. The state lock comes first. The final running check
+and folder removal also hold the launch lock because an open may proceed
+while a state pass is busy.
+
 **One profile folder, one shortcut.** A new shortcut's folder comes from its
 name, and a shortcut keeps its folder when it is renamed, so "Claude 2" renamed
 left Claude-2 behind a name nobody held. The next new shortcut was offered
@@ -77,6 +92,13 @@ writes into the folder box, and `Conflict` refuses a new or moved Claude on a
 folder another one has. It also refuses a name another Claude has, compared
 ignoring case, because both would write the same desktop `.lnk` and the second
 would open the first's profile.
+
+On Windows a folder move first prepares the mirror and session records, then
+moves the folder and saves the edited shortcut last. A failed write rolls the
+move back. If the folder cannot be moved back, keep both folders and check the
+paths in the recovery message. A queued Open checks the saved shortcut again
+under each lock. An old link without a matching shortcut can still open an
+existing folder, but cannot recreate a removed one.
 
 ## Topic guides
 

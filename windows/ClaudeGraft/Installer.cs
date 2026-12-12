@@ -14,9 +14,6 @@ namespace ClaudeGraft;
 /// </summary>
 public static class Installer
 {
-    /// Names that belong to Claude itself and must never be written over.
-    public static readonly string[] ReservedNames = { "Claude", "Claude Graft" };
-
     /// The stub beside the app once published, under launcher\ in a plain build,
     /// or the newest one in the repo's build output while debugging.
     private static readonly Lazy<string?> launcherExe = new(FindLauncher);
@@ -40,26 +37,34 @@ public static class Installer
         public InstallError Reason { get; } = reason;
     }
 
-    /// Creates or updates the desktop shortcut for a profile.
-    public static void Install(Shortcut shortcut)
+    /// Ask before moving the profile or saving its new name, and again at the write.
+    public static void CheckInstall(Shortcut shortcut, Shortcut? previous)
     {
-        if (ReservedNames.Contains(shortcut.Name.Trim().TrimEnd('.'), StringComparer.OrdinalIgnoreCase))
-            throw new InstallException(InstallError.ReservedName, L10n.Format("“{0}” is the name of Claude itself. Pick another.", shortcut.Name));
-
-        if (LinkTarget() is not { } launcher)
+        if ((Shortcut.ValidateName(shortcut.Name) ?? Graft.ValidateFolder(shortcut.Folder)) is string problem)
+            throw new InstallException(InstallError.ReservedName, problem);
+        if (Fs.IsReparsePoint(shortcut.ProfileDir))
+            throw new InstallException(InstallError.NameTaken, L10n.Text("That folder is already in use"));
+        if (LauncherExe is null)
             throw new InstallException(InstallError.MissingLauncher, L10n.Text("This copy of Claude Graft is missing its launcher."));
 
         var path = LinkPath(shortcut.Name);
-        // Something already there that is not ours must not be clobbered.
-        if (File.Exists(path) && !IsOurs(path))
-            throw new InstallException(InstallError.NameTaken, L10n.Format("A shortcut named “{0}” already exists that Claude Graft did not create.", shortcut.Name));
+        if (Fs.Exists(path) && !IsOurs(path, shortcut, previous))
+            throw new InstallException(InstallError.NameTaken, L10n.Format("A shortcut named “{0}” already exists. Choose another name.", shortcut.Name));
+    }
+
+    /// Creates or updates the desktop shortcut for a profile.
+    public static void Install(Shortcut shortcut, Shortcut? previous)
+    {
+        CheckInstall(shortcut, previous);
+        if (LinkTarget() is not { } launcher)
+            throw new InstallException(InstallError.MissingLauncher, L10n.Text("This copy of Claude Graft is missing its launcher."));
 
         try
         {
-            WriteLink(path, launcher, shortcut.Folder, ShortcutIcons.LinkIcon(shortcut),
+            WriteLink(LinkPath(shortcut.Name), launcher, shortcut.LinkArguments(), ShortcutIcons.LinkIcon(shortcut),
                       L10n.Format("Open {0} — a Claude Desktop profile", shortcut.Name));
-            AddToStartMenu(shortcut, launcher);
-            RefreshPinnedCopies(shortcut, launcher);
+            AddToStartMenu(shortcut, launcher, previous);
+            RefreshPinnedCopies(shortcut, launcher, previous);
         }
         catch (Exception e)
         {
@@ -67,29 +72,25 @@ public static class Installer
         }
     }
 
-    /// Removes a shortcut's .lnk, and a stale one left by a rename. Only ever a
-    /// link that points at our launcher.
-    public static void Uninstall(Shortcut shortcut) => RemoveLink(shortcut.Name);
-
-    /// The .lnk at one name, if it is ours. A rename removes only the old name:
-    /// the new one has just been written and is the shortcut's only way in.
-    public static void RemoveLink(string name)
+    public static void Uninstall(Shortcut shortcut)
     {
-        foreach (var path in new[] { LinkPath(name), StartMenuPath(name) })
-            if (File.Exists(path) && IsOurs(path)) try { File.Delete(path); } catch { }
+        if (Shortcut.ValidateName(shortcut.Name) is not null) return;
+        foreach (var path in new[] { LinkPath(shortcut.Name), StartMenuPath(shortcut.Name) })
+            if (File.Exists(path) && IsOurs(path, shortcut)) try { File.Delete(path); } catch { }
     }
 
     /// The Start menu copy of an installed shortcut's link. Another app's link at
     /// that name is left alone, and the desktop one is enough.
     public static void AddToStartMenu(Shortcut shortcut) { if (LinkTarget() is { } launcher) AddToStartMenu(shortcut, launcher); }
 
-    private static void AddToStartMenu(Shortcut shortcut, string launcher)
+    private static void AddToStartMenu(Shortcut shortcut, string launcher, Shortcut? previous = null)
     {
+        if (Shortcut.ValidateName(shortcut.Name) is not null || Graft.ValidateFolder(shortcut.Folder) is not null) return;
         var path = StartMenuPath(shortcut.Name);
-        if (File.Exists(path) && !IsOurs(path)) return;
+        if (Fs.Exists(path) && !IsOurs(path, shortcut, previous)) return;
         try
         {
-            WriteLink(path, launcher, shortcut.Folder, ShortcutIcons.LinkIcon(shortcut),
+            WriteLink(path, launcher, shortcut.LinkArguments(), ShortcutIcons.LinkIcon(shortcut),
                       L10n.Format("Open {0} — a Claude Desktop profile", shortcut.Name));
         }
         catch { }
@@ -99,8 +100,9 @@ public static class Installer
     /// ours at that name.
     public static string? InstalledLink(Shortcut shortcut)
     {
+        if (Shortcut.ValidateName(shortcut.Name) is not null) return null;
         var path = LinkPath(shortcut.Name);
-        return File.Exists(path) && IsOurs(path) ? path : null;
+        return File.Exists(path) && IsOurs(path, shortcut) ? path : null;
     }
 
     // MARK: - The launcher
@@ -200,22 +202,32 @@ public static class Installer
 
     /// A copy of the link pinned to the taskbar or Start menu is a separate
     /// file, and keeps the launcher and icon it was pinned with unless told.
-    private static void RefreshPinnedCopies(Shortcut shortcut, string launcher)
+    private static void RefreshPinnedCopies(Shortcut shortcut, string launcher, Shortcut? previous)
     {
         var (file, index) = ShortcutIcons.LinkIcon(shortcut);
         var desktop = LinkPath(shortcut.Name);
+        var moved = previous is not null && !previous.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase);
+        var oldLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (moved && Shortcut.ValidateName(previous!.Name) is null)
+        {
+            // These two are removed after a rename, so leave their old arguments intact.
+            oldLinks.Add(LinkPath(previous.Name));
+            oldLinks.Add(StartMenuPath(previous.Name));
+        }
         var rewritten = false;
         foreach (var path in LinksToRetarget())
         {
-            if (string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase) || oldLinks.Contains(path)) continue;
             try
             {
                 dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
                 var link = shell.CreateShortcut(path);
+                var arguments = (string)link.Arguments;
                 if (!IsLauncher((string)link.TargetPath)
-                    || !string.Equals(((string)link.Arguments).Trim().Trim('"'), shortcut.Folder, StringComparison.OrdinalIgnoreCase))
+                    || !(shortcut.MatchesLink(arguments) || (moved && previous!.MatchesLink(arguments))))
                     continue;
                 link.TargetPath = launcher;
+                link.Arguments = shortcut.LinkArguments();
                 link.WorkingDirectory = Path.GetDirectoryName(launcher);
                 if (file.Length > 0) link.IconLocation = file + "," + index;
                 link.Save();
@@ -265,13 +277,14 @@ public static class Installer
     private static bool IsLauncher(string target) =>
         string.Equals(Path.GetFileName(target), "GraftLaunch.exe", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsOurs(string linkPath)
+    private static bool IsOurs(string linkPath, Shortcut shortcut, Shortcut? previous = null)
     {
         try
         {
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
             var link = shell.CreateShortcut(linkPath);
-            return IsLauncher((string)link.TargetPath);
+            return IsLauncher((string)link.TargetPath)
+                && (shortcut.MatchesLink((string)link.Arguments) || previous?.MatchesLink((string)link.Arguments) == true);
         }
         catch { return false; }
     }

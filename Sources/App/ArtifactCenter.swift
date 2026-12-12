@@ -207,7 +207,7 @@ final class ClaudeWebSession: NSObject, WKNavigationDelegate {
 
     func identity() async throws -> ArtifactAPI.Identity {
         let answer = try await send("GET", ArtifactAPI.accountPath)
-        guard answer.status == 200 else { throw Failure.signedOut }
+        guard answer.status == 200 else { throw Failure.unreachable }
         guard let identity = ArtifactAPI.identity(from: answer.data) else { throw Failure.unreadable }
         return identity
     }
@@ -490,15 +490,21 @@ final class ArtifactCenter: ObservableObject {
 
     private func signIn(_ account: ArtifactAccount) {
         signIn?.close()
-        let window = ArtifactSignInWindow(account: account.id) { [weak self] identity in
-            self?.signedIn(account.id, identity)
+        let window = ArtifactSignInWindow(account: account.id) { [weak self] window, identity in
+            // The same store can have a new window by the time the old page answers.
+            guard let self, self.signIn === window else { return }
+            self.signIn = nil
+            if let identity {
+                self.signedIn(account.id, identity)
+            } else if self.account(account.id) == nil {
+                self.retire(account.id)
+            }
         }
         signIn = window
         window.show()
     }
 
     private func signedIn(_ id: UUID, _ identity: ArtifactAPI.Identity) {
-        signIn = nil
         let identity = ArtifactAccounts.starting(identity, among: claudes)
         let change = ArtifactAccounts.signedIn(accounts, store: id, as: identity)
         accounts = change.accounts
@@ -631,7 +637,7 @@ final class ArtifactCenter: ObservableObject {
                 for _ in 0..<ArtifactAPI.maximumPages {
                     let answer = try await session.send("GET", ArtifactAPI.listPath(rel: rel, org: org, after: token))
                     guard answer.status == 200,
-                          let page = ArtifactAPI.page(from: answer.data, account: id, org: org)
+                          let page = ArtifactAPI.page(from: answer.data, account: id, org: org, rel: rel)
                     else { throw ClaudeWebSession.Failure.unreadable }
                     found += page.artifacts
                     token = page.next
@@ -663,6 +669,7 @@ final class ArtifactCenter: ObservableObject {
     // MARK: - Sharing
 
     func setPublic(_ artifact: Artifact, _ isPublic: Bool) {
+        guard artifact.isOwn else { return }
         let key = "access-\(artifact.id)"
         guard artifact.access.changes(toPublic: isPublic), !busy.contains(key) else { return }
         busy.insert(key)
@@ -705,7 +712,7 @@ final class ArtifactCenter: ObservableObject {
     /// more, and the result says how many were given less.
     func share(_ artifact: Artifact, with group: ArtifactGroup) {
         let key = "share-\(artifact.id)"
-        guard !busy.contains(key), !group.emails.isEmpty else { return }
+        guard artifact.isOwn, !busy.contains(key), !group.emails.isEmpty else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
@@ -767,7 +774,7 @@ final class ArtifactCenter: ObservableObject {
     func rename(_ artifact: Artifact, to title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = "rename-\(artifact.id)"
-        guard artifact.isOwn, !title.isEmpty, title != artifact.title, !busy.contains(key) else { return }
+        guard artifact.isOwn, artifact.renamable, !title.isEmpty, title != artifact.title, !busy.contains(key) else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
@@ -792,7 +799,7 @@ final class ArtifactCenter: ObservableObject {
     /// for it rather than guessed.
     func duplicate(_ artifact: Artifact) {
         let key = "duplicate-\(artifact.id)"
-        guard artifact.duplicable, !busy.contains(key) else { return }
+        guard artifact.duplicable, artifact.duplicateAvailable, !busy.contains(key) else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
@@ -966,7 +973,7 @@ final class ArtifactCenter: ObservableObject {
 @MainActor
 final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     let account: UUID
-    private let done: (ArtifactAPI.Identity) -> Void
+    private let done: (ArtifactSignInWindow, ArtifactAPI.Identity?) -> Void
     private var window: NSWindow?
     private var webView: WKWebView?
     private var popups: [NSWindow] = []
@@ -975,7 +982,7 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
     private var checking = false
     private var askAgain = false
 
-    init(account: UUID, done: @escaping (ArtifactAPI.Identity) -> Void) {
+    init(account: UUID, done: @escaping (ArtifactSignInWindow, ArtifactAPI.Identity?) -> Void) {
         self.account = account
         self.done = done
     }
@@ -1009,7 +1016,9 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
     }
 
     func close() {
+        finished = true
         release()
+        done(self, nil)
     }
 
     /// Lets go of every web view this window made, at once rather than when
@@ -1055,12 +1064,13 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
 
     nonisolated func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             if let closing, closing !== self.window {
                 self.popups.removeAll { $0 === closing }
                 return
             }
-            self.release()
+            self.window = nil
+            self.close()
         }
     }
 
@@ -1139,7 +1149,8 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
         }
         // Until the sign-in is through, the page is answered 401 or 403 on
         // every move, and that is not worth writing down.
-        guard (answer["status"] as? NSNumber)?.intValue == 200, let body = answer["body"] as? String else { return }
+        guard !finished, webView === self.webView,
+              (answer["status"] as? NSNumber)?.intValue == 200, let body = answer["body"] as? String else { return }
         // Signed in and still not read is the one failure nothing on screen
         // shows, so it is the one written down. The shape, never the body.
         guard let identity = ArtifactAPI.identity(from: Data(body.utf8)) else {
@@ -1154,6 +1165,6 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
         // first, a store removed because of it was still in use, and stayed.
         release()
         let done = self.done
-        Task { done(identity) }
+        Task { done(self, identity) }
     }
 }

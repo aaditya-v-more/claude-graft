@@ -1,44 +1,74 @@
 # Claude Graft handoff
 
-**State, 2 Dec:** 2.3.2 is released for the Mac; Windows stays on 2.2.0. It is
-main at `9c1220b`, which brought Pi's threads through the relay, the relay's own
-"request too large" and Reinstall Add-on in through
-[#76](https://github.com/aaditya-v-more/claude-graft/pull/76), plus the version
-and the notes, tagged `v2.3.2` at `f5c38ed`. It is listed in
-`windows/mac-only.txt`, so every Windows link stays on v2.2.0's setup, and the
-cask points at 2.3.2. Nothing is in flight. The one uncommitted change in the
-main checkout, a paragraph on Smart App Control in
-`notes/updates-and-releases-guide/signing-and-versioning.md`, predates the
-release and was left as found.
+## Signed-out review, 12 December 2026
 
-**Checked before publishing:** the Air ran a build of #76 for the afternoon:
-Pi's conversations went through the relay as threads, follow-ups carrying
-0.3–6 KB, and the median turn fell from 43.8 s to 7.8 s. In that time it left no
-crash reports or errors in the diagnostics log, the support folder stayed at
-95 MB, and Graft and the relay used about 4.5% and 1.4% of a core while the Air
-was swapping hard. On a macOS 27.2 test machine, from #76's first commit: the
-suite 1986/1986, relay 171/171, Pi 22/22; the layout check ran in CI. On the Air,
-from the tag: the release build with its suite, and the Pi run 22/22 with this
-Mac's Pi 1.7.0 and its add-ons. Then Distribution Checks against the
-prerelease, and its disk image matching the cask's sha256, 2.3.2, arm64 and
-x86_64, signature verified. The evidence is local, in
-`Tests/results/release-2.3.2/`; read `report.md` there first.
+Keep these fixes for the next release. The branch
+`agent/end-to-end-review` starts at `2024164` on main. The Mac build is
+from `59d1dfa` and the Windows build from `729acce`.
+There is no release, tag, feed, cask or website change.
+[Mac 2.3.2](docs/release-notes/2.3.2.html) and Windows 2.2.0 remain current.
 
-**Not checked:** a Mac updating itself through the staged feed (the Air takes
-2.3.2 from the live one on its hourly check), a clean Mac (the disk image
-dragged in on a machine that never had Graft, and `brew install`), the Privacy
-& Security step for a downloaded image, the layout, opening and sidebar checks
-on a test machine, and anything on Windows.
+## For the next release notes
 
-**Windows:** nothing ships for it until its builds are signed. Since 24 Nov,
-Smart App Control on the Windows test PC enforces and refuses every unsigned
-build, and a person with it on would meet the same refusal. The Windows half of
-the 2.3.1 review fixes is on main and waits for the next Windows release: a path
-that differs only in case keeps its data; a shortcut and its links stay when the
-data cannot be removed safely; stopping chat sharing keeps the source history; a
-failed export keeps the destination. Those lines go into
-`windows/release-notes/<version>.md` then, and `70bfe3a`'s message has them.
+Opening a shortcut checks the profile it belongs to, including after a
+rename. A Windows Open request queued before a profile move or removal
+can no longer recreate the old folder. A failed list save stops
+removal before the folder goes. See [profiles](notes/opening-profiles.md)
+for recovery and the limits on linked folders.
 
-**Open for the owner:** What's New is kept per major.minor, so 2.3.1 and 2.3.2
-announce nothing. Their features could be announced in 2.4's What's New, which
-is an interface change and needs approval first.
+Switching chat sources now hands changes back to the previous source first.
+An incomplete history read postpones the change. Sidebar sync restores
+earlier writes when a later one fails, even when a profile started without a
+pin record. Relay startup keeps edits made to desktop and command-line settings.
+Reinstalling a Pi add-on leaves linked and unrecognized files alone.
+
+Account renewal checks the account, organization and permission to make
+model requests before replacing the saved login. Shared usage
+keeps accounts and borrowers together across failed saves. Queued session
+starts recheck eligibility. The relay handles threaded Pi follow-ups on both
+platforms. Usage figures, the menu bar and the Windows flyout follow the
+current conversation more closely. A crowded dropdown leaves room for the
+full footer even when its first frame is short.
+
+Late dictation corrections cannot bring deleted entries back. Search and
+exports respect the selected account and visible results. Update recovery
+checks which profiles should reopen. A failed cask checkout leaves the
+website's update feed alone.
+
+Carry forward the pending Windows notes from `70bfe3a` too. Case-only renames
+keep the data, refused removals keep the links, stopping sharing preserves
+the source history and failed exports preserve the destination.
+
+## Evidence and remaining checks
+
+The Mac mini passed 2,097 core, 181 relay, 37 opening, 31 storage and 23
+native sidebar checks. Layout passed 5,064 checks per language in English
+and Russian on Apple silicon and under Rosetta. The ad-hoc app, launcher
+and relay contain arm64 and x86_64.
+Pi 1.3.0, 1.5.0, 1.5.1 and 1.7.0 each passed 15 checks against a local
+stand-in. Pi 1.7.0 also passed all seven combinations of compaction add-ons
+from 0.2.0 through 0.6.0. See [the Pi guide](notes/shared-usage-guide/pi.md).
+
+The Windows test PC passed all 829 tests in both Debug and Release and the
+[Chromium storage check](Tests/windows-sidebar.cjs). The self-contained x64
+build was packaged and inspected locally. The PC had no setup installation
+to update, so the installed interface and updater still need a run.
+The local report is `Tests/results/review-2026-12-12/report.md`. The earlier
+2.3.2 release report was kept on the Air in `Tests/results/release-2.3.2/`.
+
+The [manual cases](Tests/manual/README.md) still cover sign-in,
+[account renewal](Tests/manual/account-renewal.md), live usage, account
+switching, browser callbacks, microphone dictation and real chat sharing.
+Account flows received code review and isolated fixture checks only.
+Keep personal accounts out of the signed-out checks.
+
+## At the next approved release
+
+Bump `VERSION` so existing Mac shortcuts pick up their new launcher. Include
+the [1.0.x upgrade notice](docs/release-notes/2.3.2.html) in the Mac notes.
+Windows waits for signing. Decide which platforms ship before tagging, since
+a version tag runs the Windows workflow. Follow the
+[release guide](notes/updates-and-releases.md), including clean installs,
+updates and the everyday cases. Keep Windows links pinned until a Windows
+build ships. The owner still decides whether 2.4's What's New includes the
+features introduced in 2.3.1 and 2.3.2.

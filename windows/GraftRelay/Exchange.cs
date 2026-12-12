@@ -88,13 +88,13 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
     private async Task<bool> Route(HttpHead head, byte[] body, string own, string? piSession)
     {
         var session = piSession ?? head.Value("x-claude-code-session-id");
-        var pinned = PoolRequest.MustStayWithSender(body, head.Value("content-encoding")) || (piSession is not null && !PiDoor.Shaped(body));
-        var continuing = PoolRequest.ContinuesThread(body);
-        var begins = PoolRequest.StartsConversation(body);
+        var routing = PoolRequest.Inspect(body, head.Value("content-encoding"), atPiDoor: piSession is not null);
+        var continuing = routing.ContinuesThread;
         var parents = piSession is null && session != null && state.NeedsParents(session) ? SessionLineage.Parents(session) : null;
-        var model = PoolRequest.Model(body);
+        var model = routing.Model;
         var family = PoolRequest.Family(model);
-        var attempts = state.Plan(own, session, pinned, continuing || PoolRequest.CarriesBoundReasoning(body), begins: begins, parents: parents, family: family);
+        var attempts = state.Plan(own, session, routing.MustStayWithSender, continuing || routing.CarriesBoundReasoning,
+            begins: routing.StartsConversation, parents: parents, family: family);
         var cache = PoolPolicy.CacheLifetime(body);
 
         var passed = new List<PoolPass>();
@@ -147,7 +147,7 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                     // this by starting the thread again here.
                     Diagnostics.Note("relay.thread-restarted", new Dictionary<string, object?> { ["member"] = member });
                     state.Served(member, own, session, status, passed, model, cache, threaded: true,
-                        starts: PoolRequest.StartsConversation(body), prompted: PoolRequest.StartsTurn(body), allowance: attempt.Allowance);
+                        starts: routing.StartsConversation, prompted: routing.StartsTurn, allowance: attempt.Allowance);
                     return await Deliver(answer, head.Method, head.KeepsAlive);
                 }
                 if (last && outcome is PoolPolicy.Outcome.ModelExhausted) state.Apply(outcome, member, family: family, allowance: attempt.Allowance);
@@ -171,11 +171,12 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                             index++;
                             break;
                         default:
-                            // What one plan lacks the next may lack too; the
-                            // sender's next attempt is the one sure to take it.
+                            // The sender gets the next attempt unless it has no room.
                             passed.Add(new PoolPass(member, PoolPassReason.Refused));
                             var home = attempts.FindIndex(index + 1, a => a.Token is null);
-                            index = credits || home < 0 ? attempts.Count - 1 : home;
+                            if (home < 0) home = attempts.Count - 1;
+                            var full = attempts[home].LastResort || passed.Any(p => p.Id == own && p.Reason == PoolPassReason.Full);
+                            index = full ? index + 1 : home;
                             break;
                     }
                     var noted = new Dictionary<string, object?> { ["member"] = member, ["status"] = status, ["reason"] = passed[^1].Reason.ToString() };
@@ -186,8 +187,8 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                     continue;
                 }
                 state.Served(member, own, session, status, passed, model, cache,
-                    threaded: PoolRequest.CarriesThread(body), starts: PoolRequest.StartsConversation(body),
-                    prompted: PoolRequest.StartsTurn(body), moves: !detour, allowance: attempt.Allowance);
+                    threaded: routing.CarriesThread, starts: routing.StartsConversation,
+                    prompted: routing.StartsTurn, moves: !detour, allowance: attempt.Allowance);
             }
             return await Deliver(answer, head.Method, head.KeepsAlive);
         }

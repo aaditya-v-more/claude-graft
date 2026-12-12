@@ -96,6 +96,25 @@ public class UsageStatusTests
         Assert.Equal(usage, UsageStatus.Rolled(usage, Now));
     }
 
+    [Fact(DisplayName = "the flyout shows a weekly-only lender without inventing a five-hour figure")]
+    public void WeeklyLender()
+    {
+        var limits = PoolLimits.FromPercent(null, null, 94, Now.AddDays(1), Now);
+        Assert.Equal("Week 94%", UsageStatus.LenderFigures(null, limits, Now));
+        Assert.Equal("Week 0%", UsageStatus.LenderFigures(null, limits, Now.AddDays(1)));
+        using var russian = L10n.Speaking(L10n.Russian);
+        Assert.Equal("Неделя 94%", UsageStatus.LenderFigures(null, limits, Now));
+    }
+
+    [Fact(DisplayName = "a lender's five-hour reset takes effect for either source of the reading")]
+    public void LenderReset()
+    {
+        var limits = PoolLimits.FromPercent(42, Now, 73, Now.AddDays(1), Now.AddMinutes(-1));
+        Assert.Equal("5h 0% · Week 73%", UsageStatus.LenderFigures(null, limits, Now));
+        Assert.Equal("5h 0% · Week 73%", UsageStatus.LenderFigures(AnsweringAccount.FromLimits(limits), null, Now));
+        Assert.Equal("No usage reported yet", UsageStatus.LenderFigures(null, null, Now));
+    }
+
     [Fact(DisplayName = "a recent live figure is drawn at full strength")]
     public void RecentIsNotStale() =>
         Assert.False(UsageStatus.IsStale(Live(TimeSpan.FromMinutes(4)), Now));

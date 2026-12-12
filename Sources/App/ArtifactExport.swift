@@ -109,7 +109,7 @@ enum ArtifactExport {
             case "EM": case "I": return wrap("*");
             case "DEL": case "S": case "STRIKE": return wrap("~~");
             case "CODE": case "KBD": case "SAMP": {
-                const text = child.textContent;
+                const text = child.innerText;
                 if (!text) return "";
                 const fence = text.includes("`") ? "`` " : "`";
                 return fence + text + fence.split("").reverse().join("");
@@ -141,8 +141,9 @@ enum ArtifactExport {
                 const nested = [];
                 for (const child of item.childNodes) {
                     const tag = tagOf(child);
-                    if (tag === "UL" || tag === "OL") nested.push(list(child));
-                    else text += inlineNode(child);
+                    if (tag === "UL" || tag === "OL") {
+                        if (!hidden(child)) nested.push(list(child));
+                    } else text += inlineNode(child);
                 }
                 const marker = ordered ? (number++) + "." : "-";
                 const check = box ? (box.checked ? "[x] " : "[ ] ") : "";
@@ -154,8 +155,8 @@ enum ArtifactExport {
         }
 
         function table(element) {
-            const rows = [...element.querySelectorAll("tr")].map((row) =>
-                [...row.children].filter((cell) => ["TD", "TH"].includes(tagOf(cell)))
+            const rows = [...element.rows].filter((row) => !hidden(row) && !hidden(row.parentElement))
+                .map((row) => [...row.cells].filter((cell) => !hidden(cell))
                     .map((cell) => inline(cell).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|")));
             const width = Math.max(0, ...rows.map((row) => row.length));
             if (!width) return "";
@@ -187,7 +188,7 @@ enum ArtifactExport {
                     flush();
                 } else if (tag === "PRE") {
                     flush();
-                    const text = child.textContent.replace(/\n$/, "");
+                    const text = child.innerText.replace(/\n$/, "");
                     const fence = text.includes("```") ? "~~~~" : "```";
                     out.push(fence + "\n" + text + "\n" + fence);
                 } else if (tag === "UL" || tag === "OL") {
@@ -217,7 +218,7 @@ enum ArtifactExport {
         }
 
         const out = [];
-        if (document.body) blocks(document.body, out);
+        if (document.body && !hidden(document.body)) blocks(document.body, out);
         return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
         """#
 

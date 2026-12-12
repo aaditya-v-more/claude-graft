@@ -136,3 +136,8 @@ the same reason going back does — after the handover nothing tells it from a
 borrowed one — and it stays in the folder it was started against. An old source
 that is no longer there gets nothing handed back, and its copies are kept,
 being the only ones left.
+
+When returning to a profile's own chats, the visible organization folder may
+already be gone. In that case its hidden sibling is the only record of the
+folder's name. Both builds restore a stashed directory only where the live
+name is free. They skip links, files, nested stash names and `skills-plugin`.

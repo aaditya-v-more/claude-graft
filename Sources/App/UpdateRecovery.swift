@@ -144,6 +144,13 @@ struct UpdateRecovery {
         return events
     }
 
+    mutating func retryOffer(_ request: Request) {
+        guard observations[request.id]?.request?.marker == request.marker,
+              observations[request.id]?.startedAt == nil else { return }
+        observations[request.id]?.request = nil
+        handled[request.id] = nil
+    }
+
     mutating func started(_ request: Request, at now: Date) -> Bool {
         guard observations[request.id]?.request?.marker.ts == request.marker.ts,
               observations[request.id]?.startedAt == nil else { return false }
@@ -284,8 +291,13 @@ final class UpdateRecoveryMonitor: ObservableObject {
     }
 
     private func offerOrLaunch(_ request: UpdateRecovery.Request, targets: [Target], approved: Bool) {
-        guard isActive, let snapshot = Self.snapshot(targets),
-              let sample = snapshot.samples.first(where: { $0.profile.path == request.id }),
+        guard isActive else { return }
+        guard let snapshot = Self.snapshot(targets) else {
+            // A failed second read left the request pending with no notice to answer.
+            if !approved { recovery.retryOffer(request) }
+            return
+        }
+        guard let sample = snapshot.samples.first(where: { $0.profile.path == request.id }),
               sample.pids.isEmpty,
               sample.marker == request.marker, request.marker.isFresh(at: Date())
         else { return }

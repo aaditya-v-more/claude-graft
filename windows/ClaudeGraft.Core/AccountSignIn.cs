@@ -30,15 +30,27 @@ public static class AccountSignIn
 
     /// The account on success; throws Failure with a sentence for the person,
     /// or OperationCanceledException when they cancelled.
-    public static async Task<PoolAccount> Run(string? ownAccount, Action<string> openBrowser, CancellationToken cancel, string? ownOrganization = null)
+    public static async Task<PoolAccount> Run(string? ownAccount, Action<string> openBrowser, CancellationToken cancel,
+        string? ownOrganization = null, PoolAccount? renewing = null)
     {
         // localhost is whichever of the two a browser tries first.
+        cancel.ThrowIfCancellationRequested();
+        try { return await Listen(ownAccount, openBrowser, cancel, ownOrganization, renewing); }
+        catch (Exception e) when (e is SocketException or IOException or System.ComponentModel.Win32Exception or CryptographicException)
+        {
+            throw new Failure(L10n.Format("The sign-in was not completed: {0}", e.Message));
+        }
+    }
+
+    private static async Task<PoolAccount> Listen(string? ownAccount, Action<string> openBrowser, CancellationToken cancel,
+        string? ownOrganization, PoolAccount? renewing)
+    {
         var v4 = new TcpListener(IPAddress.Loopback, 0);
         v4.Start();
         var port = ((IPEndPoint)v4.LocalEndpoint).Port;
         TcpListener? v6 = null;
         try { v6 = new TcpListener(IPAddress.IPv6Loopback, port); v6.Start(); }
-        catch (SocketException) { v6 = null; }
+        catch (SocketException) { v6?.Stop(); v6 = null; }
         try
         {
             var verifier = RandomToken();
@@ -67,7 +79,8 @@ public static class AccountSignIn
                 accepts[index] = (index == 0 ? v4 : v6!).AcceptTcpClientAsync(deadline.Token).AsTask();
                 using var connection = done.Result;
                 var stream = connection.GetStream();
-                var query = await CallbackQuery(stream);
+                var query = await CallbackQuery(stream, cancel);
+                cancel.ThrowIfCancellationRequested();
                 if (query is null)
                 {
                     await Respond(stream, 404, null);
@@ -89,7 +102,8 @@ public static class AccountSignIn
                 }
                 try
                 {
-                    var account = await Finish(code, redirect, verifier, state, ownAccount, ownOrganization, cancel);
+                    var account = await Finish(code, redirect, verifier, state, ownAccount, ownOrganization, cancel, renewing);
+                    cancel.ThrowIfCancellationRequested();
                     await Respond(stream, 200, Page(L10n.Format("{0} is signed in. You can close this tab and go back to Claude Graft.", account.Name)));
                     return account;
                 }
@@ -108,7 +122,7 @@ public static class AccountSignIn
     }
 
     private static async Task<PoolAccount> Finish(string code, string redirect, string verifier, string state,
-        string? ownAccount, string? ownOrganization, CancellationToken cancel)
+        string? ownAccount, string? ownOrganization, CancellationToken cancel, PoolAccount? renewing)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, object>
         {
@@ -117,16 +131,21 @@ public static class AccountSignIn
         });
         // No cookies, no cache, no proxy of the machine's: the code goes to the
         // sign-in service and nowhere else.
-        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, UseProxy = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
         using var request = new HttpRequestMessage(HttpMethod.Post, Exchange) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         request.Headers.Accept.ParseAdd("application/json");
         HttpResponseMessage response;
         try { response = await http.SendAsync(request, cancel); }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new Failure(L10n.Text("The sign-in request timed out. Try again."));
+        }
         catch (HttpRequestException e) { throw new Failure(L10n.Format("Anthropic's sign-in service could not be reached: {0}", e.Message)); }
         using var _ = response;
         var text = await response.Content.ReadAsStringAsync(cancel);
         JsonElement? root = null;
         try { root = JsonDocument.Parse(text).RootElement; } catch (JsonException) { }
+        if (root is not { ValueKind: JsonValueKind.Object }) root = null;
         if (response.StatusCode != HttpStatusCode.OK)
         {
             var reason = Str(root, "error_description") ?? (root?.TryGetProperty("error", out var e) == true ? Str(e, "message") : null);
@@ -140,7 +159,12 @@ public static class AccountSignIn
         if (uuid is not null && uuid.Equals(ownAccount, StringComparison.OrdinalIgnoreCase)
             && (org is null || ownOrganization is null || org.Equals(ownOrganization, StringComparison.OrdinalIgnoreCase)))
             throw new Failure(L10n.Text("That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again."));
-        var lifetime = root?.TryGetProperty("expires_in", out var x) == true && x.TryGetDouble(out var seconds) ? seconds : Lifetime;
+        if (renewing is not null && !renewing.AcceptsRenewal(uuid, org))
+            throw new Failure(L10n.Text("Choose the same account and organization to sign in again."));
+        var now = DateTimeOffset.UtcNow;
+        if (root is not { } answer || ReadGrant(answer, now) is not { } grant)
+            throw new Failure(L10n.Text("Anthropic's answer to the sign-in could not be read."));
+        cancel.ThrowIfCancellationRequested();
         var id = uuid is null ? Guid.NewGuid().ToString() : org is null ? uuid : uuid + "/" + org;
         return new PoolAccount
         {
@@ -149,11 +173,29 @@ public static class AccountSignIn
             OrganizationUuid = org,
             Email = Str(account, "email_address"),
             OrganizationName = Str(organization, "name"),
-            Scopes = Str(root, "scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [Scope],
-            Expires = DateTimeOffset.UtcNow.AddSeconds(lifetime),
-            Added = DateTimeOffset.UtcNow,
+            Scopes = grant.Scopes,
+            Expires = grant.Expires,
+            Added = now,
             Sealed = PoolAccounts.Seal(token),
         };
+    }
+
+    internal static (string[] Scopes, DateTimeOffset Expires)? ReadGrant(JsonElement answer, DateTimeOffset now)
+    {
+        if (answer.ValueKind != JsonValueKind.Object) return null;
+        // Only an omitted scope means the request was granted unchanged.
+        string[] scopes = [Scope];
+        if (answer.TryGetProperty("scope", out var value))
+        {
+            if (value.ValueKind != JsonValueKind.String) return null;
+            scopes = value.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (!scopes.Contains(Scope)) return null;
+        }
+        double lifetime = Lifetime;
+        if (answer.TryGetProperty("expires_in", out var seconds) &&
+            (seconds.ValueKind != JsonValueKind.Number || !seconds.TryGetDouble(out lifetime) || !double.IsFinite(lifetime)
+             || lifetime <= 0 || lifetime >= (DateTimeOffset.MaxValue - now).TotalSeconds)) return null;
+        return (scopes, now.AddSeconds(lifetime));
     }
 
     private static string? Str(JsonElement? e, string name) =>
@@ -176,11 +218,12 @@ public static class AccountSignIn
 
     /// The query of a GET /callback, or null for anything else: a browser asks
     /// for a favicon on the same port.
-    public static async Task<Dictionary<string, string>?> CallbackQuery(Stream stream)
+    public static async Task<Dictionary<string, string>?> CallbackQuery(Stream stream, CancellationToken cancel = default)
     {
         var collected = new List<byte>();
         var buffer = new byte[4096];
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
             while (collected.Count < 16384)
@@ -191,7 +234,8 @@ public static class AccountSignIn
                 if (Encoding.ASCII.GetString(collected.ToArray()).Contains("\r\n\r\n")) break;
             }
         }
-        catch (OperationCanceledException) { return null; }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return null; }
+        catch (IOException) { return null; }
         return ParseCallback(Encoding.UTF8.GetString(collected.ToArray()));
     }
 

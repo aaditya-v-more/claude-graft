@@ -176,11 +176,10 @@ public sealed partial class CommandLinePage : Page
     {
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), _key, key, false);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            var next = SharedChats.SetLender(UsageSharing.Read(), _key, key, false);
+            PoolAccounts.SaveSharing(next);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             var dialog = new ContentDialog { Title = L10n.Text("Shared usage was left as it was"), Content = ex.Message, CloseButtonText = L10n.Text("OK") };
             Dialogs.Prepare(dialog, XamlRoot);

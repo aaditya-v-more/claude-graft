@@ -57,6 +57,16 @@ public static class UsageStatus
         FableReset = usage.FableReset is { } f2 && f2 <= now ? null : usage.FableReset,
     };
 
+    public static string LenderFigures(Usage? usage, PoolLimits? limits, DateTimeOffset now)
+    {
+        if (usage is null && limits is not null) usage = AnsweringAccount.FromLimits(limits);
+        if (usage is null) return L10n.Text("No usage reported yet");
+        var current = Rolled(usage, now);
+        return current.FiveHour is int five
+            ? L10n.Format("5h {0}% · Week {1}%", five, current.Week)
+            : L10n.Format("Week {0}%", current.Week);
+    }
+
     /// Two missed polls is where a figure stops being one to read at face value.
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
 

@@ -16,7 +16,7 @@ public sealed partial class ProjectsPage : Page
         "Projects are listed from every account signed in under Artifacts, with the same sign-in. Graft only lists them; opening one takes you to claude.ai, where it is changed.\n\nclaude.ai is asked when this page is shown and when you refresh it, never in the background.");
 
     private readonly ProjectCenter _center = ProjectCenter.Shared;
-    private string _shownSignature = "";
+    private List<(ClaudeProject Project, string Account)> _shown = [];
 
     public ProjectsPage()
     {
@@ -71,9 +71,9 @@ public sealed partial class ProjectsPage : Page
         EmptyText.Text = _center.Loading ? L10n.Text("Asking claude.ai…") : FilterBox.Text.Trim().Length == 0 ? L10n.Text("No projects") : L10n.Text("Nothing matches");
         ProjectList.Visibility = shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var signature = string.Join("\n", shown.Select(p => $"{p.Id}|{p.Name}|{p.IsStarred}|{p.IsPrivate}|{p.Updated}|{accounts.NameOf(p.Account)}"));
-        if (signature == _shownSignature) return;
-        _shownSignature = signature;
+        var rows = shown.Select(p => (p, accounts.NameOf(p.Account))).ToList();
+        if (_shown.SequenceEqual(rows)) return;
+        _shown = rows;
         ProjectList.Items.Clear();
         foreach (var project in shown) ProjectList.Items.Add(Row(project));
     }

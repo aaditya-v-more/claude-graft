@@ -118,10 +118,12 @@ public static class SearchAPI
     public static (List<RemoteCodeSession> Sessions, string? Next)? CodeSessions(string json)
     {
         if (Parse(json) is not JsonObject o || o["data"] is not JsonArray rows) return null;
+        // A skipped id or unreadable cursor would let an incomplete list declare a session gone.
+        if (o["next_cursor"] is not null && ClaudeAPI.Text(o, "next_cursor") is null) return null;
         var sessions = new List<RemoteCodeSession>();
-        foreach (var row in rows.OfType<JsonObject>())
+        foreach (var entry in rows)
         {
-            if (ClaudeAPI.Text(row, "id") is not { } id) continue;
+            if (entry is not JsonObject row || ClaudeAPI.Text(row, "id") is not { Length: > 0 } id) return null;
             var source = ((row["config"] as JsonObject)?["sources"] as JsonArray)?.FirstOrDefault() as JsonObject;
             sessions.Add(new RemoteCodeSession(id,
                 ClaudeAPI.Text(row, "title") is { Length: > 0 } title ? title : "Untitled",
@@ -249,6 +251,11 @@ public sealed record SearchFilters
     public bool StarredOnly { get; init; }
 
     public bool IsNarrowed => this != new SearchFilters();
+
+    public bool Offers(ClaudeProject project) => !project.IsBeta && (Account is null || project.Account == Account);
+
+    public SearchFilters WithAvailableProjects(IEnumerable<ClaudeProject> projects) =>
+        Project is { Length: > 0 } id && !projects.Any(p => p.Id == id && Offers(p)) ? this with { Project = null } : this;
 
     private static TimeSpan? Span(Ages age) => age switch
     {

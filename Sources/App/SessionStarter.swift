@@ -100,6 +100,9 @@ enum SessionStarter {
     /// endpoint will not answer is the only figure there is.
     static func start(account: PoolAccount, interactive: Bool = false,
                       prompt: String = "hi") -> (failure: Failure?, limits: PoolLimits?) {
+        guard account.permitsInference else {
+            return (.refused(L10n.text("That account's login was refused. Sign in to it again.")), nil)
+        }
         guard claim(key: account.id) else { return (.inFlight, nil) }
         defer { release(key: account.id) }
 
@@ -140,25 +143,15 @@ enum SessionStarter {
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        var payload: Data?
-        var response: URLResponse?
-        var transportFailure: Error?
-        let finished = DispatchSemaphore(value: 0)
-        UsageAPI.session.dataTask(with: request) { data, urlResponse, error in
-            payload = data
-            response = urlResponse
-            transportFailure = error
-            finished.signal()
-        }.resume()
-        _ = finished.wait(timeout: .now() + 35)
-
-        if let transportFailure { return (.unreachable(transportFailure.localizedDescription), nil) }
-        let http = response as? HTTPURLResponse
-        let headers = (http?.allHeaderFields ?? [:]).compactMap { name, value in
+        let payload: Data?
+        let http: HTTPURLResponse
+        do { (payload, http) = try UsageAPI.perform(request) }
+        catch { return (.unreachable(error.localizedDescription), nil) }
+        let headers = http.allHeaderFields.compactMap { name, value in
             (name as? String).map { ($0, "\(value)") }
         }
         let limits = PoolLimits.parse(headers)
-        let code = http?.statusCode ?? 0
+        let code = http.statusCode
         guard code == 200 else { return (.http(code, message(in: payload)), limits) }
         return (nil, limits)
     }

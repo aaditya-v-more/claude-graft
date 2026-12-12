@@ -80,7 +80,7 @@ public sealed class ChatFocus
 
     private readonly Dictionary<(string Session, long At), HashSet<string>> _owners = new();
     private readonly HashSet<string> _looked = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (string Session, long At, string? Title, int Missing)> _shown = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Session, long At, string? Title, bool Archived, int Missing)> _shown = new(StringComparer.OrdinalIgnoreCase);
 
     /// Takes in one look at every store, keyed by store, and settles which
     /// focuses each store owns. Call before asking any store's conversation.
@@ -113,8 +113,11 @@ public sealed class ChatFocus
         foreach (var store in stores.Keys) _looked.Add(store);
     }
 
-    /// The record id last named on screen in a store, whatever OnScreen returned.
-    public string? ShownSession(string store) => _shown.TryGetValue(store, out var s) ? s.Session : null;
+    public string? ShownSession(string store) =>
+        _shown.TryGetValue(store, out var s) && !s.Archived && s.Missing < 2 ? s.Session : null;
+
+    public bool NeedsConfirmation(string store) =>
+        _shown.TryGetValue(store, out var s) && !s.Archived && s.Missing == 1;
 
     /// The title of the conversation on screen in one store, or null for none.
     public string? OnScreen(string store, IReadOnlyList<Record> records)
@@ -132,11 +135,11 @@ public sealed class ChatFocus
                 // One look can land while Claude rewrites the file; two cannot.
                 var missing = shown.Missing + 1;
                 _shown[store] = shown with { Missing = missing };
-                return missing >= 2 ? null : shown.Title;
+                return shown.Archived || missing >= 2 ? null : shown.Title;
             }
         }
         if (best is null) return null;
-        _shown[store] = (best.Session, best.FocusedAt!.Value, best.Title, 0);
+        _shown[store] = (best.Session, best.FocusedAt!.Value, best.Title, best.Archived, 0);
         // A conversation put away leaves the tray rather than handing it to an older one.
         return best.Archived ? null : best.Title;
     }

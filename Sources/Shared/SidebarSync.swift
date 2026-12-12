@@ -114,7 +114,7 @@ enum SidebarSync {
 
     /// Serializes launchers as well as the main app. Otherwise two shortcuts
     /// can each observe closed profiles and open the same databases at once.
-    static func withLaunchLock<T>(_ work: () -> T) -> T {
+    static func withLaunchLock<T>(_ work: () throws -> T) rethrows -> T {
         processLock.lock()
         defer { processLock.unlock() }
         try? Graft.fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -124,7 +124,14 @@ enum SidebarSync {
             storageBlocked = false
             if fd >= 0 { _ = flock(fd, LOCK_UN); Darwin.close(fd) }
         }
-        return work()
+        return try work()
+    }
+
+    static func withRequiredLaunchLock<T>(_ work: () throws -> T) throws -> T {
+        try withLaunchLock {
+            guard !storageBlocked else { throw Graft.StateLockError.unavailable }
+            return try work()
+        }
     }
 
     private static func sessionIDs(_ directory: URL) throws -> Set<String> {
@@ -139,7 +146,8 @@ enum SidebarSync {
     }
 
     private static func candidates() -> [Pair] {
-        Graft.loadMirrorState().pairs.keys.sorted().compactMap { key in
+        guard let mirrors = Graft.readableMirrorState() else { return [] }
+        return mirrors.pairs.keys.sorted().compactMap { key in
             guard let folders = Graft.pairFolders(key) else { return nil }
             func profile(_ store: URL) -> URL? {
                 let code = store.deletingLastPathComponent().deletingLastPathComponent()
@@ -243,7 +251,8 @@ enum SidebarSync {
                 try updateRecordFlags(pair.borrowerStore, shared: pair.shared, pins: Set(wanted[pair.borrower.path]!.pins))
                 try updateRecordFlags(pair.sourceStore, shared: pair.shared, pins: Set(wanted[pair.source.path]!.pins))
             }
-            let liveKeys = Set(Graft.loadMirrorState().pairs.keys)
+            guard let mirrors = Graft.readableMirrorState() else { throw Failure("unreadable-mirrors") }
+            let liveKeys = Set(mirrors.pairs.keys)
             state.pairs = state.pairs.filter { liveKeys.contains($0.key) }
             try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
             recordStatus("synced", profiles: affected)

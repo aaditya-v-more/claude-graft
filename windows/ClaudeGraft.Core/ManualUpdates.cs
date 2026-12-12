@@ -59,7 +59,13 @@ public static class ManualUpdates
     public static State Read()
     {
         if (!File.Exists(StateFile)) return new State();
-        try { return JsonSerializer.Deserialize<State>(File.ReadAllBytes(StateFile)) ?? throw new JsonException(); }
+        try
+        {
+            var state = JsonSerializer.Deserialize<State>(File.ReadAllBytes(StateFile)) ?? throw new JsonException();
+            if (state.Change is { } change && (!IsId(change.ConfigId) || change.Keys is not { Count: > 0 }
+                || change.Keys.Any(k => k is null || !PolicyKeys.Contains(k.Name)))) throw new JsonException();
+            return state;
+        }
         catch (JsonException) { throw new Refusal(L10n.Text("Graft's saved update settings could not be read.")); }
     }
 
@@ -71,14 +77,30 @@ public static class ManualUpdates
 
     public static bool Enabled => Read().Enabled;
 
+    // The update line can be drawn even when Settings cannot read the journal.
+    public static bool IsHeld
+    {
+        get
+        {
+            try { return Read() is { Enabled: true, Change: not null }; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+    }
+
     public static void SetEnabled(bool enabled) => StateLock.Run(() =>
     {
         if (enabled && Managed()) throw new Refusal(
             L10n.Text("Claude's updates are set by an administrator's policy, which overrides a local setting. Ask them to set disableAutoUpdates."));
         var state = Read();
         state.Enabled = enabled;
-        Save(state);
-        Synchronize(state);
+        // Protect saves the choice with its undo record, after validating Claude's settings.
+        if (enabled) Protect(state);
+        else
+        {
+            Save(state);
+            Synchronize(state);
+        }
         Diagnostics.Note("updates.manual-mode", new Dictionary<string, object?> { ["enabled"] = enabled });
     });
 
@@ -154,9 +176,9 @@ public static class ManualUpdates
         var keys = state.Change?.Keys ?? new List<SavedKey>();
         foreach (var name in PolicyKeys)
         {
-            if (config[name] is not { } existing || keys.Any(k => k.Name == name)) continue;
+            if (!config.TryGetPropertyValue(name, out var existing)) continue;
             if (Bool(existing) is not bool previous) throw new Refusal(L10n.Format("{0} in Claude's configuration is not a yes or no.", name));
-            keys.Add(new SavedKey { Name = name, Previous = previous });
+            if (!keys.Any(k => k.Name == name)) keys.Add(new SavedKey { Name = name, Previous = previous });
         }
         if (keys.Count == 0) keys.Add(new SavedKey { Name = PolicyKeys[0], Previous = null });
         state.Change ??= new Change

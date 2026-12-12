@@ -71,6 +71,50 @@ public sealed class GraftRoundTripTests : IDisposable
         Assert.Equal(new[] { "mine", "shared" }, ChatsVisible(main, "AAAA", "ORG-A"));
     }
 
+    [Fact(DisplayName = "when a lender joins the borrower's account, chats from its previous account stay there")]
+    public void LenderJoinsBorrowerAccount()
+    {
+        var lender = MakeProfile("Claude", "FIRST", "OLD", "first");
+        var borrower = MakeProfile("Claude-Work", "NEXT", "HOME", "own");
+        Graft.GraftInto(lender, borrower);
+        File.WriteAllText(Path.Combine(OrgDir(borrower, "NEXT", "HOME"), "local_during.json"), "{}");
+
+        MakeProfile("Claude", "NEXT", "HOME", "second");
+        MakeProfile("Claude", "NEXT", "EXTRA", "shared");
+        MakeProfile("Claude-Work", "NEXT", "EXTRA", "private");
+        Graft.GraftInto(lender, borrower);
+        Assert.Equal(new[] { "during", "first", "own" }, ChatsVisible(lender, "FIRST", "OLD"));
+        Assert.Equal(new[] { "own", "second" }, ChatsVisible(lender, "NEXT", "HOME"));
+        Assert.Equal(new[] { "own", "second" }, ChatsVisible(borrower, "NEXT", "HOME"));
+        Graft.Ungraft(borrower);
+        Assert.Equal(new[] { "own" }, ChatsVisible(borrower, "NEXT", "HOME"));
+        Assert.Equal(new[] { "private" }, ChatsVisible(borrower, "NEXT", "EXTRA"));
+    }
+
+    [Theory(DisplayName = "a borrowed unfiled chat goes back to its source despite the local scratch alias")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HandBackUnfiledChat(bool pairForgotten)
+    {
+        var main = MakeProfile("Claude", "AAAA", "ORG-A");
+        var work = MakeProfile("Claude-Work", "BBBB", "ORG-B", "mine");
+        var cwd = Path.Combine(main, "scratch-workspaces", "AAAA", "ORG-A", "scratch-2026-10-03-abcdef");
+        Directory.CreateDirectory(cwd);
+        File.WriteAllText(Path.Combine(OrgDir(main, "AAAA", "ORG-A"), "local_unfiled.json"),
+            System.Text.Json.JsonSerializer.Serialize(new { sessionId = "local_unfiled", cwd, originCwd = cwd }));
+
+        Graft.GraftInto(main, work);
+        Assert.True(HasChat(work, "BBBB", "ORG-B", "unfiled"));
+        if (pairForgotten)
+        {
+            Graft.ForgetMirrors(work);
+            Graft.GraftInto(main, work);
+        }
+        Graft.Ungraft(work);
+        Assert.Equal(new[] { "mine" }, ChatsVisible(work, "BBBB", "ORG-B"));
+        Assert.True(HasChat(main, "AAAA", "ORG-A", "unfiled"));
+    }
+
     [Fact(DisplayName = "grafting a profile from itself changes nothing")]
     public void SelfGraftIsNoOp()
     {
@@ -105,6 +149,23 @@ public sealed class GraftRoundTripTests : IDisposable
         Assert.True(HasChat(main, "AAAA", "ORG-A", "written_since"));
         // ...and the merge is one-way: what came into the source stays there.
         Assert.True(HasChat(main, "AAAA", "ORG-A", "mine"));
+    }
+
+    [Fact(DisplayName = "going back restores a stashed organization even if its live folder disappeared")]
+    public void RestoresOrphanedOrganization()
+    {
+        var main = MakeProfile("Claude", "AAAA", "ORG-A", "shared");
+        var work = MakeProfile("Claude-Work", "BBBB", "ORG-B", "mine");
+        var folder = OrgDir(work, "BBBB", "ORG-B");
+        var linked = Path.Combine(Path.GetDirectoryName(folder)!, ".LINK.graft-own");
+        Graft.GraftInto(main, work);
+        Directory.Delete(folder, recursive: true);
+        Junction.Create(linked, main);
+        Graft.Ungraft(work);
+
+        Assert.Equal(new[] { "mine" }, ChatsVisible(work, "BBBB", "ORG-B"));
+        Assert.False(Directory.Exists(Graft.StashPath(folder)));
+        Assert.True(Junction.IsLink(linked));
     }
 
     [Fact(DisplayName = "undoing an old pair through a linked account folder leaves the lender's chats intact")]

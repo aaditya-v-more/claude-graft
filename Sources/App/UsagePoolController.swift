@@ -51,6 +51,8 @@ struct PoolAccount: Codable, Equatable, Identifiable {
         accountUuid.map { Allowance(account: $0, organization: organizationUuid) }
     }
 
+    var permitsInference: Bool { scopes.contains(ClaudeCredentials.inferenceScope) }
+
     /// Two organizations of one login would read as the same line, so each
     /// then says which it is.
     func title(among others: [PoolAccount]) -> String? {
@@ -64,13 +66,26 @@ struct PoolAccount: Codable, Equatable, Identifiable {
 /// A login and the organization it was made in. One login can sit in two
 /// organizations, and each has an allowance of its own.
 struct Allowance: Equatable {
-    var account: String
-    var organization: String?
+    let account: String
+    let organization: String?
+
+    init(account: String, organization: String? = nil) {
+        // Desktop, the CLI and a renewal can spell the same UUID with different casing.
+        self.account = account.lowercased()
+        self.organization = organization?.lowercased()
+    }
 
     /// An organization nobody has seen is taken for the other's.
     func isSame(as other: Allowance) -> Bool {
         account == other.account
             && (organization == nil || other.organization == nil || organization == other.organization)
+    }
+
+    // An old entry can learn its organization. A known one needs a positive match.
+    func acceptsRenewal(_ login: Allowance?) -> Bool {
+        guard let login, !account.isEmpty, account == login.account else { return false }
+        guard let organization else { return true }
+        return login.organization == organization
     }
 
     /// What each goes by wherever accounts are counted: the login alone,
@@ -299,6 +314,9 @@ final class UsagePoolController: ObservableObject {
     @Published private(set) var addresses: [String: String] = [:]
     @Published private(set) var status: PoolStatus?
     @Published private(set) var problem: String?
+    private var readProblem: String?
+    var loadProblem: String? { readProblem ?? store?.loadProblem }
+    @Published private(set) var saveProblem: String?
     /// Something is lent and this Graft cannot read the key the logins are
     /// sealed with, so the relay is left with what it was last told.
     @Published private(set) var lendingPaused = false
@@ -380,10 +398,17 @@ final class UsagePoolController: ObservableObject {
     private var piMisses: [String: Date] = [:]
 
     init() {
-        sharing = (try? Data(contentsOf: UsagePool.settingsFile))
-            .flatMap { try? JSONDecoder().decode(UsageSharing.self, from: $0) } ?? UsageSharing()
-        accounts = (try? Data(contentsOf: UsagePool.accountsFile))
-            .flatMap { try? JSONDecoder().decode([PoolAccount].self, from: $0) } ?? []
+        let settings = Graft.readState(at: UsagePool.settingsFile, empty: UsageSharing())
+        let saved = Graft.readState(at: UsagePool.accountsFile, empty: [PoolAccount]())
+        sharing = settings ?? UsageSharing()
+        guard let saved, Set(saved.map(\.id)).count == saved.count,
+              !saved.contains(where: { $0.id.isEmpty }) else {
+            accounts = []
+            readProblem = Graft.unreadableList(UsagePool.accountsFile)
+            return
+        }
+        accounts = saved
+        if settings == nil { readProblem = Graft.unreadableList(UsagePool.settingsFile) }
     }
 
     static var isSupported: Bool {
@@ -402,6 +427,7 @@ final class UsagePoolController: ObservableObject {
 
     func start(store: ShortcutStore, usage: UsageMonitor) {
         attach(store: store, usage: usage)
+        guard loadProblem == nil else { return }
         schedule()
         watchClaudes()
         watchSleep()
@@ -518,15 +544,13 @@ final class UsagePoolController: ObservableObject {
         var next = sharing
         next.lenders[claude]?.removeAll { $0 == lender }
         if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
-        save(next)
-        forgetUnusedAccounts()
+        save(next, pruning: true)
     }
 
     func assign(_ session: String, to member: String?) {
         var next = sharing
         next.assignments[session] = member.map { UsageSharing.Assignment(to: $0, at: Date()) }
-        persist(next)
-        sync()
+        if persist(next) { sync() }
     }
 
     // MARK: - The next conversation
@@ -573,7 +597,7 @@ final class UsagePoolController: ObservableObject {
                                     until: now.addingTimeInterval(Self.nextWindow)))
         }
         next.next = waiting.isEmpty ? nil : waiting
-        persist(next)
+        guard persist(next) else { return }
         Diagnostics.note("usage next conversation", ["claude": claude, "chosen": member != nil])
         sync()
         // Nothing else redraws the bar at the moment the choice runs out.
@@ -636,8 +660,7 @@ final class UsagePoolController: ObservableObject {
         var next = Self.settled(sharing, taken: status?.taken ?? [:])
         if let sent { next.next = Self.unspent(next.next, over: sent) }
         guard next != sharing else { return false }
-        persist(next)
-        return true
+        return persist(next)
     }
 
     /// Sleep ends a choice for the next conversation: it was made for the
@@ -651,8 +674,7 @@ final class UsagePoolController: ObservableObject {
                   ended != self.sharing.next else { return }
             var next = self.sharing
             next.next = ended
-            self.persist(next)
-            self.sync()
+            if self.persist(next) { self.sync() }
         })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
                                             queue: .main) { [weak self] _ in
@@ -663,27 +685,38 @@ final class UsagePoolController: ObservableObject {
 
     /// One account signed in twice is one entry, holding the newer login.
     func add(_ account: PoolAccount, to claude: String) {
+        guard loadProblem == nil else { return }
+        var updated = accounts
         var stored = account
         let login = account.allowance
-        if let login, let index = accounts.firstIndex(where: { $0.allowance?.isSame(as: login) == true }) {
+        let matches = accounts.indices.filter { accounts[$0].allowance?.acceptsRenewal(login) == true }
+        let exact = matches.first { accounts[$0].organizationUuid?.lowercased() == login?.organization?.lowercased() }
+        if let index = exact ?? (matches.count == 1 ? matches.first : nil) {
             stored.id = accounts[index].id
             stored.iconPreset = accounts[index].iconPreset
             stored.name = accounts[index].name
-            accounts[index] = stored
+            stored.added = accounts[index].added
+            updated[index] = stored
         } else {
             // The login's other organization is already here under its id.
             if accounts.contains(where: { $0.id == stored.id }), let organization = account.organizationUuid {
                 stored.id += "/" + organization
+            }
+            if accounts.contains(where: { $0.id == stored.id }) {
+                stored.id = Self.accountPrefix + UUID().uuidString.lowercased()
             }
             // One that is a Claude here takes that Claude's colour, and
             // keeps it should that Claude go.
             stored.iconPreset = login
                 .flatMap { login in claudes.first { claudeLogins[$0]?.isSame(as: login) == true } }
                 .map(preset(of:)) ?? Shortcut.IconPreset.next(besides: coloursInUse)
-            accounts.append(stored)
+            updated.append(stored)
         }
-        saveAccounts()
-        addLender(stored.id, to: claude)
+        var next = sharing
+        if !lenders(of: claude).contains(stored.id) {
+            next.lenders[claude, default: []].append(stored.id)
+        }
+        guard persist(next, accounts: updated) else { return }
         sync()
         askUsage(of: stored.id)
     }
@@ -691,14 +724,16 @@ final class UsagePoolController: ObservableObject {
     /// A new login in the old one's place: its name, its colour and the
     /// Claudes drawing on it stay as they were.
     func renew(_ id: String, with account: PoolAccount) {
-        guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = accounts.firstIndex(where: { $0.id == id }),
+              accounts[index].allowance?.acceptsRenewal(account.allowance) == true else { return }
         var stored = account
         stored.id = id
         stored.iconPreset = accounts[index].iconPreset
         stored.name = accounts[index].name
         stored.added = accounts[index].added
-        accounts[index] = stored
-        saveAccounts()
+        var updated = accounts
+        updated[index] = stored
+        guard saveAccounts(updated) else { return }
         sync()
         askUsage(of: id)
     }
@@ -709,15 +744,17 @@ final class UsagePoolController: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let wanted = trimmed.isEmpty || trimmed == accounts[index].email ? nil : trimmed
         guard accounts[index].name != wanted else { return }
-        accounts[index].name = wanted
-        saveAccounts()
+        var updated = accounts
+        updated[index].name = wanted
+        saveAccounts(updated)
     }
 
     func recolour(_ id: String, to preset: Shortcut.IconPreset) {
         guard let index = accounts.firstIndex(where: { $0.id == id }),
               accounts[index].iconPreset != preset else { return }
-        accounts[index].iconPreset = preset
-        saveAccounts()
+        var updated = accounts
+        updated[index].iconPreset = preset
+        saveAccounts(updated)
     }
 
     /// Out of every Claude's list at once, which is what lets its login go.
@@ -727,8 +764,7 @@ final class UsagePoolController: ObservableObject {
             next.lenders[claude]?.removeAll { $0 == id }
             if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
         }
-        save(next)
-        forgetUnusedAccounts()
+        save(next, pruning: true)
     }
 
     /// The Claudes drawing on an account, the command line and Pi.
@@ -736,14 +772,15 @@ final class UsagePoolController: ObservableObject {
         (claudes + [Self.commandLineKey, Self.piKey]).filter { lenders(of: $0).contains(lender) }
     }
 
-    private func forgetUnusedAccounts() {
-        let used = Set(sharing.lenders.values.flatMap { $0 })
+    @discardableResult
+    private func persistAndPrune(_ next: UsageSharing) -> Bool {
+        let used = Set(next.lenders.values.flatMap { $0 })
         let kept = accounts.filter { used.contains($0.id) }
-        guard kept.count != accounts.count else { return }
-        accounts = kept
+        guard kept.count != accounts.count else { return persist(next) }
+        guard persist(next, accounts: kept) else { return false }
         heard = heard.filter { used.contains($0.key) }
         seenOnWeb = seenOnWeb.filter { used.contains($0.key) }
-        saveAccounts()
+        return true
     }
 
     /// Only an account's own login is renewed from here; a Claude's is
@@ -1038,29 +1075,60 @@ final class UsagePoolController: ObservableObject {
         sync()
     }
 
-    private func save(_ next: UsageSharing) {
-        persist(next)
+    @discardableResult
+    private func save(_ next: UsageSharing, pruning: Bool = false) -> Bool {
+        guard pruning ? persistAndPrune(next) : persist(next) else { return false }
         Diagnostics.note("usage sharing changed", ["borrowers": next.lenders.count,
                                                    "lenders": next.lenders.values.map(\.count).reduce(0, +)])
         sync()
+        return true
     }
 
-    private func persist(_ next: UsageSharing) {
+    private func persist(_ next: UsageSharing) -> Bool {
+        guard write(next, to: UsagePool.settingsFile) else { return false }
         sharing = next
-        write(next, to: UsagePool.settingsFile)
+        return true
     }
 
-    private func saveAccounts() {
-        write(accounts, to: UsagePool.accountsFile)
+    // A failed borrower write must neither strand a new login nor discard an old one.
+    private func persist(_ next: UsageSharing, accounts updated: [PoolAccount]) -> Bool {
+        guard loadProblem == nil else { return false }
+        if next == sharing { return saveAccounts(updated) }
+        let file = UsagePool.accountsFile
+        let before = try? Data(contentsOf: file)
+        guard !Graft.isSymlink(file), before != nil || !Graft.exists(file) else {
+            saveProblem = Graft.unreadableList(file)
+            return false
+        }
+        guard write(updated, to: file) else { return false }
+        guard write(next, to: UsagePool.settingsFile) else {
+            let restored = before.map { Graft.writePrivateData($0, to: file) } ?? (unlink(file.path) == 0)
+            if !restored {
+                readProblem = Graft.unreadableList(file)
+                saveProblem = readProblem
+            }
+            return false
+        }
+        accounts = updated
+        sharing = next
+        return true
     }
 
-    private func write<T: Encodable>(_ value: T, to url: URL) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true,
-                                                 attributes: [.posixPermissions: 0o700])
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        FileManager.default.createFile(atPath: url.path, contents: data,
-                                       attributes: [.posixPermissions: 0o600])
+    @discardableResult
+    private func saveAccounts(_ next: [PoolAccount]) -> Bool {
+        guard write(next, to: UsagePool.accountsFile) else { return false }
+        accounts = next
+        return true
+    }
+
+    private func write<T: Encodable>(_ value: T, to url: URL) -> Bool {
+        guard loadProblem == nil else { return false }
+        guard Graft.writePrivateJSON(value, to: url) else {
+            saveProblem = L10n.format("Graft could not save %@. Check the folder and try again.", url.lastPathComponent)
+            return false
+        }
+        if saveProblem != nil { saveProblem = nil }
+        return true
     }
 
     /// A shortcut deleted, or a draft discarded, leaves its id behind here with
@@ -1091,8 +1159,7 @@ final class UsagePoolController: ObservableObject {
         let held = Self.holders(next.holders ?? [:], hearing: status?.sessions ?? [], known: known)
         next.holders = held.isEmpty ? nil : held
         guard next != sharing else { return }
-        persist(next)
-        forgetUnusedAccounts()
+        persistAndPrune(next)
     }
 
     static let holdersKept = 256
@@ -1157,12 +1224,16 @@ final class UsagePoolController: ObservableObject {
     /// order they were added.
     private func colourAccounts() {
         guard store != nil, accounts.contains(where: { $0.iconPreset == nil }) else { return }
+        var used = coloursInUse
+        var updated = accounts
         for index in accounts.indices.sorted(by: { accounts[$0].added < accounts[$1].added })
         where accounts[index].iconPreset == nil {
-            accounts[index].iconPreset = claude(sameAccountAs: accounts[index].id).map(preset(of:))
-                ?? Shortcut.IconPreset.next(besides: coloursInUse)
+            let colour = claude(sameAccountAs: accounts[index].id).map(preset(of:))
+                ?? Shortcut.IconPreset.next(besides: used)
+            updated[index].iconPreset = colour
+            used.append(colour)
         }
-        saveAccounts()
+        saveAccounts(updated)
     }
 
     /// The Claude a profile folder belongs to, by its key here.
@@ -1387,7 +1458,8 @@ final class UsagePoolController: ObservableObject {
     /// only the shortcut list and the usage figures, which belong to the main
     /// thread, are read here.
     func sync() {
-        guard let store, let usage else { return }
+        // Pruning needs all three lists, including the shortcuts, to be complete.
+        guard loadProblem == nil, let store, let usage else { return }
         prune(against: store)
         if syncing {
             syncAgain = true
@@ -1480,7 +1552,7 @@ final class UsagePoolController: ObservableObject {
                 if let account = input.account {
                     let token = key.flatMap { ClaudeCredentials.unseal(account.sealed, key: $0) }
                         .map { String(decoding: $0, as: UTF8.self) }
-                    let current = token != nil && account.expires > Date().addingTimeInterval(120)
+                    let current = token != nil && account.permitsInference && account.expires > Date().addingTimeInterval(120)
                     lending[input.key] = token == nil ? .unreadable : current ? .ready : .expired
                     return PoolMember(id: input.key, name: input.name, account: allowances[input.key],
                                       identify: token.map { [UsagePool.digest($0)] } ?? [],
@@ -1675,7 +1747,7 @@ final class UsagePoolController: ObservableObject {
             return .needsShaping
         }
         if otherBuild {
-            return FileManager.default.fileExists(atPath: PiHarness.addOnFile.path) ? .on : .waiting
+            return PiHarness.installedAddOn != nil ? .on : .waiting
         }
         guard let addOn, PiHarness.placeAddOn(from: addOn) != .failed else {
             // An older copy left in place would go on sharing while the page says it is not.

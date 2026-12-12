@@ -84,6 +84,7 @@ public sealed class ManualUpdatesTests : IDisposable
     {
         ManualUpdates.SetEnabled(true);
         Assert.True(Json(AppliedId + ".json")["disableAutoUpdates"]!.GetValue<bool>());
+        Assert.True(ManualUpdates.IsHeld);
     }
 
     [Fact(DisplayName = "turning it off again leaves no trace where there was nothing before")]
@@ -138,6 +139,35 @@ public sealed class ManualUpdatesTests : IDisposable
         File.WriteAllText(Path.Combine(Library, "_meta.json"), "{ not json");
         Assert.Throws<ManualUpdates.Refusal>(() => ManualUpdates.SetEnabled(true));
         Assert.Equal("{ not json", File.ReadAllText(Path.Combine(Library, "_meta.json")));
+        Assert.False(ManualUpdates.Enabled);
+    }
+
+    [Theory(DisplayName = "a policy value that stopped being a boolean is kept, even after a previous write")]
+    [InlineData("null")]
+    [InlineData("\"unknown\"")]
+    public void UnreadablePolicyKept(string value)
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, AppliedId + ".json");
+        var contents = $$"""{"disableAutoUpdates":{{value}}}""";
+        File.WriteAllText(file, contents);
+        Assert.Throws<ManualUpdates.Refusal>(ManualUpdates.Synchronize);
+        Assert.Equal(contents, File.ReadAllText(file));
+    }
+
+    [Fact(DisplayName = "a damaged undo record cannot overwrite an unrelated setting or claim updates are held")]
+    public void InvalidUndoKept()
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, AppliedId + ".json");
+        File.WriteAllText(file, """{"disableAutoUpdates":true,"other":"keep"}""");
+        var journal = Path.Combine(GraftPaths.OwnData, "manual-updates.json");
+        var damaged = File.ReadAllText(journal).Replace("disableAutoUpdates", "other");
+        File.WriteAllText(journal, damaged);
+        Assert.False(ManualUpdates.IsHeld);
+        Assert.Throws<ManualUpdates.Refusal>(ManualUpdates.Synchronize);
+        Assert.Equal("keep", Json(Path.GetFileName(file))["other"]!.GetValue<string>());
+        Assert.Equal(damaged, File.ReadAllText(journal));
     }
 
     [Fact(DisplayName = "a configuration Claude's settings rewrote is protected again at the next start")]

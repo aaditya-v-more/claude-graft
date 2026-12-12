@@ -82,7 +82,11 @@ enum PoolEnvironment {
 
     static func field(in profile: URL) -> Field {
         guard let outer = outer(in: profile) else { return .unreadable }
-        switch outer[field] {
+        return fieldValue(outer[field])
+    }
+
+    private static func fieldValue(_ value: Any?) -> Field {
+        switch value {
         case nil, is NSNull: return .absent
         case let text as String: return .value(text)
         default: return .unreadable
@@ -92,8 +96,9 @@ enum PoolEnvironment {
     /// Replaces the one field and nothing else, by renaming a complete file
     /// over the old one, which is how Claude's own store writes it too.
     @discardableResult
-    static func write(_ value: String?, field name: String = field, into profile: URL) -> Bool {
-        guard var object = outer(in: profile) else { return false }
+    static func write(_ value: String?, field name: String = field, into profile: URL, replacing expected: Field) -> Bool {
+        // Starting a relay can take several seconds, long enough for a newer edit.
+        guard var object = outer(in: profile), fieldValue(object[name]) == expected else { return false }
         object[name] = value
         guard let data = try? JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -162,7 +167,7 @@ enum PoolEnvironment {
             Diagnostics.note("pool.environment changed since read", ["profile": profile.lastPathComponent])
             return
         }
-        let written = write(target, into: profile)
+        let written = write(target, into: profile, replacing: current)
         Diagnostics.note("pool.environment written", ["profile": profile.lastPathComponent,
                                                       "lines": wanted, "ok": written])
     }
@@ -201,7 +206,7 @@ enum PoolEnvironment {
                 guard current != .unreadable else { return false }
                 if current.value == entry.plain { return true }
                 guard current.value == entry.pooled else { return false }
-                let written = write(entry.plain, into: profile)
+                let written = write(entry.plain, into: profile, replacing: current)
                 if present {
                     Diagnostics.note("pool.environment taken out", ["profile": profile.lastPathComponent,
                                                                     "ok": written])

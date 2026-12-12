@@ -47,6 +47,17 @@ public class SearchTests
         Assert.Equal(1, hits[1].Rank);
     }
 
+    [Fact(DisplayName = "an unreadable session or cursor cannot end a complete list and make a transcript look gone")]
+    public void IncompleteSessionPage()
+    {
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[{"id":"cse_here"},{}]}"""));
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[{"id":""}]}"""));
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[null]}"""));
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[],"next_cursor":17}"""));
+        Assert.Empty(SearchAPI.CodeSessions("""{"data":[],"next_cursor":null}""")!.Value.Sessions);
+        Assert.Equal("next", SearchAPI.CodeSessions("""{"data":[{"id":"cse_here"}],"next_cursor":"next"}""")!.Value.Next);
+    }
+
     [Fact(DisplayName = "a Code session is placed by its transcript here, in the cloud by its environment, and elsewhere otherwise")]
     public void PlacesSessions()
     {
@@ -104,6 +115,18 @@ public class SearchTests
         SearchHit Code(string id, int day) => new() { Id = id, Account = Account, Kind = SearchHit.Kinds.Code, Title = id, Updated = Listed.AddDays(day) };
         var merged = SearchAPI.Interleave([[Chat("a2", 2), Chat("a1", 1), Code("old", -3)], [Chat("b1", 1), Code("new", -1)]]);
         Assert.Equal(["a1", "b1", "a2", "new", "old"], merged.Select(h => h.Id));
+    }
+
+    [Fact(DisplayName = "a project filter expires when an organization or account change takes it out of the menu")]
+    public void ProjectChoice()
+    {
+        var project = new ClaudeProject { Id = "p", Name = "Work", Account = Account };
+        var chosen = new SearchFilters { Project = "p", StarredOnly = true };
+        Assert.Equal(chosen, chosen.WithAvailableProjects([project]));
+        Assert.Equal(chosen with { Project = null }, chosen.WithAvailableProjects([]));
+        Assert.Null((chosen with { Account = Guid.NewGuid() }).WithAvailableProjects([project]).Project);
+        Assert.Null(chosen.WithAvailableProjects([project with { IsBeta = true }]).Project);
+        Assert.Equal("", (chosen with { Project = "" }).WithAvailableProjects([]).Project);
     }
 
     [Fact(DisplayName = "the filters start at active, and a place, project or star leaves the other kind out")]

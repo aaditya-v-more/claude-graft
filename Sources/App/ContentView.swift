@@ -83,6 +83,12 @@ struct ContentView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onAppear {
+            if let message = store.loadProblem {
+                problemTitle = L10n.text("The shortcut list could not be read")
+                problem = message
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(action: add) {
@@ -110,6 +116,10 @@ struct ContentView: View {
             Button("OK") { problem = nil }
         } message: {
             Text(problem ?? "")
+        }
+        .onReceive(store.saveFailed) { message in
+            problemTitle = L10n.text("The shortcut list could not be saved")
+            problem = message
         }
         .onChange(of: selection) { chosen in
             if let chosen, showsClaude { lastClaude = chosen }
@@ -189,8 +199,8 @@ struct ContentView: View {
     private func requestDeletion(of id: UUID) {
         guard id != Self.mainProfileID, let shortcut = store.shortcut(id) else { return }
         if store.isDraft(shortcut) {
-            if selection == id { selection = Self.mainProfileID }
             store.shortcuts.removeAll { $0.id == id }
+            if selection == id, store.shortcut(id) == nil { selection = Self.mainProfileID }
             return
         }
         // Asked before the question, so it never offers what would leave the
@@ -428,11 +438,17 @@ struct ContentView: View {
     /// before this change means by a Claude with no source written down, so
     /// none of those changes what it reads.
     private func add() {
+        if let message = store.loadProblem {
+            problemTitle = L10n.text("The shortcut list could not be read")
+            problem = message
+            return
+        }
         var shortcut = Shortcut(name: store.uniqueName(), source: .own)
         // Set once, here: an existing Claude keeps the colour it has, so
         // nobody's Dock changes under them when this rule arrived.
         shortcut.iconPreset = Shortcut.IconPreset.next(besides: Shared.usagePool.coloursInUse)
         store.shortcuts.append(shortcut)
+        guard store.shortcut(shortcut.id) != nil else { return }
         selection = shortcut.id
         listsClaudes = true
     }

@@ -117,6 +117,12 @@ arrow and the popover's inset, passed in by `MenuBarController` when it opens
 the dropdown. The list keeps at least `leastList` whatever the rest takes, so
 a long notice cannot leave no account in view.
 
+The first frame can be shorter than the menu. Measuring a compressed footer
+gave the list the height of three missing lines and made a 400-point menu
+ask for 448. With twenty profiles in Russian the menu asked for 715 where
+700 fit. The column takes its ideal height while the scroll view keeps its
+own limit, so a short first frame leaves room for every line below the list.
+
 A row's heading tries three shapes and takes the first that fits
 (`ViewThatFits`): name, plan and both buttons on a line; the same without the
 plan; and the name over the buttons. Russian's "Запустить сессию" left "Claude

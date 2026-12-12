@@ -107,6 +107,7 @@ public sealed class ArtifactSignInWindow
         var window = _window;
         Release();
         window?.Close();
+        if (window is not null && !_finished) _cancelled();
     }
 
     /// Every page this window made goes at once, since the folder they write
@@ -140,6 +141,7 @@ public sealed class ArtifactSignInWindow
             try { answer = await ClaudeWebSession.Evaluate(core, script, "{\"path\":\"" + ArtifactAPI.AccountPath + "\"}"); }
             // The page moving on mid-question throws, and that move asks again.
             catch (ClaudeWebSession.WebFailure) { return; }
+            if (_web?.CoreWebView2 != core) return;
             if ((int?)answer["status"] != 200 || (string?)answer["body"] is not { } body) return;
             if (ArtifactAPI.IdentityFrom(body) is not { } identity)
             {

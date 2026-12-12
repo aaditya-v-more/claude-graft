@@ -251,7 +251,7 @@ public sealed class ArtifactCenter
 
     public void SetPublic(Artifact artifact, bool isPublic)
     {
-        if (!artifact.Access.ChangesToPublic(isPublic)) return;
+        if (!artifact.IsOwn || !artifact.Access.ChangesToPublic(isPublic)) return;
         _ = Run($"access-{artifact.Id}", artifact.Account, async () =>
         {
             var session = Session(artifact.Account);
@@ -280,14 +280,16 @@ public sealed class ArtifactCenter
     /// also emails the person; an address that fails does not stop the rest.
     public void Share(Artifact artifact, ArtifactGroup group)
     {
-        if (group.Emails.Count == 0) return;
+        if (!artifact.IsOwn || group.Emails.Count == 0) return;
+        // Editing a group while the permissions are in flight must not change who is invited or their roles.
+        group = group.Copy();
         _ = Run($"share-{artifact.Id}", artifact.Account, async () =>
         {
             var session = Session(artifact.Account);
             var permissions = await PermissionsOf(artifact, session);
             int invited = 0, lowered = 0;
             string? refusal = null;
-            foreach (var email in group.Emails.ToList())
+            foreach (var email in group.Emails)
             {
                 var wanted = group.RoleOf(email);
                 var role = wanted.OfferedBy(permissions);
@@ -323,7 +325,7 @@ public sealed class ArtifactCenter
     public void Rename(Artifact artifact, string title)
     {
         title = title.Trim();
-        if (!artifact.IsOwn || title.Length == 0 || title == artifact.Title) return;
+        if (!artifact.IsOwn || !artifact.Renamable || title.Length == 0 || title == artifact.Title) return;
         _ = Run($"rename-{artifact.Id}", artifact.Account, async () =>
         {
             var answer = await Session(artifact.Account).Send("POST", ArtifactAPI.RetitlePath(artifact.Id, artifact.Org), ArtifactAPI.RetitleBody(title));
@@ -337,7 +339,7 @@ public sealed class ArtifactCenter
     /// for it rather than guessed.
     public void Duplicate(Artifact artifact)
     {
-        if (!artifact.Duplicable) return;
+        if (!artifact.Duplicable || !artifact.DuplicateAvailable) return;
         _ = Run($"duplicate-{artifact.Id}", artifact.Account, async () =>
         {
             var answer = await Session(artifact.Account).Send("POST", ArtifactAPI.DuplicatePath(artifact.Id, artifact.Org));
@@ -531,7 +533,7 @@ public sealed class ArtifactCenter
                 for (var i = 0; i < ArtifactAPI.MaximumPages; i++)
                 {
                     var (status, body) = await session.Send("GET", ArtifactAPI.ListPath(rel, org, token));
-                    if (status != 200 || ArtifactAPI.Page(body, id, org) is not { } page)
+                    if (status != 200 || ArtifactAPI.Page(body, id, org, rel) is not { } page)
                         throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
                     found.AddRange(page.Artifacts);
                     token = page.Next;

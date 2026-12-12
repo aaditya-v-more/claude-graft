@@ -41,7 +41,7 @@ internal sealed class DictationController : IDisposable
         public DictationTranscript Transcript = new();
         public CancellationTokenSource MicStop = new();
         public Task<DictationFocus.Place> InitialFocus = Task.FromResult(default(DictationFocus.Place));
-        public bool Committed, HandsFree, AudioDone, CheckingFocus, SuppressHistory;
+        public bool Committed, HandsFree, AudioDone, CheckingFocus, SuppressHistory, Listed;
         public DictationMicrophone.Result AudioResult;
         public DictationEnd? Ending;
         public nint FinishWindow;
@@ -339,6 +339,7 @@ internal sealed class DictationController : IDisposable
         _record = null;
         if (keep && reason == DictationEnd.Chord && record.Stream is { Open: true } stream)
         {
+            record.Listed = record.Entry.Words.Length > 0;
             _putAway.Add(record);
             stream.Finish(drain: false);
         }
@@ -352,7 +353,7 @@ internal sealed class DictationController : IDisposable
     {
         if (_putAway.Remove(record))
         {
-            History.Finish(record.Entry, record.Id, Capacity);
+            History.Finish(record.Entry, record.Id, Capacity, correctionOnly: record.Listed);
             Changed?.Invoke();
             return;
         }

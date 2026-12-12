@@ -49,6 +49,8 @@ public class PoolPolicyTests
     [Fact(DisplayName = "an answer that never reached the model teaches nothing, and names match whatever their case")]
     public void NothingOrAnyCase()
     {
+        foreach (var invalid in new[] { "NaN", "Infinity", "-1", "1e100" })
+            Assert.Null(PoolLimits.Parse([(P + "5h-utilization", invalid)], Now));
         Assert.Null(PoolLimits.Parse([("content-type", "application/json")], Now));
         Assert.Equal(0.5, PoolLimits.Parse([("Anthropic-RateLimit-Unified-5h-Utilization", "0.5")], Now)!.FiveHour);
     }

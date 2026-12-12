@@ -195,8 +195,10 @@ enum ClaudeAPI {
     static func codeSessions(from data: Data) -> (sessions: [RemoteCodeSession], next: String?)? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["data"] as? [[String: Any]] else { return nil }
+        // A skipped id or unreadable cursor would let an incomplete list declare a session gone.
+        if let cursor = object["next_cursor"], !(cursor is NSNull || cursor is String) { return nil }
         let sessions = rows.compactMap { row -> RemoteCodeSession? in
-            guard let id = row["id"] as? String else { return nil }
+            guard let id = row["id"] as? String, !id.isEmpty else { return nil }
             let sources = ((row["config"] as? [String: Any])?["sources"] as? [[String: Any]]) ?? []
             return RemoteCodeSession(id: id,
                                      title: (row["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -207,6 +209,7 @@ enum ClaudeAPI {
                                         ?? (row["updated_at"] as? String).flatMap(date),
                                      repository: sources.first?["url"] as? String)
         }
+        guard sessions.count == rows.count else { return nil }
         let next = (object["next_cursor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return (sessions, next)
     }
@@ -410,6 +413,11 @@ struct SearchFilters: Equatable {
     var starredOnly = false
 
     var isNarrowed: Bool { self != SearchFilters() }
+
+    func projectIsAvailable(in projects: [ClaudeProject]) -> Bool {
+        guard case .project(let id) = project else { return true }
+        return projects.contains { $0.id == id && (account == nil || account == $0.account) }
+    }
 
     /// A place, a project or a star is something only one kind has, so asking
     /// for one leaves the other kind out rather than letting it through.

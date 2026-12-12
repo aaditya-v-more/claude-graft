@@ -72,7 +72,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             .sink { [weak self] wanted in wanted ? self?.install() : self?.remove() }
             .store(in: &watches)
 
-        usage.$entries
+        usage.$entries.combineLatest(usage.$accountEntries)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateTitle() }
             .store(in: &watches)
@@ -90,9 +90,13 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // The shortcuts too, so a new icon or name reaches the bar without
         // waiting for the next pass.
         Publishers.CombineLatest4(settings.$showFrontIcon, settings.$showFrontName,
-                                  Shared.frontmost.$profile, store.$shortcuts)
+                                  Shared.frontmost.$profile, store.$savedShortcuts)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateTitle() }
+            .sink { [weak self] _ in
+                // Switching apps need not change anything at the relay.
+                self?.showNewChat()
+                self?.updateTitle()
+            }
             .store(in: &watches)
 
         // Published values arrive before they are stored, so the check waits
@@ -242,8 +246,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         button.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: "Claude Graft") }
         // Beside a Claude drawing on another account, its own figure read as
         // the one being spent while the other account's ran down unseen.
-        let headline = front.map { answering.flatMap(pool.entry(of:)) ?? $0 }
-            ?? usage.statusEntry(front: nil, besides: pool.accountsWeighed())?.entry
+        let headline = FrontTitle.headline(front: front, answering: answering, entry: pool.entry(of:)) {
+            usage.statusEntry(front: nil, besides: pool.accountsWeighed())?.entry
+        }
         let figures = headline?.currentUsage
         parts = front != nil || figures != nil ? (icon, tag, figures?.headline) : nil
         // Pictures in a title read out as nothing, so the words go alongside:
@@ -265,13 +270,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         // An account that is also a Claude here is one allowance, said once.
         let twin = headline.account.flatMap(pool.claude(sameAccountAs:))
         for entry in usage.entries where entry.id != headline.id && entry.key != twin {
-            guard let other = entry.usage else { continue }
-            lines.append(FrontTitle.tooltipLine(entry.name, other))
+            if let line = FrontTitle.tooltipLine(entry) { lines.append(line) }
         }
         for account in pool.accountsAlone where account.id != headline.id {
-            guard let entry = pool.entry(forAccount: account.id), let other = entry.usage
-            else { continue }
-            lines.append(FrontTitle.tooltipLine(entry.name, other))
+            if let entry = pool.entry(forAccount: account.id), let line = FrontTitle.tooltipLine(entry) {
+                lines.append(line)
+            }
         }
         if let updateTip { lines.append(updateTip) }
         button.toolTip = lines.joined(separator: "\n")

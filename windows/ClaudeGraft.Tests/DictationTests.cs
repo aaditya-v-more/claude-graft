@@ -69,4 +69,21 @@ public class DictationTests
         Assert.Empty(Directory.EnumerateFiles(tmp.Path));
         Assert.Empty(new DictationHistory(tmp.Path, 10).Entries);
     }
+
+    [Fact(DisplayName = "a late correction updates a saved recording without restoring a removed one")]
+    public void LateCorrections()
+    {
+        using var tmp = new TempDir();
+        var history = new DictationHistory(tmp.Path, 10);
+        var first = new DictationHistory.Entry(Guid.NewGuid(), DateTimeOffset.UtcNow, "Guess");
+        var next = new DictationHistory.Entry(Guid.NewGuid(), first.At.AddSeconds(1), "Next");
+        history.Finish(first, first.Id, 10);
+        history.Draft(next, 10);
+        history.Finish(first with { Words = "Correction" }, first.Id, 10, correctionOnly: true);
+        Assert.Equal("Correction", Assert.Single(history.Entries).Words);
+        history.Remove(first.Id);
+        history.Finish(first, first.Id, 10, correctionOnly: true);
+        Assert.Empty(history.Entries);
+        Assert.Equal(next, Assert.Single(new DictationHistory(tmp.Path, 10).Entries));
+    }
 }

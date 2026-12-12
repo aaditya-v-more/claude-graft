@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 /// One extra Claude Desktop shortcut: a name, a profile folder of its own, and
@@ -141,35 +142,64 @@ struct Shortcut: Codable, Identifiable, Hashable {
     var profileDir: URL { Graft.applicationSupport.appending(path: folder) }
 }
 
+extension Graft {
+    static func writePrivateJSON<Value: Encodable>(_ value: Value, to file: URL, sortedKeys: Bool = false) -> Bool {
+        let encoder = JSONEncoder()
+        if sortedKeys { encoder.outputFormatting = .sortedKeys }
+        guard let data = try? encoder.encode(value) else { return false }
+        return writePrivateData(data, to: file)
+    }
+
+    static func writePrivateData(_ data: Data, to file: URL) -> Bool {
+        let folder = file.deletingLastPathComponent()
+        let manager = FileManager.default
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                     attributes: [.posixPermissions: 0o700])
+        // Both the temporary file and its replacement can contain private text or a sealed login.
+        let staged = folder.appending(path: ".\(file.lastPathComponent)-\(UUID().uuidString).tmp")
+        defer { try? manager.removeItem(at: staged) }
+        guard manager.createFile(atPath: staged.path, contents: data, attributes: [.posixPermissions: 0o600])
+        else { return false }
+        return rename(staged.path, file.path) == 0
+    }
+
+    static func unreadableList(_ file: URL) -> String {
+        L10n.format("Graft could not read %@. Restore the file and reopen Graft to edit this list.", file.lastPathComponent)
+    }
+}
+
 final class ShortcutStore: ObservableObject {
-    @Published var shortcuts: [Shortcut] = [] { didSet { save() } }
+    @Published private(set) var savedShortcuts: [Shortcut] = []
+    private(set) var loadProblem: String?
+    let saveFailed = PassthroughSubject<String, Never>()
+
+    var shortcuts: [Shortcut] {
+        get { savedShortcuts }
+        set {
+            guard loadProblem == nil else { return }
+            guard write(newValue) else { saveFailed.send(saveProblem); return }
+            savedShortcuts = newValue
+        }
+    }
 
     private let file: URL = Graft.shortcutsFile
 
     init() {
-        if let data = try? Data(contentsOf: file),
-           let decoded = try? JSONDecoder().decode([Shortcut].self, from: data) {
-            shortcuts = decoded
+        guard let decoded = Graft.readState(at: file, empty: [Shortcut]()),
+              Set(decoded.map(\.id)).count == decoded.count else {
+            loadProblem = Graft.unreadableList(file)
+            return
         }
+        savedShortcuts = decoded
     }
 
-    private func save() {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-        // Sorted, because the encoder's own key order changes from one run to
-        // the next: a Discard that put back exactly what was there still
-        // rewrote the file in a different order, and a check comparing it
-        // before and after could not tell that from a real change.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(shortcuts) else { return }
-        // Atomic, like every other state file here, and for a reason the others
-        // do not have: this is the only one read by other processes. Every
-        // launcher reads it to learn which profiles are this app's doing, and a
-        // plain write truncates before it fills, so a read landing in between
-        // gets a file that will not parse and a pass that files into fewer
-        // profiles than it should.
-        try? data.write(to: file, options: .atomic)
+    private var saveProblem: String {
+        L10n.format("Graft could not save %@. Check the folder and try again.", file.lastPathComponent)
+    }
+
+    private func write(_ list: [Shortcut]) -> Bool {
+        // Launchers read this during edits. Keep the replacement atomic and a discarded edit byte-for-byte identical.
+        !Graft.isSymlink(file) && Graft.writePrivateJSON(list, to: file, sortedKeys: true)
     }
 
     /// Shortcuts already asked about the chats another profile holds for
@@ -179,6 +209,17 @@ final class ShortcutStore: ObservableObject {
     var askedAboutChats: Set<UUID> = []
 
     func shortcut(_ id: UUID) -> Shortcut? { shortcuts.first { $0.id == id } }
+
+    // A completed install can arrive after another edit. Keep those choices and publish the bundle in one write.
+    func recordInstallation(_ target: Shortcut) -> Shortcut? {
+        guard let index = shortcuts.firstIndex(where: { $0.id == target.id }) else { return nil }
+        var installed = shortcuts[index]
+        installed.name = target.name
+        installed.folder = target.folder
+        installed.installedName = target.name
+        shortcuts[index] = installed
+        return shortcut(target.id) == installed ? installed : nil
+    }
 
     /// What to call a profile on screen. Claude's own has no shortcut standing
     /// for it, and a folder name is not what anybody calls either of them.
@@ -194,9 +235,11 @@ final class ShortcutStore: ObservableObject {
     /// Returns a message when the profile could not be removed.
     @discardableResult
     func delete(_ id: UUID, deletingProfile: Bool = false) -> String? {
+        if let loadProblem { return loadProblem }
         guard let shortcut = shortcut(id) else { return nil }
         guard Graft.enterStateLock() else { return Graft.StateLockError.unavailable.localizedDescription }
         defer { Graft.leaveStateLock() }
+        guard Graft.readableMirrorState() != nil else { return Graft.StateLockError.unreadableMirrors.localizedDescription }
 
         // As the disk compares them, which ignores case: `Claude-Work` and
         // `claude-work` are one profile, and deleting either one's would take
@@ -206,16 +249,35 @@ final class ShortcutStore: ObservableObject {
                             || Graft.samePath($0.profileDir, shortcut.profileDir))
         }
 
-        var problem: String?
         let invalidFolder = Graft.validateFolder(shortcut.folder)
-        if deletingProfile {
-            if sharedWithAnother {
-                problem = L10n.text("The profile folder was kept: another shortcut still uses it.")
-            } else {
-                if let invalidFolder { return invalidFolder }
-                do { try Graft.deleteProfile(shortcut.profileDir) }
-                catch { return error.localizedDescription }
+        let removingFolder = deletingProfile && !sharedWithAnother
+        if removingFolder, let invalidFolder { return invalidFolder }
+        guard !Graft.isSymlink(file), Graft.readState(at: file, empty: [Shortcut]()) == shortcuts
+        else { return Graft.unreadableList(file) }
+        var next = shortcuts.filter { $0.id != id }
+        for index in next.indices where next[index].source == .shortcut(id) {
+            next[index].source = .own
+        }
+        // A failed list write must stop before deletion. A refused deletion needs the exact old list back.
+        let backup = file.deletingLastPathComponent().appending(path: ".shortcuts-\(UUID().uuidString).bak")
+        if removingFolder {
+            do { try Graft.fm.copyItem(at: file, to: backup) }
+            catch { return saveProblem }
+        }
+        guard write(next) else {
+            if removingFolder { try? Graft.fm.removeItem(at: backup) }
+            return saveProblem
+        }
+        if removingFolder {
+            do { try Graft.deleteProfile(shortcut.profileDir) }
+            catch {
+                if rename(backup.path, file.path) != 0 {
+                    loadProblem = L10n.format("Restore %@ as shortcuts.json and reopen Graft before changing profiles.", backup.path)
+                    return loadProblem
+                }
+                return error.localizedDescription
             }
+            try? Graft.fm.removeItem(at: backup)
         }
 
         Installer.uninstall(shortcut, among: shortcuts)
@@ -227,14 +289,9 @@ final class ShortcutStore: ObservableObject {
         if !sharedWithAnother, invalidFolder == nil {
             Graft.forgetMirrors(of: shortcut.profileDir)
         }
-        shortcuts.removeAll { $0.id == id }
-
-        // Anything that borrowed from it would silently fall back to its own
-        // chats, un-grafting on the next launch without a word.
-        for index in shortcuts.indices where shortcuts[index].source == .shortcut(id) {
-            shortcuts[index].source = .own
-        }
-        return problem
+        savedShortcuts = next
+        return deletingProfile && sharedWithAnother
+            ? L10n.text("The profile folder was kept: another shortcut still uses it.") : nil
     }
 
     /// Why a delete must not start at all. Deleting the profile of a Claude

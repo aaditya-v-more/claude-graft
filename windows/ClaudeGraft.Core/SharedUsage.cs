@@ -30,9 +30,17 @@ public sealed record UsageSharing
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
     }
 
-    internal static UsageSharing Read()
+    public static UsageSharing Read()
     {
-        try { return JsonSerializer.Deserialize<UsageSharing>(System.IO.File.ReadAllText(File), Json) ?? throw new JsonException(); }
+        try
+        {
+            var data = JsonSerializer.Deserialize<UsageSharing>(System.IO.File.ReadAllText(File), Json);
+            if (data?.Order is null || data.Order.Any(key => key is null) || data.Lenders is null ||
+                data.Lenders.Values.Any(l => l is null || l.Any(key => key is null)) ||
+                data.Assignments is null || data.Assignments.Values.Any(a => a?.To is null))
+                throw new JsonException();
+            return data;
+        }
         catch (FileNotFoundException) { return new(); }
         catch (DirectoryNotFoundException) { return new(); }
     }
@@ -143,7 +151,7 @@ public sealed class SharedUsage
             if (accounts.TryGetValue(key, out var account))
             {
                 var token = PoolAccounts.Unseal(account.Sealed);
-                var current = token is not null && account.Expires > now.AddSeconds(120);
+                var current = token is not null && account.CanLendAt(now);
                 lending[key] = token is null ? Lending.Unreadable : current ? Lending.Ready : Lending.Expired;
                 members.Add(new PoolMember
                 {

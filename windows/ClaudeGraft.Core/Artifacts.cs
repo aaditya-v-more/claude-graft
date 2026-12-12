@@ -307,7 +307,7 @@ public static class ArtifactAPI
 
     /// Null for anything that is not a list, such as a challenge page, which
     /// must not read as an empty one.
-    public static (List<Artifact> Artifacts, string? Next)? Page(string json, Guid account, string org)
+    public static (List<Artifact> Artifacts, string? Next)? Page(string json, Guid account, string org, string rel = "shared")
     {
         if (Parse(json) is not JsonObject o || o["artifacts"] is not JsonArray rows) return null;
         var artifacts = new List<Artifact>();
@@ -321,7 +321,7 @@ public static class ArtifactAPI
                 Kind = Str(row, "kind") ?? "page",
                 OpenUrl = Str(row, "open_url"),
                 Audience = Str(row, "audience") ?? "owner",
-                Rel = Str(row, "rel") ?? "mine",
+                Rel = Str(row, "rel") ?? rel,
                 SortTime = Date(Str(row, "sort_time")) ?? Date(Str(row, "updated_at")),
                 OwnerAccount = Str(row, "owner_account"),
                 Renamable = Bool(row, "renamable") ?? false,

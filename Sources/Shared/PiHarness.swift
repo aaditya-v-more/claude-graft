@@ -136,24 +136,37 @@ enum PiHarness {
 
     enum Placed: Equatable { case written, unchanged, failed }
 
+    private static let marker = Data("// Claude Graft for Pi.".utf8)
+
+    // Pi's extensions folder can also hold a person's own file under this name.
+    static var installedAddOn: Data? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: addOnFile.path),
+              attributes[.type] as? FileAttributeType == .typeRegular, let data = try? Data(contentsOf: addOnFile),
+              data.starts(with: marker) else { return nil }
+        return data
+    }
+
     /// Written only when it differs, by renaming a whole file over the old
     /// one, so a Pi starting at that moment never loads half of it.
     @discardableResult
     static func placeAddOn(from source: URL) -> Placed {
-        guard let wanted = try? Data(contentsOf: source) else { return .failed }
-        if (try? Data(contentsOf: addOnFile)) == wanted { return .unchanged }
+        guard let wanted = try? Data(contentsOf: source), wanted.starts(with: marker) else { return .failed }
+        let existing = installedAddOn
+        if existing == wanted { return .unchanged }
+        guard existing != nil || !Graft.exists(addOnFile) else { return .failed }
         let folder = addOnFile.deletingLastPathComponent()
-        let temporary = folder.appending(path: ".\(addOnName).\(getpid())")
+        let temporary = folder.appending(path: ".\(addOnName).\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try wanted.write(to: temporary)
-            guard rename(temporary.path, addOnFile.path) == 0 else {
-                try? FileManager.default.removeItem(at: temporary)
+            try wanted.write(to: temporary, options: .withoutOverwriting)
+            guard existing == installedAddOn, existing != nil || !Graft.exists(addOnFile),
+                  rename(temporary.path, addOnFile.path) == 0 else {
+                unlink(temporary.path)
                 return .failed
             }
             return .written
         } catch {
-            try? FileManager.default.removeItem(at: temporary)
+            unlink(temporary.path)
             return .failed
         }
     }
@@ -161,6 +174,6 @@ enum PiHarness {
     /// True when there was one to take out.
     @discardableResult
     static func removeAddOn() -> Bool {
-        (try? FileManager.default.removeItem(at: addOnFile)) != nil
+        installedAddOn != nil && unlink(addOnFile.path) == 0
     }
 }

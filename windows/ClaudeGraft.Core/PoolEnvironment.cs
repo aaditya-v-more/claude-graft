@@ -90,15 +90,22 @@ public static class PoolEnvironment
     public static FieldValue Read(string profile, string name = Field)
     {
         if (Outer(profile) is not { } outer) return new FieldValue.Unreadable();
+        return Read(outer, name);
+    }
+
+    private static FieldValue Read(JsonObject outer, string name)
+    {
         if (!outer.TryGetPropertyValue(name, out var node) || node is null) return new FieldValue.Absent();
         return node is JsonValue v && v.TryGetValue<string>(out var text) ? new FieldValue.Value(text) : new FieldValue.Unreadable();
     }
 
     /// Replaces the one field and nothing else, by moving a complete file over
     /// the old one, which is how Claude's own store writes it too.
-    public static bool Write(string? value, string profile, string name = Field)
+    public static bool Write(string? value, string profile, string name = Field, FieldValue? expected = null)
     {
         if (Outer(profile) is not { } outer) return false;
+        // Starting a relay can take several seconds, long enough for a newer edit.
+        if (expected is not null && Read(outer, name) != expected) return false;
         if (value is null) outer.Remove(name);
         else outer[name] = value;
         var temp = Path.Combine(profile, $".{FileName}.graft-{Guid.NewGuid():N}");
@@ -173,7 +180,7 @@ public static class PoolEnvironment
             Diagnostics.Note("pool.environment-changed-since-read", new Dictionary<string, object?> { ["profile"] = name });
             return;
         }
-        var written = Write(target, profile);
+        var written = Write(target, profile, expected: current);
         Diagnostics.Note("pool.environment-written", new Dictionary<string, object?> { ["profile"] = name, ["lines"] = wanted, ["ok"] = written });
     }
 
@@ -201,7 +208,7 @@ public static class PoolEnvironment
                 if (current is FieldValue.Unreadable) return false;
                 if (current.Text == entry.Plain) return true;
                 if (current.Text != entry.Pooled) return false;
-                var written = Write(entry.Plain, path);
+                var written = Write(entry.Plain, path, expected: current);
                 if (present)
                     Diagnostics.Note("pool.environment-taken-out", new Dictionary<string, object?> { ["profile"] = Path.GetFileName(path), ["ok"] = written });
                 return written;

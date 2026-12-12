@@ -67,6 +67,9 @@ public sealed class ConversationContinuityTests
             var first = new PoolAccount { Id = "account:one", Sealed = "" };
             var second = first with { Id = "account:two" };
             PoolAccounts.Save([first, second]);
+            File.WriteAllText(UsageSharing.File, """{"lenders":{"main":null}}""");
+            Assert.Empty(UsageSharing.Load().Lenders);
+            Assert.ThrowsAny<System.Text.Json.JsonException>(() => UsageSharing.Read());
             File.WriteAllText(UsageSharing.File, "{");
             Assert.ThrowsAny<System.Text.Json.JsonException>(() => PoolAccounts.Remove(first.Id));
             Assert.Equal(2, PoolAccounts.Load().Count);

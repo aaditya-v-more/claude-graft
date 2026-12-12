@@ -20,7 +20,9 @@ final class ProjectCenter: ObservableObject {
     }
 
     let accounts: ArtifactCenter
-    @Published private(set) var projects: [ClaudeProject] = []
+    @Published private(set) var projects: [ClaudeProject] = [] {
+        didSet { keepAvailableFilters() }
+    }
     @Published private(set) var projectStates: [UUID: State] = [:]
 
     /// Everything the last search found, before the filters.
@@ -28,7 +30,13 @@ final class ProjectCenter: ObservableObject {
     @Published private(set) var searchStates: [UUID: State] = [:]
     /// The query the results answer, which is not always what is in the box.
     @Published private(set) var searched: String?
-    @Published var filters = SearchFilters()
+    @Published var filters = SearchFilters() {
+        didSet { if filters.account != oldValue.account { keepAvailableFilters() } }
+    }
+
+    private func keepAvailableFilters() {
+        if !filters.projectIsAvailable(in: projects) { filters.project = .any }
+    }
 
     /// Set for the layout checks, which draw sample rows and must never reach
     /// claude.ai.

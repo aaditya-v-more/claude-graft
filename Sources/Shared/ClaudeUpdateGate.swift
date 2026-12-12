@@ -22,10 +22,20 @@ enum ClaudeUpdateGate {
     }
 
     static func acquire() throws -> Lease {
+        try acquire(LOCK_EX)
+    }
+
+    // A launch can spend seconds filing records after its first check.
+    static func withLaunchPermission<T>(_ launch: () -> T) throws -> T {
+        let lease = try acquire(LOCK_SH)
+        return withExtendedLifetime(lease, launch)
+    }
+
+    private static func acquire(_ mode: Int32) throws -> Lease {
         try Graft.fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let descriptor = open(file.path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
+        let descriptor = open(file.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw Failure.unavailable }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        guard flock(descriptor, mode | LOCK_NB) == 0 else {
             close(descriptor)
             throw Failure.busy
         }

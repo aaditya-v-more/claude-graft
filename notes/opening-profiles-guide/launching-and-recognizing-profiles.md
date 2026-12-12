@@ -29,6 +29,14 @@ launcher instance, leaving the launcher to reveal the existing Claude on that
 exact profile. `./test-opening.sh` exercises their launch path with the installed
 Claude and disposable profiles that are not signed in.
 
+A new Claude can be frontmost before it has a window. In the opening check
+the second Claude sometimes put its first window up after the request to
+bring the first Claude back. The check now waits for a visible layer-zero
+window belonging to the frontmost browser process before asking to switch.
+On the way back it checks both original process IDs. After quitting one,
+it presses Open twice without waiting for the window between clicks. Both
+requests must reach the shortcut, with only one Claude running on the folder.
+
 **Opening a profile that is already open shows the Claude that is there.**
 Claude Desktop never calls `requestSingleInstanceLock`, so nothing on its side
 refuses a second process on one `--user-data-dir`: `open -n` twice was measured
