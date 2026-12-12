@@ -140,11 +140,10 @@ final class Exchange {
         }
         if body.count > Self.serviceLimit { return await refuseOversized(body.count) }
 
-        let pinned = PoolRequest.mustStayWithSender(body: body,
-                                                    contentEncoding: head.value("content-encoding"))
-        let continuing = PoolRequest.continuesThread(body: body)
-        let begins = PoolRequest.startsConversation(body: body)
-        let model = PoolRequest.model(in: body)
+        let routing = PoolRequest.routing(body, contentEncoding: head.value("content-encoding"), atPiDoor: door != nil)
+        let continuing = routing.continuesThread
+        let begins = routing.startsConversation
+        let model = routing.model
         let family = PoolRequest.family(of: model)
         if door == nil, let session, !begins, await state.wantsLaunchers(of: session) {
             let started = PoolLineage.launchers(of: session)
@@ -154,11 +153,9 @@ final class Exchange {
                                                      "beside": String(beside.prefix(8))])
             }
         }
-        let attempts = door != nil && body.range(of: PiDoor.shaped) == nil
-            ? [PoolState.Attempt(member: own, token: nil)]
-            : await state.plan(own: own, session: session, pinned: pinned,
-                               bound: continuing || PoolRequest.carriesBoundReasoning(body: body),
-                               family: family, begins: begins)
+        let attempts = await state.plan(own: own, session: session, pinned: routing.mustStayWithSender,
+                                        bound: continuing || routing.carriesBoundReasoning,
+                                        family: family, begins: begins)
 
         var passed: [PoolPass] = []
         var index = 0
@@ -223,7 +220,7 @@ final class Exchange {
                     await state.served(by: member, from: own, session: session, status: status,
                                        passedOver: passed, model: model, threaded: true,
                                        starts: begins,
-                                       prompted: PoolRequest.startsTurn(body: body))
+                                       prompted: routing.startsTurn)
                     return try await deliver(answer, body: missing, method: head.method, keepAlive: head.keepsAlive)
                 }
                 if case .modelExhausted = outcome, last { await state.apply(outcome, to: member, family: family) }
@@ -270,9 +267,9 @@ final class Exchange {
                 }
                 await state.served(by: member, from: own, session: session, status: status,
                                    passedOver: passed, model: model,
-                                   threaded: PoolRequest.carriesThread(body: body),
+                                   threaded: routing.carriesThread,
                                    starts: begins,
-                                   prompted: PoolRequest.startsTurn(body: body), moves: !detour)
+                                   prompted: routing.startsTurn, moves: !detour)
             }
             return try await deliver(answer, method: head.method, keepAlive: head.keepsAlive)
         }

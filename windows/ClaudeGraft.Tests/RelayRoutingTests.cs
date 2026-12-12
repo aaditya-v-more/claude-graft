@@ -455,7 +455,8 @@ public sealed class RelayRoutingTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, await AskPi("bad.id", shaped));
         Assert.Equal(HttpStatusCode.NotFound, await AskPi("valid", shaped, "foreign.test"));
         Assert.Equal(0, _service.Count);
-        Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped));
+        Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped, suffix: "/api.anthropic.com/v1/messages?beta=true"));
+        Assert.Equal("/v1/messages?beta=true", Assert.Single(_service.Since(0)).Path);
         ConfigureOrder("A", "B");
         Assert.Equal(HttpStatusCode.OK, await AskPi("one", shaped));
         Assert.Equal(HttpStatusCode.OK, await AskPi("two", shaped));
@@ -502,6 +503,31 @@ public sealed class RelayRoutingTests : IDisposable
         var schema = """{"model":"x","messages":[],"tools":[{"name":"batch","input_schema":{"type":"object","properties":{"container":{"type":"object"},"file_id":{"type":"string"},"mcp_servers":{"type":"array"}}}}]}""";
         Assert.Equal(["tok-B"], (await Ask(conn, "tok-A", schema, session: null)).Went);
         Assert.Equal(["tok-unknown"], (await Ask(conn, "tok-unknown")).Went);
+    }
+
+    [Fact(DisplayName = "JSON spacing and field order cannot move an upload, reasoning or a continued thread")]
+    public async Task StructuredRequests()
+    {
+        using var conn = await Connection();
+        Configure(true, [Member("A", "tok-A", borrows: ["B"], limits: Pushed(TimeSpan.FromDays(5))),
+            Member("B", "tok-B", limits: Pushed(TimeSpan.FromDays(1)))]);
+        var upload = """{"messages": [{"role": "user", "content": [{"type": "text", "text": "padding"}, {"source": {"type": "file", "file_id": "f1"}}]}]}"""
+            .Replace("padding", new string('a', 2 * 1024 * 1024));
+        var before = _service.Count;
+        Assert.Equal(["tok-A"], (await Ask(conn, "tok-A", upload, session: null)).Went);
+        Assert.Equal(upload, Encoding.UTF8.GetString(_service.Since(before)[0].Body));
+        const string server = """{"messages": [], "mcp_servers" : [ {"type": "url", "url": "u"} ]}""";
+        Assert.Equal(["tok-A"], (await Ask(conn, "tok-A", server, session: null)).Went);
+        const string reasoning = """{"messages": [{"role": "assistant", "content": [{"type": "thinking", "thinking": "x"}]}], "model": "claude-sonnet-5-5"}""";
+        Assert.Equal(["tok-A"], (await Ask(conn, "tok-A", reasoning, session: "reasoning")).Went);
+        const string example = """{"tools":[{"input_schema":{"examples":[{"file_id":"f1","model":"other","thread":{"type":"continue"},"role":"assistant","type":"thinking"}]}}],"messages":[],"model": "claude-test"}""";
+        Assert.Equal(["tok-B"], (await Ask(conn, "tok-A", example, session: "schema")).Went);
+        Assert.Equal("claude-test", Control()!.Recent.Last().Model);
+
+        Assert.NotNull(Control(new RelayRequest { ChooseNext = new NextSelection("A", "B") }));
+        const string continued = """{"messages": [{"role": "user", "content": "hi"}], "thread": {"previous_message_id": "m0", "type": "continue"}}""";
+        Assert.Equal(["tok-A"], (await Ask(conn, "tok-A", continued, session: "continued")).Went);
+        Assert.Single(Control()!.Next);
     }
 
     [Fact(DisplayName = "a full account is passed over within the request and not asked again; a refused login likewise")]
@@ -707,6 +733,23 @@ public sealed class RelayRoutingTests : IDisposable
         Configure(true, [Member("P", "tok-P", limits: Pushed(TimeSpan.FromMinutes(30))), Member("Q", "tok-Q", borrows: ["P", "R"], limits: Pushed(TimeSpan.FromDays(1))), Member("R", "tok-R", limits: Pushed(TimeSpan.FromDays(5)))]);
         var q = await Ask(conn, "tok-Q", session: "s62");
         Assert.Equal("200 tok-P,tok-Q", Route(q));
+    }
+
+    [Theory(DisplayName = "a lender lacking the model leaves another lender a chance when the sender has no room")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullSenderHasAnotherLender(bool knownFull)
+    {
+        using var conn = await Connection();
+        Account("tok-H", 1).Reject = true;
+        Account("tok-L", 2).Refuse = 403;
+        Account("tok-M", 3);
+        var home = Pushed(TimeSpan.FromDays(1)) with { FiveHour = knownFull ? 1 : 0.1 };
+        Configure(true, [Member("H", "tok-H", borrows: ["L", "M"], limits: home),
+            Member("L", "tok-L", limits: Pushed(TimeSpan.FromDays(2))),
+            Member("M", "tok-M", limits: Pushed(TimeSpan.FromDays(3)))]);
+        var result = await Ask(conn, "tok-H");
+        Assert.Equal(knownFull ? "200 tok-L,tok-M" : "200 tok-H,tok-L,tok-M", Route(result));
     }
 
     [Fact(DisplayName = "a lender requiring credits returns the original model to its sender and remains available for other families")]
