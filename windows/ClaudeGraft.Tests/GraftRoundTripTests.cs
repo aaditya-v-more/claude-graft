@@ -151,6 +151,23 @@ public sealed class GraftRoundTripTests : IDisposable
         Assert.True(HasChat(main, "AAAA", "ORG-A", "mine"));
     }
 
+    [Fact(DisplayName = "going back restores a stashed organization even if its live folder disappeared")]
+    public void RestoresOrphanedOrganization()
+    {
+        var main = MakeProfile("Claude", "AAAA", "ORG-A", "shared");
+        var work = MakeProfile("Claude-Work", "BBBB", "ORG-B", "mine");
+        var folder = OrgDir(work, "BBBB", "ORG-B");
+        var linked = Path.Combine(Path.GetDirectoryName(folder)!, ".LINK.graft-own");
+        Graft.GraftInto(main, work);
+        Directory.Delete(folder, recursive: true);
+        Junction.Create(linked, main);
+        Graft.Ungraft(work);
+
+        Assert.Equal(new[] { "mine" }, ChatsVisible(work, "BBBB", "ORG-B"));
+        Assert.False(Directory.Exists(Graft.StashPath(folder)));
+        Assert.True(Junction.IsLink(linked));
+    }
+
     [Fact(DisplayName = "undoing an old pair through a linked account folder leaves the lender's chats intact")]
     public void HandBackSkipsLinkedAccount()
     {

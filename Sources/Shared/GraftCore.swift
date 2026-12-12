@@ -1202,11 +1202,16 @@ enum Graft {
         /// it does not say.
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            records = try container.decodeIfPresent([String: String].self, forKey: .records) ?? [:]
-            withdrawn = try container.decodeIfPresent([String].self, forKey: .withdrawn) ?? []
-            authored = try container.decodeIfPresent([String: SessionFacts].self, forKey: .authored) ?? [:]
-            vanished = try container.decodeIfPresent([String].self, forKey: .vanished) ?? []
-            forks = try container.decodeIfPresent([String: String].self, forKey: .forks) ?? [:]
+            // Older versions omit new fields. An explicit null would silently forget them.
+            func value<T: Decodable>(_ key: CodingKeys, or empty: T) throws -> T {
+                guard container.contains(key) else { return empty }
+                return try container.decode(T.self, forKey: key)
+            }
+            records = try value(.records, or: [:])
+            withdrawn = try value(.withdrawn, or: [])
+            authored = try value(.authored, or: [:])
+            vanished = try value(.vanished, or: [])
+            forks = try value(.forks, or: [:])
         }
     }
 
@@ -1214,11 +1219,20 @@ enum Graft {
         applicationSupport.appending(path: "ClaudeGraft/session-records.json")
     }
 
-    static func loadSessionRecordState() -> SessionRecordState {
-        guard let data = try? Data(contentsOf: sessionRecordStateFile),
-              let state = try? JSONDecoder().decode(SessionRecordState.self, from: data)
-        else { return SessionRecordState() }
-        return state
+    // Only a missing file starts a new history. A failed read must leave withdrawals and pairs intact.
+    private static func readState<State: Decodable>(at file: URL, empty: State) -> State? {
+        var info = stat()
+        if lstat(file.path, &info) != 0, errno == ENOENT { return empty }
+        do {
+            return try JSONDecoder().decode(State.self, from: Data(contentsOf: file))
+        } catch {
+            Diagnostics.note("state.unreadable", ["file": file.lastPathComponent])
+            return nil
+        }
+    }
+
+    static func readableSessionRecordState() -> SessionRecordState? {
+        readState(at: sessionRecordStateFile, empty: SessionRecordState())
     }
 
     static func saveSessionRecordState(_ state: SessionRecordState) {
@@ -1431,7 +1445,7 @@ enum Graft {
                                           quietWindow: TimeInterval = 60) -> [SessionFacts] {
         guard enterStateLock() else { return [] }
         defer { leaveStateLock() }
-        var state = loadSessionRecordState()
+        guard var state = readableSessionRecordState() else { return [] }
         let contents = sessionStoreContents()
         let candidates = recordFilingProfiles(named: profiles)
         Diagnostics.note("sweep.begin", [
@@ -1898,8 +1912,9 @@ enum Graft {
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            pairs = try container.decodeIfPresent([String: [String: String]].self,
-                                                  forKey: .pairs) ?? [:]
+            if container.contains(.pairs) {
+                pairs = try container.decode([String: [String: String]].self, forKey: .pairs)
+            }
         }
     }
 
@@ -1907,11 +1922,8 @@ enum Graft {
         applicationSupport.appending(path: "ClaudeGraft/mirrored-chats.json")
     }
 
-    static func loadMirrorState() -> MirrorState {
-        guard let data = try? Data(contentsOf: mirrorStateFile),
-              let state = try? JSONDecoder().decode(MirrorState.self, from: data)
-        else { return MirrorState() }
-        return state
+    static func readableMirrorState() -> MirrorState? {
+        readState(at: mirrorStateFile, empty: MirrorState())
     }
 
     static func saveMirrorState(_ state: MirrorState) {
@@ -1960,8 +1972,14 @@ enum Graft {
 
     enum StateLockError: LocalizedError {
         case unavailable
+        case unreadableMirrors
         var errorDescription: String? {
-            L10n.text("Graft could not lock the shared chat data. Try again in a moment.")
+            switch self {
+            case .unavailable:
+                return L10n.text("Graft could not lock the shared chat data. Try again in a moment.")
+            case .unreadableMirrors:
+                return L10n.text("Graft could not read mirrored-chats.json. No changes were made.")
+            }
         }
     }
 
@@ -2044,7 +2062,7 @@ enum Graft {
     /// For the cases where both roles are equally finished: a profile deleted,
     /// a shortcut deleted. Undoing a graft is not one of them.
     static func mirrorPairs(under folder: URL) -> [String] {
-        mirrorPairs(matching: folder, borrowingHalfOnly: false)
+        mirrorPairs(matching: folder, borrowingHalfOnly: false) ?? []
     }
 
     /// Every pair this folder borrows through: the half its own Claude reads
@@ -2066,13 +2084,14 @@ enum Graft {
     /// removed. It then forgot the pairs, so the borrower's next launch read
     /// as a first pass and stashed the merge away. Both sidebars emptied, on
     /// every launch, for as long as the shortcut existed.
-    static func mirrorPairs(borrowedBy folder: URL) -> [String] {
+    static func mirrorPairs(borrowedBy folder: URL) -> [String]? {
         mirrorPairs(matching: folder, borrowingHalfOnly: true)
     }
 
-    private static func mirrorPairs(matching folder: URL, borrowingHalfOnly: Bool) -> [String] {
+    private static func mirrorPairs(matching folder: URL, borrowingHalfOnly: Bool) -> [String]? {
         let path = folder.resolvingSymlinksInPath().path
-        return loadMirrorState().pairs.keys.filter { key in
+        guard let state = readableMirrorState() else { return nil }
+        return state.pairs.keys.filter { key in
             guard let roles = pairHalves(key) else { return false }
             let sides = borrowingHalfOnly ? [roles.borrower] : [roles.borrower, roles.source]
             return sides.contains { $0 == path || $0.hasPrefix(path + "/") }
@@ -2134,7 +2153,7 @@ enum Graft {
         guard enterStateLock() else { return 0 }
         defer { leaveStateLock() }
         var moved = 0
-        let keys = loadMirrorState().pairs.keys.sorted()
+        guard let keys = readableMirrorState()?.pairs.keys.sorted() else { return 0 }
         // Pairs that share a folder pass a change along one pair at a time. A
         // chat archived in the borrower whose pair comes last reaches the
         // source on this round and the borrowers listed before it only on the
@@ -2454,6 +2473,7 @@ enum Graft {
         guard !samePath(one, other) else { return 0 }
         guard enterStateLock() else { return 0 }
         defer { leaveStateLock() }
+        guard var state = readableMirrorState() else { return 0 }
         for folder in [one, other] where !exists(folder) {
             // Only the folder itself, never the path to it. A profile someone
             // deleted has no account directory left, and a pass whose whole
@@ -2471,7 +2491,6 @@ enum Graft {
             return 0
         }
 
-        var state = loadMirrorState()
         let key = pairKey(one, other)
         let stored = state.pairs[key]
         var baseline = stored ?? [:]
@@ -2913,7 +2932,7 @@ enum Graft {
         defer { leaveStateLock() }
         // A profile pointed at itself would stash every one of its own files
         // away and replace them with links to nothing.
-        guard !samePath(source, profile) else { return }
+        guard !samePath(source, profile), readableMirrorState() != nil else { return }
         try? fm.createDirectory(at: profile, withIntermediateDirectories: true)
 
         for item in sharedItems {
@@ -3144,8 +3163,9 @@ enum Graft {
         }
         let theirs = orgs.map { theirAccount.appending(path: $0) }
         // A lender signing into the borrower's account can move the source of an existing pair.
+        guard let existing = mirrorPairs(borrowedBy: dst) else { return }
         var paired: Set<URL> = []
-        for key in mirrorPairs(borrowedBy: dst) {
+        for key in existing {
             guard let old = pairFolders(key),
                   let i = mine.firstIndex(where: { samePath($0, old.one) }) else { continue }
             paired.insert(mine[i])
@@ -3207,9 +3227,9 @@ enum Graft {
         // is not new today because what it borrows from moved: read as a first
         // pass, the stash folded the old source's records in as this profile's
         // own and the seeding copied them into the new one.
-        let earlier = mirrorPairs(borrowedBy: mine).filter { $0 != pairKey(mine, theirs) }
-        let firstPass = mirrorPairs(borrowedBy: mine).isEmpty
-        for key in earlier {
+        guard let existing = mirrorPairs(borrowedBy: mine) else { return }
+        let firstPass = existing.isEmpty
+        for key in existing where key != pairKey(mine, theirs) {
             guard let old = pairFolders(key)?.other else { continue }
             repair(mine, from: old)
         }
@@ -3386,7 +3406,7 @@ enum Graft {
     }
 
     private static func dropPairs(_ stale: Set<String>) {
-        var state = loadMirrorState()
+        guard var state = readableMirrorState() else { return }
         state.pairs = state.pairs.filter { !stale.contains($0.key) }
         saveMirrorState(state)
     }
@@ -3415,7 +3435,8 @@ enum Graft {
         guard enterStateLock() else { return }
         defer { leaveStateLock() }
         let kept = Set(live.map { pairKey($0.mine, $0.theirs) })
-        let stale = Set(mirrorPairs(borrowedBy: store).filter { !kept.contains($0) })
+        guard let existing = mirrorPairs(borrowedBy: store) else { return }
+        let stale = Set(existing.filter { !kept.contains($0) })
         guard !stale.isEmpty else { return }
         Diagnostics.note("mirror.stale", [
             "store": store.path,
@@ -3449,8 +3470,8 @@ enum Graft {
     /// them out would hand this profile's own history to the one it borrowed
     /// from and keep nothing back.
     @discardableResult
-    static func unmirrorChatStores(_ profile: URL) -> Int {
-        guard enterStateLock() else { return 0 }
+    static func unmirrorChatStores(_ profile: URL) -> Int? {
+        guard enterStateLock() else { return nil }
         defer { leaveStateLock() }
         // The pairs this profile borrows through, never the ones it lends. A
         // lender picking up a borrower's pair reads its own folder as the
@@ -3459,7 +3480,7 @@ enum Graft {
         // every launch. `apply` calls `ungraft` on any profile with no source
         // of its own, so being nobody's borrower is the ordinary case here and
         // the ordinary answer is to do nothing at all.
-        let keys = mirrorPairs(borrowedBy: profile)
+        guard let keys = mirrorPairs(borrowedBy: profile) else { return nil }
         guard !keys.isEmpty else { return 0 }
         var removed = 0
 
@@ -3485,7 +3506,7 @@ enum Graft {
         guard enterStateLock() else { return }
         defer { leaveStateLock() }
         Diagnostics.note("ungraft.begin", ["profile": profile.lastPathComponent])
-        unmirrorChatStores(profile)
+        guard unmirrorChatStores(profile) != nil else { return }
         for item in sharedItems {
             unstash(profile.appending(path: item))
         }
@@ -3503,6 +3524,16 @@ enum Graft {
                 guard let orgs = try? fm.contentsOfDirectory(atPath: accountDir.path) else { continue }
                 for org in orgs where !org.hasSuffix(stashSuffix) {
                     unstash(accountDir.appending(path: org))
+                }
+                // If Claude removed the live folder, only its hidden sibling can name it.
+                guard !nonAccountStoreItems.contains(account) else { continue }
+                for name in orgs where name.hasPrefix(".") && name.hasSuffix(stashSuffix) {
+                    let org = String(name.dropFirst().dropLast(stashSuffix.count))
+                    guard !org.isEmpty, !org.hasPrefix("."), !org.hasSuffix(stashSuffix) else { continue }
+                    let backup = accountDir.appending(path: name)
+                    let folder = accountDir.appending(path: org)
+                    guard !exists(folder), !isSymlink(backup), isDirectory(backup) else { continue }
+                    try? fm.moveItem(at: backup, to: folder)
                 }
             }
             // A whole store goes to the stash when both profiles are on one
@@ -3827,6 +3858,7 @@ enum Graft {
         else { throw ProfileError.graftFolder }
         guard !isRunning(profile: profile) else { throw ProfileError.running }
         guard isDirectory(profile) else { return }
+        guard readableMirrorState() != nil else { throw StateLockError.unreadableMirrors }
         try fm.removeItem(at: profile)
         forgetMirrors(of: profile)
     }

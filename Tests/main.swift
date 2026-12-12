@@ -81,6 +81,11 @@ defer {
 
 // MARK: - Helpers
 
+extension Graft {
+    static func loadMirrorState() -> MirrorState { readableMirrorState()! }
+    static func loadSessionRecordState() -> SessionRecordState { readableSessionRecordState()! }
+}
+
 func makeProfile(_ name: String, account: String?, org: String? = nil,
                  chats: [String] = [], extras: [String: String] = [:]) -> URL {
     let profile = support.appending(path: name)
@@ -4905,6 +4910,63 @@ do {
 }
 
 do {
+    let home = makeProfile("Claude-Unreadable", account: "OLD", org: "ONE", chats: ["owned"])
+    let source = makeProfile("Claude-Unreadable-Src", account: "NEW", org: "TWO", chats: ["shared"])
+    let mine = home.appending(path: "claude-code-sessions/OLD/ONE")
+    let theirs = source.appending(path: "claude-code-sessions/NEW/TWO")
+    let stash = Graft.stashURL(for: mine)
+    let file = Graft.mirrorStateFile
+    let broken = Data("{broken".utf8)
+    defer { for url in [home, source, file] { try? fm.removeItem(at: url) } }
+    try! broken.write(to: file)
+    Graft.graft(from: source, into: home)
+    check(Graft.mirrorChatFolders(mine, theirs) == 0 && !Graft.exists(stash)
+          && records(in: mine) == ["local_owned.json"] && records(in: theirs) == ["local_shared.json"],
+          "an unreadable mirror file never starts a new merge or puts a profile's own chats away")
+    check((try? Graft.deleteProfile(home)) == nil && Graft.exists(home),
+          "a profile stays in place when its pairs cannot be read")
+    check((try? Data(contentsOf: file)) == broken, "a failed mirror pass leaves the damaged file intact")
+
+    try! Data("{}".utf8).write(to: file)
+    Graft.graft(from: source, into: home)
+    let saved = try! Data(contentsOf: file)
+    try! Data(#"{"pairs":null}"#.utf8).write(to: file)
+    Graft.ungraft(home)
+    check(Graft.exists(stash) && records(in: mine) == ["local_owned.json", "local_shared.json"],
+          "an unreadable pair list leaves a shared history and its stash together")
+    try! saved.write(to: file)
+    Graft.ungraft(home)
+    check(!Graft.exists(stash) && records(in: mine) == ["local_owned.json"],
+          "the next pass can hand back borrowed chats once the pair list reads again")
+}
+
+do {
+    let account = "f7f7f7f7-f7f7-4f7f-8f7f-f7f7f7f7f7f7"
+    let org = "e7e7e7e7-e7e7-4e7e-8e7e-e7e7e7e7e7e7"
+    let id = "d7d7d7d7-d7d7-4d7d-8d7d-d7d7d7d7d7d7"
+    let home = makeProfile("Claude-Unreadable-Sessions", account: account, org: org)
+    let transcript = makeTranscript(session: id, owner: account, org: org)
+    let file = Graft.sessionRecordStateFile
+    let saved = try? Data(contentsOf: file)
+    let broken = Data(#"{"withdrawn":null}"#.utf8)
+    Graft.claudeConfigFileOverride = root.appending(path: "missing-login.json")
+    defer {
+        Graft.claudeConfigFileOverride = nil
+        for url in [home, transcript, file] { try? fm.removeItem(at: url) }
+        try? saved?.write(to: file)
+    }
+    try! broken.write(to: file)
+    check(Graft.fileMissingSessionRecords(filingInto: [home]).isEmpty && chatsVisible(to: home).isEmpty,
+          "a sweep cannot bring back a withdrawn chat when the session file will not read")
+    check((try? Data(contentsOf: file)) == broken, "the damaged session file is kept intact")
+    check(Graft.stateReportText(checkingRunning: false).contains("session-records.json could not be read"),
+          "the report names the file that stopped recovery")
+    try! Data("{}".utf8).write(to: file)
+    check(Graft.fileMissingSessionRecords(filingInto: [home]).contains { $0.cliSessionId == id },
+          "a readable session file lets recovery resume on the next pass")
+}
+
+do {
     // A bundle written by a version that still had the choice carries a
     // `mirrorChats` key. Decoding ignores what it does not know, so nothing
     // has to be rewritten for one to migrate — it just stops being asked.
@@ -5618,6 +5680,21 @@ do {
     Graft.ungraft(borrower)
     check(!Graft.exists(folder) && chatsVisible(to: borrower) == ["local_borrowed.json"],
           "a handover keeps the remaining copy when just the lender's organization folder is gone")
+}
+
+do {
+    let lender = makeProfile("Claude-Backup-Src", account: "SOURCE", org: "ORG", chats: ["shared"])
+    let borrower = makeProfile("Claude-Backup", account: "OWN", org: "ORG", chats: ["mine"])
+    let folder = borrower.appending(path: "claude-code-sessions/OWN/ORG")
+    let linked = folder.deletingLastPathComponent().appending(path: ".LINK.graft-own")
+    defer { for profile in [borrower, lender] { try? fm.removeItem(at: profile) } }
+    Graft.graft(from: lender, into: borrower)
+    try! fm.removeItem(at: folder)
+    try! fm.createSymbolicLink(at: linked, withDestinationURL: lender)
+    Graft.ungraft(borrower)
+    check(records(in: folder) == ["local_mine.json"] && !Graft.exists(Graft.stashURL(for: folder)),
+          "going back restores a stashed organization even if its live folder disappeared")
+    check(Graft.isSymlink(linked), "a link with a stash name is never restored as an organization")
 }
 
 do {
@@ -6713,9 +6790,9 @@ do {
     check(Graft.pairHalves(Graft.pairKey(mine, theirs))?.borrower
             == mine.resolvingSymlinksInPath().path,
           "a pair is written with the borrowing folder first, which is the only record of which is which")
-    check(Graft.mirrorPairs(borrowedBy: mine).count == 1,
+    check(Graft.mirrorPairs(borrowedBy: mine)?.count == 1,
           "so a folder is found by the half it borrows through")
-    check(Graft.mirrorPairs(borrowedBy: theirs).isEmpty,
+    check(Graft.mirrorPairs(borrowedBy: theirs)?.isEmpty == true,
           "and the folder lent from borrows through nothing, however many pairs name it")
     check(Graft.mirrorPairs(under: theirs).count == 1,
           "though it is still under one, for the cases where both roles are equally finished")

@@ -139,7 +139,8 @@ enum SidebarSync {
     }
 
     private static func candidates() -> [Pair] {
-        Graft.loadMirrorState().pairs.keys.sorted().compactMap { key in
+        guard let mirrors = Graft.readableMirrorState() else { return [] }
+        return mirrors.pairs.keys.sorted().compactMap { key in
             guard let folders = Graft.pairFolders(key) else { return nil }
             func profile(_ store: URL) -> URL? {
                 let code = store.deletingLastPathComponent().deletingLastPathComponent()
@@ -243,7 +244,8 @@ enum SidebarSync {
                 try updateRecordFlags(pair.borrowerStore, shared: pair.shared, pins: Set(wanted[pair.borrower.path]!.pins))
                 try updateRecordFlags(pair.sourceStore, shared: pair.shared, pins: Set(wanted[pair.source.path]!.pins))
             }
-            let liveKeys = Set(Graft.loadMirrorState().pairs.keys)
+            guard let mirrors = Graft.readableMirrorState() else { throw Failure("unreadable-mirrors") }
+            let liveKeys = Set(mirrors.pairs.keys)
             state.pairs = state.pairs.filter { liveKeys.contains($0.key) }
             try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
             recordStatus("synced", profiles: affected)

@@ -197,6 +197,7 @@ final class ShortcutStore: ObservableObject {
         guard let shortcut = shortcut(id) else { return nil }
         guard Graft.enterStateLock() else { return Graft.StateLockError.unavailable.localizedDescription }
         defer { Graft.leaveStateLock() }
+        guard Graft.readableMirrorState() != nil else { return Graft.StateLockError.unreadableMirrors.localizedDescription }
 
         // As the disk compares them, which ignores case: `Claude-Work` and
         // `claude-work` are one profile, and deleting either one's would take

@@ -160,8 +160,22 @@ public static partial class Graft
             {
                 var accountDir = Path.Combine(dst, account);
                 if (Junction.IsLink(accountDir)) { Unstash(accountDir); continue; }
-                foreach (var org in SafeEntries(accountDir).Where(o => !o.EndsWith(StashSuffix)))
+                var orgs = SafeEntries(accountDir);
+                foreach (var org in orgs.Where(o => !o.EndsWith(StashSuffix)))
                     Unstash(Path.Combine(accountDir, org));
+
+                // If Claude removed the live folder, only its hidden sibling can name it.
+                if (GraftPaths.NonAccountStoreItems.Contains(account, StringComparer.OrdinalIgnoreCase)) continue;
+                foreach (var name in orgs.Where(o => o.StartsWith('.') && o.EndsWith(StashSuffix)))
+                {
+                    if (name.Length <= StashSuffix.Length + 1) continue;
+                    var org = name[1..^StashSuffix.Length];
+                    if (org.StartsWith('.') || org.EndsWith(StashSuffix) || ValidateWindowsName(org) is not null) continue;
+                    var backup = Path.Combine(accountDir, name);
+                    var folder = Path.Combine(accountDir, org);
+                    if (Fs.Exists(folder) || Fs.IsReparsePoint(backup) || !Fs.IsDirectory(backup)) continue;
+                    Move(backup, folder);
+                }
             }
             // A whole store goes to the stash when both profiles are on one
             // account, and it has to come back whether a link or a real mirror

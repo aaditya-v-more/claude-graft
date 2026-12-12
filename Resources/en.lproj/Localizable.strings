@@ -290,6 +290,7 @@
 "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again." = "That is the account this Claude already uses, so it has nothing to add. Switch accounts in the browser, then try again.";
 "Nothing came back from the browser, so the sign-in was abandoned." = "Nothing came back from the browser, so the sign-in was abandoned.";
 "Graft could not listen for the browser's answer on this Mac." = "Graft could not listen for the browser's answer on this Mac.";
+"Graft could not read mirrored-chats.json. No changes were made." = "Graft could not read mirrored-chats.json. No changes were made.";
 "Graft could not lock the shared chat data. Try again in a moment." = "Graft could not lock the shared chat data. Try again in a moment.";
 "The sign-in was not completed: %@" = "The sign-in was not completed: %@";
 "The sign-in was not completed." = "The sign-in was not completed.";
