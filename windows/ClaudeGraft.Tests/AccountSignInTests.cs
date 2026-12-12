@@ -154,6 +154,49 @@ public sealed class PoolAccountsTests : IDisposable
         }
     }
 
+    [Theory(DisplayName = "a blocked account or borrower file leaves both lists intact on add, renewal and removal")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PairedSave(bool blockSharing)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var original = new PoolAccount { Id = "account:a", AccountUuid = "one", Sealed = "saved" };
+        var additional = original with { Id = "account:b", AccountUuid = "two", Sealed = "new" };
+        PoolAccounts.Add(original, UsageSharing.MainKey);
+        var sharing = File.ReadAllBytes(UsageSharing.File);
+        var accounts = File.ReadAllBytes(PoolAccounts.File);
+        using (File.Open(blockSharing ? UsageSharing.File : PoolAccounts.File, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            void Refused(Action change)
+            {
+                Assert.True(Record.Exception(change) is IOException or UnauthorizedAccessException);
+                Assert.Equal(sharing, File.ReadAllBytes(UsageSharing.File));
+                Assert.Equal(accounts, File.ReadAllBytes(PoolAccounts.File));
+            }
+            Refused(() => PoolAccounts.Add(additional, UsageSharing.CliKey));
+            Refused(() => PoolAccounts.Add(original with { Sealed = "replaced" }, UsageSharing.PiKey));
+            Refused(() => PoolAccounts.Remove(original.Id));
+            Refused(() => PoolAccounts.SaveSharing(new UsageSharing()));
+        }
+        PoolAccounts.Add(additional, UsageSharing.CliKey);
+        PoolAccounts.Remove(original.Id);
+        Assert.Equal(additional.Id, Assert.Single(PoolAccounts.Load()).Id);
+        Assert.Equal(additional.Id, Assert.Single(UsageSharing.Read().Lenders[UsageSharing.CliKey]));
+    }
+
+    [Fact(DisplayName = "a failed first borrower save leaves no account file behind")]
+    public void FirstBorrowerRefused()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        new UsageSharing().Save();
+        using var held = File.Open(UsageSharing.File, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var account = new PoolAccount { Id = "account:a", AccountUuid = "one", Sealed = "fixture" };
+        Assert.True(Record.Exception(() => PoolAccounts.Add(account, UsageSharing.PiKey))
+                    is IOException or UnauthorizedAccessException);
+        Assert.False(File.Exists(PoolAccounts.File));
+        Assert.Empty(UsageSharing.Read().Lenders);
+    }
+
     [Fact(DisplayName = "each account is given a colour once, in the order added, never one a Claude already wears")]
     public void Colours()
     {
@@ -183,7 +226,7 @@ public sealed class PoolAccountsTests : IDisposable
         if (!OperatingSystem.IsWindows()) return;
         PoolAccounts.Add(A("account:1", "u1", "a"));
         PoolAccounts.Add(A("account:2", "u2", "b"));
-        PoolAccounts.ForgetUnused(new UsageSharing { Lenders = new() { ["main"] = ["account:2"] } });
+        PoolAccounts.SaveSharing(new UsageSharing { Lenders = new() { ["main"] = ["account:2"] } });
         Assert.Equal("account:2", Assert.Single(PoolAccounts.Load()).Id);
     }
 }

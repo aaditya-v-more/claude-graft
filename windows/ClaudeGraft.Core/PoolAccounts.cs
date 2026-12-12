@@ -73,6 +73,22 @@ public static class PoolAccounts
         AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(accounts, Json));
     }
 
+    private static void SaveTogether(List<PoolAccount> accounts, UsageSharing sharing)
+    {
+        // A failure in the second file must not strand a new login or discard the last copy of an old one.
+        byte[]? before;
+        try { before = System.IO.File.ReadAllBytes(File); }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException) { before = null; }
+        Save(accounts);
+        try { sharing.Save(); }
+        catch
+        {
+            if (before is null) System.IO.File.Delete(File);
+            else AtomicWrite.Bytes(File, before);
+            throw;
+        }
+    }
+
     /// Gives each account without a colour one, once and in the order they were added:
     /// the colour of the Claude signed in to the same account, or the first nobody wears.
     /// Answers whether anything changed, so the caller saves only then.
@@ -90,11 +106,11 @@ public static class PoolAccounts
     }
 
     /// A second sign-in to an account already here replaces its login and keeps its id.
-    public static PoolAccount Add(PoolAccount account)
+    public static PoolAccount Add(PoolAccount account, string? borrower = null)
     {
         var accounts = Read();
         var index = Existing(accounts, account);
-        return Store(accounts, index, account);
+        return Store(accounts, index, account, borrower);
     }
 
     public static bool Renew(string id, PoolAccount account)
@@ -106,18 +122,25 @@ public static class PoolAccounts
         return true;
     }
 
-    private static PoolAccount Store(List<PoolAccount> accounts, int index, PoolAccount account)
+    private static PoolAccount Store(List<PoolAccount> accounts, int index, PoolAccount account, string? borrower = null)
     {
         var stored = index >= 0 ? account with
         {
             Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset, DisplayName = accounts[index].DisplayName,
+            Added = accounts[index].Added,
             KeepWarm = accounts[index].KeepWarm, Schedule = accounts[index].Schedule,
             OrganizationUuid = account.OrganizationUuid ?? accounts[index].OrganizationUuid,
             OrganizationName = account.OrganizationName ?? accounts[index].OrganizationName,
         } : accounts.Any(a => a.Id == account.Id) ? account with { Id = PoolAccount.Prefix + Guid.NewGuid() } : account;
         if (index >= 0) accounts[index] = stored;
         else accounts.Add(stored);
-        Save(accounts);
+        if (borrower is null) Save(accounts);
+        else
+        {
+            var sharing = UsageSharing.Read();
+            if (sharing.Lenders.GetValueOrDefault(borrower)?.Contains(stored.Id) == true) Save(accounts);
+            else SaveTogether(accounts, SharedChats.SetLender(sharing, borrower, stored.Id, true));
+        }
         return stored;
     }
 
@@ -143,16 +166,15 @@ public static class PoolAccounts
 
     public static void Remove(string id)
     {
-        var accounts = Load();
+        var accounts = Read();
         if (!PoolAccount.IsAccount(id) || accounts.RemoveAll(a => a.Id == id) == 0) return;
         var sharing = UsageSharing.Read();
-        (sharing with
+        SaveTogether(accounts, sharing with
         {
             Order = sharing.Order.Where(key => key != id).ToList(),
             Lenders = sharing.Lenders.ToDictionary(p => p.Key, p => p.Value.Where(key => key != id).ToList()),
             Assignments = sharing.Assignments.Where(p => p.Value.To != id).ToDictionary(),
-        }).Save();
-        Save(accounts);
+        });
     }
 
     internal static int Existing(List<PoolAccount> accounts, PoolAccount account)
@@ -165,12 +187,13 @@ public static class PoolAccounts
     }
 
     /// An account nobody draws on any more is forgotten with its login.
-    public static void ForgetUnused(UsageSharing sharing)
+    public static void SaveSharing(UsageSharing sharing)
     {
         var used = sharing.Lenders.Values.SelectMany(l => l).ToHashSet();
-        var accounts = Load();
+        var accounts = Read();
         var kept = accounts.Where(a => used.Contains(a.Id)).ToList();
-        if (kept.Count != accounts.Count) Save(kept);
+        if (kept.Count == accounts.Count) sharing.Save();
+        else SaveTogether(kept, sharing);
     }
 
     [SupportedOSPlatform("windows")]

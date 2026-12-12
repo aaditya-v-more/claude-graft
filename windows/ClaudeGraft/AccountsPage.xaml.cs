@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ClaudeGraft.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -461,26 +460,15 @@ public sealed partial class AccountsPage : Page
         Draw();
         try
         {
-            using var cancel = new CancellationTokenSource();
             var waiting = new ContentDialog
             {
                 Title = L10n.Format("Sign in to {0} again", expected.Name),
                 Content = new TextBlock { Text = L10n.Text("Finish signing in in your browser."), TextWrapping = TextWrapping.Wrap },
                 CloseButtonText = L10n.Text("Cancel"),
             };
-            Dialogs.Prepare(waiting, XamlRoot);
-            waiting.Closed += (_, _) => cancel.Cancel();
-            var signIn = AccountSignIn.Run(null, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token, renewing: expected);
-            var shown = waiting.ShowAsync().AsTask();
-            PoolAccount? account = null;
-            string? failure = null;
-            try { account = await signIn; }
-            catch (OperationCanceledException) { }
-            catch (AccountSignIn.Failure f) { failure = f.Message; }
-            // Only one dialog may be open at a time, so the warning waits for it to go.
-            waiting.Hide();
-            await shown;
-            if (failure is not null) await Warn(L10n.Text("The account was not added"), failure);
+            PoolAccount? account;
+            try { account = await Dialogs.SignIn(waiting, XamlRoot, renewing: expected); }
+            catch (AccountSignIn.Failure f) { await Warn(L10n.Text("The account was not added"), f.Message); return; }
             if (account is null) return;
             try
             {

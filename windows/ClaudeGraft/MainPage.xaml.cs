@@ -405,7 +405,7 @@ public sealed partial class MainPage : Page
             if (PoolAccounts.Colour(accounts, App.Store.Shortcuts.Select(s => s.IconPreset).ToList(), ClaudeColour))
                 PoolAccounts.Save(accounts);
         }
-        catch (IOException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var result = App.SharingResult;
         foreach (var row in Rows.ToList())
         {
@@ -467,8 +467,7 @@ public sealed partial class MainPage : Page
         try
         {
             var next = SharedChats.SetLender(UsageSharing.Read(), line.Claude.SharingKey, line.Key, false);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            PoolAccounts.SaveSharing(next);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
@@ -547,8 +546,7 @@ public sealed partial class MainPage : Page
         try
         {
             var next = SharedChats.SetLender(UsageSharing.Read(), borrower, lender, on);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            PoolAccounts.SaveSharing(next);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
@@ -565,7 +563,6 @@ public sealed partial class MainPage : Page
             App.Settings.SharingExplained = true;
             App.Settings.Save();
         }
-        using var cancel = new CancellationTokenSource();
         var waiting = new ContentDialog
         {
             Title = L10n.Text("Sign in to another account"),
@@ -577,25 +574,13 @@ public sealed partial class MainPage : Page
             },
             CloseButtonText = L10n.Text("Cancel"),
         };
-        PrepareDialog(waiting);
-        waiting.Closed += (_, _) => cancel.Cancel();
-        var signIn = AccountSignIn.Run(own, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token, organization);
-        var shown = waiting.ShowAsync().AsTask();
-        PoolAccount? account = null;
-        string? failure = null;
-        try { account = await signIn; }
-        catch (OperationCanceledException) { }
-        catch (AccountSignIn.Failure f) { failure = f.Message; }
-        // Only one dialog may be open at a time, so the warning waits for it to go.
-        waiting.Hide();
-        await shown;
-        if (failure is not null) await Warn(L10n.Text("The account was not added"), failure);
+        PoolAccount? account;
+        try { account = await Dialogs.SignIn(waiting, XamlRoot, own, organization); }
+        catch (AccountSignIn.Failure f) { await Warn(L10n.Text("The account was not added"), f.Message); return; }
         if (account is null) return;
         try
         {
-            var sharing = UsageSharing.Read();
-            var stored = PoolAccounts.Add(account);
-            SharedChats.SetLender(sharing, borrower, stored.Id, true).Save();
+            PoolAccounts.Add(account, borrower);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
         ShowSharing();

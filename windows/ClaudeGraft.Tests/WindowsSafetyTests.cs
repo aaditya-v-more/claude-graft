@@ -314,6 +314,7 @@ public sealed class WindowsSafetyTests : IDisposable
     [Fact(DisplayName = "a blocked deletion rollback leaves the original list for recovery and pauses further saves")]
     public void DeletionRollbackBlocked()
     {
+        if (!OperatingSystem.IsWindows()) return;
         var store = new ShortcutStore();
         var work = Shortcut.New("Work", source: ShortcutSource.Own);
         store.Add(work);

@@ -143,6 +143,7 @@ public sealed class ShortcutStoreTests : IDisposable
     [Fact(DisplayName = "a locked list keeps the profile, its borrowers and the last saved choices until a retry succeeds")]
     public void LockedList()
     {
+        if (!OperatingSystem.IsWindows()) return;
         var store = new ShortcutStore();
         var source = Shortcut.New("Source", source: ShortcutSource.Own);
         var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(source.Id));

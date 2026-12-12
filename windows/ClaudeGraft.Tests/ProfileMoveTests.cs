@@ -129,6 +129,7 @@ public sealed class ProfileMoveTests : IDisposable
     [InlineData("shortcuts.json")]
     public void WriteRefused(string blocked)
     {
+        if (!OperatingSystem.IsWindows()) return;
         var store = new ShortcutStore();
         var original = Shortcut.New("Work", "work", ShortcutSource.Own);
         original.InstalledName = original.Name;

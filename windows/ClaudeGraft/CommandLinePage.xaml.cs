@@ -177,8 +177,7 @@ public sealed partial class CommandLinePage : Page
         try
         {
             var next = SharedChats.SetLender(UsageSharing.Read(), _key, key, false);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            PoolAccounts.SaveSharing(next);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
