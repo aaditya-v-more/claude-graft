@@ -87,6 +87,11 @@ Graft's bundle has lost its copy or the folder cannot be written (the page then
 says Not shared, and a copy left in place would contradict it), and on
 `graft-launch --stop-sharing`.
 
+Only a regular file beginning with `// Claude Graft for Pi.` belongs to
+Graft. Both platforms leave a link at that name alone even if its target
+has the marker. If the marker was lost, move the unrecognized copy aside
+before reinstalling so a personal extension cannot be replaced by mistake.
+
 **It asks the relay before Pi sends it anything,** over the control socket
 rather than the port: the socket's folder is this user's alone, while a program
 that took the port while the relay was gone would be handed Pi's login. It asks
@@ -150,20 +155,21 @@ belongs to one Pi alone, and its conversations go untitled.
 
 ## pi-cold-compact and pi-cache-keeper
 
-Read from pi-cold-compact 0.2.0 and pi-cache-keeper on 30 November 2026;
-`./test-pi.sh` drives each of these through a real Pi.
-
 **Its label leaves the request lendable.** pi-cold-compact's `label` rewrites
 `cc_entrypoint=sdk-*` inside the billing block, which keeps
 `x-anthropic-billing-header:`, so the relay still lends it.
 
-**A cold compaction stays in its conversation, on its account.** It runs Pi's
-own `ctx.compact()`, whose summary goes to the session's model or to
-pi-cache-keeper's `fallbackCompactionModel`. Both are found through the model
-registry, so both go to the door with the same session id. Its expiry rule reads
-`promptCache`, which the base URL leaves alone, and pi-cache-keeper's rule that
-an assumed lifetime holds only on the provider's own address covers OpenAI and
-Kimi, not Anthropic.
+**A cold compaction stays in its conversation, on its account.** Pi finds
+both the session model and the summary model through the model registry.
+Both reach the relay with the same session id. Changing the base URL leaves
+the model's `promptCache` expiry rule alone.
+
+From 0.4.0, pi-cold-compact handles summaries itself. The check loads it
+alone with `coldCompact.fallbackModel`. From 0.5.0, Pi displays the result.
+The add-on records the session and the model in `cold-compact.jsonl`.
+Earlier versions can run with pi-cache-keeper, whose 0.11 series reads
+`cacheKeeper.fallbackCompactionModel`. From 0.12.0 that setting is ignored
+and Pi uses the session model when the cache has expired.
 
 **A conversation the relay moves starts cold on its new account.** When the
 account answering it runs out of room, the next request writes the whole cache
@@ -184,7 +190,7 @@ pi-cache-keeper it has, through a test relay to a stand-in, on a scratch folder
 with a made-up login. It checks the lent answer and the follow-up. Pi 1.5.1
 introduced message threads for the Anthropic provider. Earlier versions send
 the previous reply again, while a thread continues with just the new turn.
-The other checks cover the label, a cold compaction whose
-summary is written by the fallback model in the same conversation on the same
-account, a new session, and the way to the service once the relay is gone. The
-signed-in run is [`Tests/manual/pi.md`](../../Tests/manual/pi.md).
+The other checks cover the label, the summary saved in the scratch session,
+which model answered each request, the account that answered both, a new
+session and the way to the service once the relay is gone. The signed-in run
+is [`Tests/manual/pi.md`](../../Tests/manual/pi.md).

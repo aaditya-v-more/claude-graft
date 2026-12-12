@@ -63,6 +63,17 @@ must both match the answer. An older entry without an organization can learn
 one. Cancelling an attempt and starting again from the same row leaves the
 first answer with no claim on the second attempt.
 
+If the answer omits `scope`, the permissions are the ones requested. An
+explicit list must include `user:inference` before Graft will save it. An
+account saved with profile access alone cannot lend or start a session.
+
+An account and the profiles drawing on it live in two files. Adding an
+account for a borrower or removing its last borrower can change both.
+Each app keeps the previous account bytes until the sharing file has been
+replaced. If that write fails, it restores those bytes or removes a file
+created for the first account. If either list fails to load at startup,
+Graft leaves the unreadable file in place.
+
 **The plan terms are said once, behind a symbol.** Anthropic's terms for Claude
 plans may not allow one person to combine subscriptions this way. That sentence
 closed the heading's explanation until 25 November 2026, was taken out, and came
