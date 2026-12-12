@@ -289,7 +289,12 @@ public sealed class ShortcutStore
         }
         catch
         {
-            System.IO.File.Move(backup, File, overwrite: true);
+            try { System.IO.File.Move(backup, File, overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                LoadError = L10n.Format("Restore {0} as shortcuts.json and reopen Graft before changing profiles.", backup);
+                throw new IOException(LoadError, e);
+            }
             throw;
         }
         Shortcuts = next;

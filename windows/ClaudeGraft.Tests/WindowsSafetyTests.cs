@@ -226,18 +226,24 @@ public sealed class WindowsSafetyTests : IDisposable
         Assert.Equal(3, StateLock.Run(() => StateLock.Run(() => 3)));
     }
 
-    [Fact(DisplayName = "a pass waits for another process holding the state lock")]
-    public void StateLockSerializesThreads()
+    [Fact(DisplayName = "a pass waits for another thread holding the state lock")]
+    public async Task StateLockSerializesThreads()
     {
-        using var inside = new ManualResetEventSlim();
+        var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
-        var holder = Task.Run(() => StateLock.Run(() => { inside.Set(); release.Wait(); }));
-        inside.Wait();
-        var second = Task.Run(() => StateLock.Run(() => 1));
-        Assert.False(second.Wait(200));
-        release.Set();
-        Assert.Equal(1, second.Result);
-        holder.Wait();
+        var holder = Task.Run(() => StateLock.Run(() => { inside.SetResult(); release.Wait(); }));
+        Task<int> second;
+        try
+        {
+            await inside.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            second = Task.Run(() => { started.SetResult(); return StateLock.Run(() => 1); });
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Delay(200);
+            Assert.False(second.IsCompleted);
+        }
+        finally { release.Set(); await holder; }
+        Assert.Equal(1, await second);
     }
 
     /// Holds the state lock on another thread until the returned handle is disposed.
@@ -303,6 +309,32 @@ public sealed class WindowsSafetyTests : IDisposable
         Assert.True(checkedProcesses);
         Assert.Empty(started);
         Assert.False(Directory.Exists(work.ProfileDir));
+    }
+
+    [Fact(DisplayName = "a blocked deletion rollback leaves the original list for recovery and pauses further saves")]
+    public void DeletionRollbackBlocked()
+    {
+        var store = new ShortcutStore();
+        var work = Shortcut.New("Work", source: ShortcutSource.Own);
+        store.Add(work);
+        Directory.CreateDirectory(work.ProfileDir);
+        var file = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var before = File.ReadAllBytes(file);
+        FileStream? held = null;
+        ClaudeProcesses.Enumerate = () =>
+        {
+            held = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            throw new IOException("process list unavailable");
+        };
+        IOException error;
+        try { error = Assert.Throws<IOException>(() => store.Delete(work.Id, deletingProfile: true)); }
+        finally { held?.Dispose(); }
+        var backup = Assert.Single(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        Assert.Contains(backup, error.Message);
+        Assert.Equal(before, File.ReadAllBytes(backup));
+        Assert.True(Directory.Exists(work.ProfileDir));
+        Assert.NotNull(store.LoadError);
+        Assert.Throws<UnreadableStateException>(() => store.Save());
     }
 
     [Fact(DisplayName = "an old link cannot recreate a folder removed while Open was waiting")]
