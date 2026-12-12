@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CryptoKit
 import Foundation
+import os
 
 // Every test runs against a throwaway Application Support and Applications
 // directory, so nothing here can reach a real profile or a real app.
@@ -4029,6 +4030,7 @@ let borrowerOrg = "0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d0d"
 
 /// One transcript, laid out the way the command line writes them: a bridge
 /// line naming the owner, a prompt, an answer, and a title line.
+@discardableResult
 func makeTranscript(session: String,
                     bridge: String? = "cse_01BridgeSession0000",
                     owner: String = ownerAccount,
@@ -6701,7 +6703,7 @@ do {
           "a pass holding the lock may call one that takes it again without waiting on itself")
 
     let inLaunch = Date()
-    SidebarSync.withLaunchLock { Graft.mirrorChatFolders(one, other) }
+    _ = SidebarSync.withLaunchLock { Graft.mirrorChatFolders(one, other) }
     check(Date().timeIntervalSince(inLaunch) < 2, "the launch lock and the state lock do not wait on each other")
 
     var shortcut = Shortcut(name: "Lock refusal", source: .own)
@@ -10382,21 +10384,19 @@ do {
     }
     /// The most `work` held at once, sampled from another thread while it ran.
     func peak(_ work: () -> Void) -> Int {
-        let lock = NSLock()
         let start = liveHeap() ?? 0
-        var highest = start, sampling = true
+        let highest = OSAllocatedUnfairLock(initialState: start)
+        let stop = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)
         Thread {
-            while true {
-                lock.lock(); let going = sampling; lock.unlock()
-                guard going else { return }
-                if let now = liveHeap() { lock.lock(); highest = max(highest, now); lock.unlock() }
-                usleep(1000)
-            }
+            repeat {
+                if let now = liveHeap() { highest.withLock { $0 = max($0, now) } }
+            } while stop.wait(timeout: .now() + .milliseconds(1)) == .timedOut
+            finished.signal()
         }.start()
         autoreleasepool { work() }
-        lock.lock(); defer { lock.unlock() }
-        sampling = false
-        return highest - start
+        stop.signal()
+        finished.wait()
+        return highest.withLock { $0 - start }
     }
     /// The CPU this thread spent on `work`, in seconds.
     func cpu(_ work: () -> Void) -> Double {
