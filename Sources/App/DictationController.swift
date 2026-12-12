@@ -38,7 +38,8 @@ final class DictationController: ObservableObject {
     private final class Recording {
         let began = ProcessInfo.processInfo.systemUptime
         /// Its entry in the history, written as it is heard.
-        let id = UUID()
+        let history = Shared.dictationHistory.begin()
+        let typing = Progress(totalUnitCount: 1)
         let microphone = DictationMicrophone()
         var isCommitted = false
         var isEnding = false
@@ -69,7 +70,7 @@ final class DictationController: ObservableObject {
     private var gesture = DictationGesture()
     private var recording: Recording?
     private var refusal: Refusal?
-    private var isDelivering = false
+    private var delivering: Recording?
     private var lastTyped: (app: pid_t?, at: Date)?
     private var monitors: [Any] = []
     private var watching: Set<AnyCancellable> = []
@@ -211,7 +212,7 @@ final class DictationController: ObservableObject {
         case .keyUp where !key.isModifier && event.keyCode == key.code:
             perform(gesture.release(at: now))
         case .keyDown where !event.isARepeat:
-            if event.keyCode == 53, recording?.isEnding == true { end(.escape, fromKey: true) }
+            if event.keyCode == 53, recording?.isEnding == true || delivering != nil { end(.escape, fromKey: true) }
             perform(gesture.otherKey(escape: event.keyCode == 53))
         default:
             break
@@ -238,7 +239,7 @@ final class DictationController: ObservableObject {
     /// this key begins every shortcut that uses it too.
     private func begin() {
         refusal = nil
-        guard recording == nil, !isDelivering else {
+        guard recording == nil, delivering == nil else {
             gesture.ended()
             return
         }
@@ -394,6 +395,15 @@ final class DictationController: ObservableObject {
     private func end(_ reason: DictationEnd, fromKey: Bool) {
         refusal = nil
         if !fromKey { gesture.ended() }
+        // The stream can be gone while the worker is still waiting for the key to come up.
+        if let pending = delivering, [.escape, .away, .switchedOff].contains(reason) {
+            pending.typing.cancel()
+            delivering = nil
+            keepInHistory(pending, reason.keepsHistory && !DictationTyping.keyboardIsGuarded
+                          ? pending.transcript.spoken : nil)
+            phase = .idle
+            return
+        }
         guard let recording else { return }
         guard !recording.isEnding else {
             // Being written down, it can still be taken back and nothing else.
@@ -511,7 +521,7 @@ final class DictationController: ObservableObject {
     }
 
     private func deliver(_ words: String, of recording: Recording, trouble: String?) {
-        isDelivering = true
+        delivering = recording
         phase = .transcribing
         let key = self.key
         let last = lastTyped
@@ -520,15 +530,16 @@ final class DictationController: ObservableObject {
         work.async { [weak self] in
             // The press that ended a hands-free recording may still be down.
             let patience = Date().addingTimeInterval(1)
-            while DictationTyping.isDown(key), Date() < patience { usleep(20_000) }
+            while !recording.typing.isCancelled, DictationTyping.isDown(key), Date() < patience { usleep(20_000) }
+            guard !recording.typing.isCancelled else { return }
             let place = DictationTyping.place()
             let afterOwn = last.map { $0.app == place.app && Date().timeIntervalSince($0.at) < 45 } ?? false
             let text = DictationText.insertion(words, before: place.before, afterOwn: afterOwn)
-            let typed = !place.isPassword && DictationTyping.type(text, into: target)
+            let typed = !place.isPassword && DictationTyping.type(text, into: target, progress: recording.typing)
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.delivering === recording else { return }
+                self.delivering = nil
                 if typed, copies { DictationTyping.copy(words) }
-                self.isDelivering = false
                 Diagnostics.note("dictation.delivered",
                                  ["typed": typed, "password": place.isPassword, "copied": copies || !typed])
                 // What was said at a password field may be the password.
@@ -548,7 +559,7 @@ final class DictationController: ObservableObject {
     /// However a recording ended, its words join the history; nil keeps nothing,
     /// and nor does a password field having had the keyboard while it ran.
     private func keepInHistory(_ recording: Recording, _ words: String?) {
-        Shared.dictationHistory.finish(recording.id, words: recording.metPassword ? nil : words,
+        Shared.dictationHistory.finish(recording.history, words: recording.metPassword ? nil : words,
                                        keeping: settings?.dictationHistory ?? 0)
     }
 
@@ -624,7 +635,7 @@ final class DictationController: ObservableObject {
         let words = recording.transcript.spoken
         guard words != recording.kept else { return }
         recording.kept = words
-        Shared.dictationHistory.keepUnfinished(words, for: recording.id, keeping: settings?.dictationHistory ?? 0)
+        Shared.dictationHistory.keepUnfinished(words, for: recording.history, keeping: settings?.dictationHistory ?? 0)
     }
 }
 

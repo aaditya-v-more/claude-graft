@@ -10347,14 +10347,14 @@ do {
     check(history.entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
           "turned off, what was kept is deleted and the file with it")
 
-    let cutOff = UUID()
+    let cutOff = history.begin()
     history.keepUnfinished("half a thought", for: cutOff, keeping: 10)
     check(history.entries.isEmpty, "a recording under way is not listed while it runs")
     check(DictationHistory(file: store).entries.map(\.words) == ["half a thought"],
           "but what it heard is found by the next launch, as a crash or a forced quit would leave it")
-    check(DictationHistory(file: store).entries.map(\.id) == [cutOff], "and found once, not at every launch")
+    check(DictationHistory(file: store).entries.map(\.id) == [cutOff.id], "and found once, not at every launch")
     let reloaded = DictationHistory(file: store)
-    let whole = UUID()
+    let whole = reloaded.begin()
     reloaded.keepUnfinished("the quick", for: whole, keeping: 10)
     reloaded.keepUnfinished("the quick brown fox", for: whole, keeping: 10)
     reloaded.finish(whole, words: "The quick brown fox.", keeping: 10)
@@ -10362,22 +10362,46 @@ do {
           "a recording that ends is kept once, as the service corrected it, and its guesses are gone")
     let firstKept = reloaded.entries[0].at
     reloaded.add("Said after.", keeping: 10, id: UUID())
-    reloaded.add("The quick brown fox jumps.", keeping: 10, at: firstKept.addingTimeInterval(60), id: whole)
+    reloaded.finish(whole, words: "The quick brown fox jumps.", keeping: 10, at: firstKept.addingTimeInterval(60))
     check(reloaded.entries.map(\.words) == ["Said after.", "The quick brown fox jumps.", "half a thought"]
             && reloaded.entries[1].at == firstKept,
           "corrected later, a recording's entry is replaced where it stands and keeps its time, never doubled")
-    let secret = UUID()
+    let secret = reloaded.begin()
     reloaded.keepUnfinished("open sesame", for: secret, keeping: 10)
     reloaded.finish(secret, words: nil, keeping: 10)
     check(DictationHistory(file: store).entries.count == 3,
           "and one that may not be kept leaves nothing behind for a launch to find")
-    reloaded.keepUnfinished("still going", for: UUID(), keeping: 10)
+    reloaded.remove(whole.id)
+    reloaded.finish(whole, words: "A late correction.", keeping: 10)
+    check(DictationHistory(file: store).entries.map(\.words) == ["Said after.", "half a thought"],
+          "a correction cannot bring back an entry the person removed")
+    let delayed = reloaded.begin()
+    reloaded.finish(delayed, words: "", keeping: 10)
+    reloaded.finish(delayed, words: "First words arrived late.", keeping: 10)
+    check(reloaded.entries.first?.id == delayed.id, "a correction can be the first words heard")
+    let active = reloaded.begin()
+    reloaded.keepUnfinished("still going", for: active, keeping: 10)
     reloaded.keep(0)
     check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
           "turned off, a recording under way goes with the rest")
-    reloaded.keepUnfinished("never kept", for: UUID(), keeping: 0)
+    reloaded.keepUnfinished("more words", for: active, keeping: 10)
+    reloaded.finish(active, words: "Finished later.", keeping: 10)
+    reloaded.finish(delayed, words: "A correction.", keeping: 10)
+    check(DictationHistory(file: store).entries.isEmpty,
+          "clearing history also excludes recordings and corrections still in flight")
+    reloaded.keepUnfinished("never kept", for: reloaded.begin(), keeping: 0)
     check(DictationHistory(file: store).entries.isEmpty && !FileManager.default.fileExists(atPath: store.path),
           "and with history off nothing of one is written down")
+    let blocked = root.appending(path: "blocked-history.json")
+    let retry = DictationHistory(file: blocked)
+    let interrupted = retry.begin()
+    retry.keepUnfinished("still recoverable", for: interrupted, keeping: 10)
+    try! fm.createDirectory(at: blocked, withIntermediateDirectories: false)
+    retry.finish(interrupted, words: "A correction.", keeping: 10)
+    _ = DictationHistory(file: blocked)
+    try! fm.removeItem(at: blocked)
+    check(DictationHistory(file: blocked).entries.first?.words == "still recoverable",
+          "a failed save at finish or at launch leaves the unfinished words for another try")
     check(parts.joined().components(separatedBy: "\n").filter { $0.contains("Diagnostics.note") }
             .allSatisfy { !$0.contains("words") && !$0.contains("text") && !$0.contains("token") },
           "and neither the words nor the login reach the diagnostics log")
@@ -10397,7 +10421,7 @@ do {
     check(parts[4].contains("words: recording.metPassword ? nil : words")
             && parts[4].contains("if !recording.metPassword, DictationTyping.keyboardIsGuarded {"),
           "nothing of a recording a password field had the keyboard for is kept, wherever its words went")
-    check(parts[4].contains("Shared.dictationHistory.keepUnfinished(words, for: recording.id"),
+    check(parts[4].contains("Shared.dictationHistory.keepUnfinished(words, for: recording.history"),
           "and one under way is written down as it goes")
     check(parts[3].contains("if key.isModifier {\n            return key.isDown(flags:"),
           "a held modifier is read from the flags, since the key table says it is up")
@@ -10408,6 +10432,9 @@ do {
             && parts[3].contains("frontmostApplication?.processIdentifier == app, !keyboardIsGuarded")
             && parts[3].contains("event.postToPid(app)"),
           "words written down after the person moved to another app are not typed into it")
+    check(parts[4].contains("pending.typing.cancel()") && parts[4].contains("self.delivering === recording")
+            && parts[3].contains("guard !progress.isCancelled,"),
+          "a dictation taken back while the key is still down reaches neither the keyboard nor the clipboard")
     check(parts[3].contains("event.flags = []") && !parts[3].contains("NSPasteboard.general.string("),
           "typed words carry no held modifier, and the clipboard is never read")
     check(read("Resources/Info.plist").contains("<key>NSMicrophoneUsageDescription</key>"),
