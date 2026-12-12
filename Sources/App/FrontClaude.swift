@@ -278,6 +278,15 @@ enum ChatsMark {
 
 /// The status item's title once it shows the Claude in front.
 enum FrontTitle {
+    static func headline(front: UsageMonitor.Entry?, answering: String?,
+                         entry: (String) -> UsageMonitor.Entry?,
+                         unnamed: () -> UsageMonitor.Entry?) -> UsageMonitor.Entry? {
+        guard let front else { return unnamed() }
+        guard let answering, answering != front.key else { return front }
+        // A lender may be known before its first reading arrives.
+        return entry(answering)
+    }
+
     /// How far each picture is drawn below the centre of its own box.
     ///
     /// The status item centres its title as one block, a point above the
@@ -359,6 +368,10 @@ enum FrontTitle {
     static func spoken(_ name: String, _ figures: Graft.Usage) -> String {
         figures.fiveHour.map { L10n.format("%@, %ld%% of 5 hours", name, $0) }
             ?? L10n.format("%@, %ld%% of the week", name, figures.week)
+    }
+
+    static func tooltipLine(_ entry: UsageMonitor.Entry) -> String? {
+        entry.currentUsage.map { tooltipLine(entry.name, $0) }
     }
 
     /// One account in the tooltip. One without a five-hour limit says so,

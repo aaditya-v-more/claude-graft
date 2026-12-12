@@ -64,8 +64,14 @@ public class ChatFocusTests
     }
 
     [Fact(DisplayName = "an archived conversation leaves rather than handing over to an older one")]
-    public void ArchivedLeaves() =>
-        Assert.Null(Look(new ChatFocus(), "main", ("main", new[] { R("a", 100), R("b", 200, archived: true) })));
+    public void ArchivedLeaves()
+    {
+        var focus = new ChatFocus();
+        Assert.Null(Look(focus, "main", ("main", new[] { R("a", 100), R("b", 200, archived: true) })));
+        Assert.Null(focus.ShownSession("main"));
+        Assert.Null(Look(focus, "main", ("main", new[] { R("a", 100) })));
+        Assert.False(focus.NeedsConfirmation("main"));
+    }
 
     [Fact(DisplayName = "a deleted conversation stays named for one look, then nothing is")]
     public void DeletedGoes()
@@ -73,7 +79,22 @@ public class ChatFocusTests
         var focus = new ChatFocus();
         Assert.Equal("b", Look(focus, "main", ("main", new[] { R("a", 100), R("b", 200) })));
         Assert.Equal("b", Look(focus, "main", ("main", new[] { R("a", 100) })));
+        Assert.True(focus.NeedsConfirmation("main"));
         Assert.Null(Look(focus, "main", ("main", new[] { R("a", 100) })));
+        Assert.False(focus.NeedsConfirmation("main"));
+        Assert.Null(focus.ShownSession("main"));
+    }
+
+    [Fact(DisplayName = "a record rewritten between looks keeps its place and needs no further check")]
+    public void Rewritten()
+    {
+        var focus = new ChatFocus();
+        Look(focus, "main", ("main", new[] { R("a", 100) }));
+        Assert.Equal("a", Look(focus, "main", ("main", Array.Empty<ChatFocus.Record>())));
+        Assert.True(focus.NeedsConfirmation("main"));
+        Assert.Equal("new title", Look(focus, "main", ("main", new[] { R("a", 100, "new title") })));
+        Assert.False(focus.NeedsConfirmation("main"));
+        Assert.Equal("a", focus.ShownSession("main"));
     }
 
     [Fact(DisplayName = "a newer focus after a deletion is named at once")]

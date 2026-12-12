@@ -2840,9 +2840,15 @@ do {
           "a click on the bubbles at the end of the item, told by where the pointer is, opens the conversations, which have no item of their own, and assistive clients reach them as one of its actions")
     check(menuBar.contains("spokenTitle = [borrowed, spoken, drawing?.spoken, updateTip]") && menuBar.contains("setAccessibilityTitle([spokenTitle, next, chat]"),
           "and says in words whose figure it shows, which account answers, what its symbol stands for, which conversation has just begun and where the next one starts")
-    check(menuBar.contains("answering.flatMap(pool.entry(of:)) ?? $0")
+    check(menuBar.contains("FrontTitle.headline(front: front, answering: answering, entry: pool.entry(of:))")
             && menuBar.contains("statusEntry(front: nil, besides: pool.accountsWeighed())"),
           "the figure beside a Claude is the answering account's, and accounts signed in here are weighed when no Claude is named")
+    let switched = menuBar.components(separatedBy: "Shared.frontmost.$profile").dropFirst().first?
+        .components(separatedBy: ".store(in:").first ?? ""
+    check(switched.contains("self?.showNewChat()") && switched.contains("self?.updateTitle()"),
+          "switching apps changes the conversation and the figure without waiting for a relay change")
+    check(menuBar.contains("usage.$entries.combineLatest(usage.$accountEntries)"),
+          "a lender's own refresh reaches the bar even when no profile's reading changes")
     let dropdownSource = read("App/MenuBarContent.swift")
     check(dropdownSource.contains("AutoSessionToggle(key: pool.autoStartKey(of: account)")
             && read("App/AccountsView.swift").contains("AutoSessionToggle(key: pool.autoStartKey(of: key)"),
@@ -3631,6 +3637,16 @@ do {
     // open while it answers a conversation, and is weighed like any other.
     var lent = entry("Work", fiveHour: 91, running: true)
     lent.account = "account:work"
+    func figure(_ front: UsageMonitor.Entry?, answering: String?) -> UsageMonitor.Entry? {
+        FrontTitle.headline(front: front, answering: answering, entry: { $0 == lent.key ? lent : nil },
+                            unnamed: { idle })
+    }
+    check(figure(busy, answering: nil) == busy && figure(busy, answering: busy.key) == busy,
+          "the front Claude keeps its own figure until someone else answers")
+    check(figure(busy, answering: lent.key) == lent && figure(busy, answering: "missing") == nil,
+          "a lender with no reading yet never shows the front Claude's figure as its own")
+    check(figure(nil, answering: lent.key) == idle,
+          "a bar with no Claude named shows the tightest figure")
     monitor.setEntriesForTesting([entry("Claude", fiveHour: 30, running: true)])
     check(monitor.headlineEntry(besides: [lent])?.name == "Work",
           "an account signed in here that is answering a conversation counts toward the figure in the bar")
@@ -3646,6 +3662,8 @@ do {
 
     let old = Date().addingTimeInterval(-8 * 3600)
     let stale = entry("Claude 3", fiveHour: 99, running: true, live: false, sampled: old)
+    check(FrontTitle.tooltipLine(stale) == nil && FrontTitle.tooltipLine(lent)?.contains("91%") == true,
+          "the tooltip leaves out stale readings and keeps current ones for the other accounts")
     monitor.setEntriesForTesting([idle, stale])
     let named = monitor.statusEntry(front: stale.profile)
     check(named?.named == true && named?.entry.currentUsage == nil,
