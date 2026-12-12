@@ -66,7 +66,12 @@ public sealed partial class MainPage : Page
     }
 
     /// Coming back from another section opens the page as that section's pages open.
-    public void Replay() => SlideIn();
+    public void Replay()
+    {
+        // Accounts can change Auto-start while these rows are hidden.
+        foreach (var row in Rows) row.RefreshKeepWarm();
+        SlideIn();
+    }
 
     /// Choosing a Claude puts away a draft not yet created, as leaving it does on the Mac.
     public void Focus(string key)
@@ -663,9 +668,7 @@ public sealed partial class MainPage : Page
         if (row.Shortcut is Shortcut shortcut)
         {
             if (App.Store.LoadError is not null) { box.IsOn = !on; _ = WarnListUnreadable(); return; }
-            var edited = shortcut.Copy();
-            edited.KeepWarm = on;
-            try { App.Store.Update(edited); shortcut.KeepWarm = on; }
+            try { row.Shortcut = App.Store.SetKeepWarm(shortcut.Id, on); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 box.IsOn = !on;
@@ -785,9 +788,7 @@ public sealed partial class MainPage : Page
 
         if (dontAsk.IsChecked == true && App.Store.LoadError is null && Staging.For(s.ProfileDir)?.ChatsElsewhere is null)
         {
-            var edited = s.Copy();
-            edited.StopAskingChatsFor = found.Account;
-            try { App.Store.Update(edited); s.StopAskingChatsFor = found.Account; }
+            try { row.Shortcut = App.Store.StopAskingChats(s.Id, found.Account); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
@@ -920,11 +921,11 @@ public sealed partial class MainPage : Page
     private async Task<bool> ApplyEdit(Shortcut? existing, Shortcut shortcut, bool isNew)
     {
         {
-            var previousName = existing?.Name;
+            var previousLink = App.Store.LastInstallation(existing);
             var previousFolder = existing?.Folder;
             var savedMove = false;
 
-            try { Installer.CheckInstall(shortcut, existing); }
+            try { Installer.CheckInstall(shortcut, previousLink); }
             catch (Installer.InstallException ex)
             {
                 await Warn(L10n.Text("Could not create the shortcut"), ex.Message);
@@ -951,7 +952,7 @@ public sealed partial class MainPage : Page
                 try
                 {
                     moved = await Task.Run(() => Graft.MoveProfileFolder(previousFolder, shortcut.Folder,
-                        () => App.Store.Update(shortcut)));
+                        () => App.Store.UpdateProfile(shortcut)));
                 }
                 catch (StateBusyException e)
                 {
@@ -985,7 +986,7 @@ public sealed partial class MainPage : Page
             }
 
             if (isNew) App.Store.Add(shortcut);
-            else if (!savedMove) App.Store.Update(shortcut);
+            else if (!savedMove) App.Store.UpdateProfile(shortcut);
             _focus = shortcut.Folder;
 
             var config = App.Store.ConfigFor(shortcut);
@@ -1003,13 +1004,11 @@ public sealed partial class MainPage : Page
 
             try
             {
-                Installer.Install(shortcut, existing);
+                Installer.Install(shortcut, previousLink);
                 // A rename leaves the old-named .lnk behind; clear it.
-                if (existing is not null && !string.Equals(previousName, shortcut.Name, StringComparison.OrdinalIgnoreCase))
-                    Installer.Uninstall(existing);
-                var installed = shortcut.Copy();
-                installed.InstalledName = shortcut.Name;
-                App.Store.Update(installed);
+                if (previousLink is not null && !string.Equals(previousLink.Name, shortcut.Name, StringComparison.OrdinalIgnoreCase))
+                    Installer.Uninstall(previousLink);
+                App.Store.RecordInstallation(shortcut);
                 WindowIdentity.IconsChanged();
                 WindowIdentity.Refresh();
                 App.ShortcutsChanged();
@@ -1072,6 +1071,7 @@ public sealed partial class MainPage : Page
             await Warn(L10n.Text("Nothing was removed"), refusal);
             return;
         }
+        var previousLink = App.Store.LastInstallation(shortcut);
         try { problem = App.Store.Delete(shortcut.Id, deletingProfile: deletingData); }
         catch (StateBusyException e)
         {
@@ -1093,6 +1093,8 @@ public sealed partial class MainPage : Page
             return;
         }
         Installer.Uninstall(shortcut);
+        if (previousLink is not null && (previousLink.Name != shortcut.Name || previousLink.Folder != shortcut.Folder))
+            Installer.Uninstall(previousLink);
         Reload();
 
         if (problem is not null) await Warn(L10n.Text("The profile folder was kept"), problem);
@@ -1102,7 +1104,7 @@ public sealed partial class MainPage : Page
         L10n.Format("Claude Graft could not read {0}. Try again when the file is readable.", Path.GetFileName(error.Path));
 
     private Task WarnListUnreadable() => Warn(L10n.Text("The profile list could not be read"),
-        L10n.Text("shortcuts.json in %APPDATA%\\ClaudeGraft would not read, so nothing is saved over it until it does. Your profiles and their chats are untouched."));
+        App.Store.RecoveryError ?? L10n.Text("shortcuts.json in %APPDATA%\\ClaudeGraft would not read, so nothing is saved over it until it does. Your profiles and their chats are untouched."));
 
     /// Whether to open a Claude while others on the same chats are open.
     private async Task<bool> AskOpenAnyway(IReadOnlyList<string> sharers)

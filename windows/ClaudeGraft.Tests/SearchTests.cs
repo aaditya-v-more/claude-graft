@@ -129,6 +129,25 @@ public class SearchTests
         Assert.Equal("", (chosen with { Project = "" }).WithAvailableProjects([]).Project);
     }
 
+    [Fact(DisplayName = "a renewed account keeps the selected project until its replacement list arrives")]
+    public void ProjectAfterSignIn()
+    {
+        var old = new ArtifactAccount(Account, "a@example.com", "a", "org");
+        var renewed = old with { Id = Guid.NewGuid() };
+        var project = new ClaudeProject { Id = "p", Account = Account, Name = "Work" };
+        var lists = new Dictionary<Guid, List<ClaudeProject>> { [Account] = [project] };
+        var selected = new SearchFilters { Account = Account, Project = "p", StarredOnly = true };
+        var refreshed = ClaudeAPI.RefreshProjectAccount(lists, selected, renewed.Id, renewed.PreviousStore([old]));
+        Assert.False(lists.ContainsKey(Account));
+        Assert.Equal(project with { Account = renewed.Id }, Assert.Single(lists[renewed.Id]));
+        Assert.Equal(selected with { Account = renewed.Id }, refreshed.WithAvailableProjects(ClaudeAPI.Merge(lists.Values)));
+        Assert.Null(refreshed.WithAvailableProjects([]).Project);
+        var moved = renewed with { Org = "other" };
+        var changed = ClaudeAPI.RefreshProjectAccount(lists, refreshed, moved.Id, moved.PreviousStore([renewed]));
+        Assert.Empty(lists);
+        Assert.Null(changed.WithAvailableProjects(ClaudeAPI.Merge(lists.Values)).Project);
+    }
+
     [Fact(DisplayName = "the filters start at active, and a place, project or star leaves the other kind out")]
     public void Filters()
     {

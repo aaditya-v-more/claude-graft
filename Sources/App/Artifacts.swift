@@ -22,6 +22,11 @@ struct ArtifactAccount: Codable, Equatable, Identifiable {
         guard let organizations, organizations.count > 1 else { return nil }
         return organizations.first { $0.id == org }?.name
     }
+
+    func previousStore(in accounts: [ArtifactAccount]) -> UUID? {
+        guard let accountUuid, let org else { return nil }
+        return accounts.first { $0.accountUuid == accountUuid && $0.org == org }?.id
+    }
 }
 
 /// An organization an account belongs to and can chat under. One address in
@@ -69,25 +74,27 @@ enum ArtifactAccounts {
     /// working, and a sign-in cannot be moved between stores without reading
     /// it out of one, which is never done. So the record moves to the new
     /// store, keeping its place in the list, and the stores it was under
-    /// before come back in `retired` to be removed. A record that was under
-    /// this store as some other account goes too: the sign-in it had is the
-    /// one this replaced.
+    /// before come back in `retired` to be removed. Sign In Again also
+    /// replaces the account it was opened for, once the new sign-in succeeds.
     static func signedIn(_ accounts: [ArtifactAccount], store id: UUID,
-                         as identity: ArtifactAPI.Identity) -> (accounts: [ArtifactAccount], retired: [UUID], moved: Bool) {
-        let earlier = accounts.first { $0.accountUuid == identity.accountUuid }?.org
+                         as identity: ArtifactAPI.Identity, replacing target: UUID? = nil)
+        -> (accounts: [ArtifactAccount], retired: [UUID], moved: Bool) {
+        let earlier = accounts.first { $0.accountUuid == identity.accountUuid }
         let record = ArtifactAccount(id: id, email: identity.email, accountUuid: identity.accountUuid,
-                                     org: organization(chosen: earlier, among: identity),
+                                     org: organization(chosen: earlier?.org, among: identity),
                                      organizations: identity.organizations)
-        let retired = accounts.filter { $0.accountUuid == identity.accountUuid && $0.id != id }.map(\.id)
+        let retired = accounts.filter { ($0.accountUuid == identity.accountUuid || $0.id == target) && $0.id != id }.map(\.id)
         let replaced = Set(retired + [id])
         var list = accounts.filter { !replaced.contains($0.id) }
-        if let place = accounts.firstIndex(where: { retired.contains($0.id) })
-            ?? accounts.firstIndex(where: { $0.id == id }) {
+        // If A's renewal signed in as a listed B, we keep B's place and its
+        // project selection when its organization is unchanged.
+        let previous = earlier ?? accounts.first { $0.id == (target ?? id) }
+        if let previous, let place = accounts.firstIndex(where: { $0.id == previous.id }) {
             list.insert(record, at: accounts[..<place].filter { !replaced.contains($0.id) }.count)
         } else {
             list.append(record)
         }
-        let moved = accounts.first { $0.id == id }.map {
+        let moved = previous.map {
             $0.accountUuid != record.accountUuid || $0.org != record.org
         } ?? false
         return (list, retired, moved)

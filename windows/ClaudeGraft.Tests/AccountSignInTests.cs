@@ -174,6 +174,31 @@ public sealed class PoolAccountsTests : IDisposable
             (updated.Id, updated.DisplayName, updated.IconPreset, updated.Added, updated.KeepWarm, updated.Sealed));
     }
 
+    [Fact(DisplayName = "a renewal can learn a new organization without duplicating an existing lender")]
+    public void RenewalCollision()
+    {
+        var work = new PoolAccount { Id = "account:work", AccountUuid = "user", OrganizationUuid = "work", Sealed = "work" };
+        var older = work with
+        {
+            Id = "account:older", OrganizationUuid = null, Sealed = "older", KeepWarm = true,
+            Schedule = new SessionSchedule([600], DateTimeOffset.UnixEpoch),
+        };
+        PoolAccounts.Add(work, UsageSharing.MainKey);
+        PoolAccounts.Add(older, UsageSharing.CliKey);
+        var accounts = File.ReadAllBytes(PoolAccounts.File);
+        var sharing = File.ReadAllBytes(UsageSharing.File);
+        var answer = work with { AccountUuid = "USER", OrganizationUuid = "WORK", Sealed = "after" };
+        Assert.False(PoolAccounts.Renew(older.Id, answer, out var problem));
+        Assert.False(string.IsNullOrWhiteSpace(problem));
+        Assert.Equal(accounts, File.ReadAllBytes(PoolAccounts.File));
+        Assert.Equal(sharing, File.ReadAllBytes(UsageSharing.File));
+        Assert.True(PoolAccounts.Renew(older.Id, answer with { OrganizationUuid = "personal" }));
+        var renewed = PoolAccounts.Load().Single(a => a.Id == older.Id);
+        Assert.Equal("personal", renewed.OrganizationUuid);
+        Assert.Equal(600, Assert.Single(renewed.Schedule!.Minutes));
+        Assert.Equal(sharing, File.ReadAllBytes(UsageSharing.File));
+    }
+
     [Fact(DisplayName = "adding an account never saves over an unreadable account list")]
     public void UnreadableAccounts()
     {

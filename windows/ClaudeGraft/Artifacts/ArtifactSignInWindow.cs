@@ -15,19 +15,19 @@ public sealed class ArtifactSignInWindow
 {
     public static string Hint => L10n.Text("Choose Continue with email, then type the code claude.ai sends you.");
 
-    public Guid Account { get; }
-    private readonly Action<ArtifactAPI.Identity> _done;
-    private readonly Action _cancelled;
+    // The site can change its login before the window learns who signed in.
+    public Guid Store { get; } = Guid.NewGuid();
+    public Guid? Replacing { get; }
+    private readonly Action<ArtifactSignInWindow, ArtifactAPI.Identity?> _done;
     private Window? _window;
     private WebView2? _web;
     private readonly List<Window> _popups = [];
     private bool _finished, _checking, _askAgain;
 
-    public ArtifactSignInWindow(Guid account, Action<ArtifactAPI.Identity> done, Action cancelled)
+    public ArtifactSignInWindow(Guid? replacing, Action<ArtifactSignInWindow, ArtifactAPI.Identity?> done)
     {
-        Account = account;
+        Replacing = replacing;
         _done = done;
-        _cancelled = cancelled;
     }
 
     public async void Show()
@@ -50,13 +50,13 @@ public sealed class ArtifactSignInWindow
         {
             if (_window != window) return;
             Release();
-            if (!_finished) _cancelled();
+            if (!_finished) _done(this, null);
         };
         _window = window;
         _web = web;
         window.Activate();
 
-        try { await web.EnsureCoreWebView2Async(await ClaudeWebSession.EnvironmentFor(Account)); }
+        try { await web.EnsureCoreWebView2Async(await ClaudeWebSession.EnvironmentFor(Store)); }
         catch (Exception e)
         {
             Diagnostics.Note("artifacts.signin failed", new Dictionary<string, object?> { ["error"] = e.Message });
@@ -88,7 +88,7 @@ public sealed class ArtifactSignInWindow
             _popups.Add(popup);
             popup.Closed += (_, _) => _popups.Remove(popup);
             popup.Activate();
-            await popupWeb.EnsureCoreWebView2Async(await ClaudeWebSession.EnvironmentFor(Account));
+            await popupWeb.EnsureCoreWebView2Async(await ClaudeWebSession.EnvironmentFor(Store));
             popupWeb.CoreWebView2.WindowCloseRequested += (_, _) =>
             {
                 popup.Close();
@@ -107,7 +107,7 @@ public sealed class ArtifactSignInWindow
         var window = _window;
         Release();
         window?.Close();
-        if (window is not null && !_finished) _cancelled();
+        if (window is not null && !_finished) _done(this, null);
     }
 
     /// Every page this window made goes at once, since the folder they write
@@ -155,7 +155,7 @@ public sealed class ArtifactSignInWindow
             // The pages go first; handed on before, a folder removed because of
             // this sign-in was still in use and stayed.
             Close();
-            _done(identity);
+            _done(this, identity);
         }
         catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { }
         finally

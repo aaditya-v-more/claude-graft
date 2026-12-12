@@ -117,9 +117,13 @@ enum SidebarSync {
     static func withLaunchLock<T>(_ work: () throws -> T) rethrows -> T {
         processLock.lock()
         defer { processLock.unlock() }
+        return try withLaunchFileLock(waiting: true, work)
+    }
+
+    private static func withLaunchFileLock<T>(waiting: Bool, _ work: () throws -> T) rethrows -> T {
         try? Graft.fm.createDirectory(at: root, withIntermediateDirectories: true)
         let fd = Darwin.open(root.appending(path: "sidebar-launch.lock").path, O_CREAT | O_RDWR, 0o600)
-        storageBlocked = fd < 0 || flock(fd, LOCK_EX) != 0
+        storageBlocked = fd < 0 || flock(fd, waiting ? LOCK_EX : LOCK_EX | LOCK_NB) != 0
         defer {
             storageBlocked = false
             if fd >= 0 { _ = flock(fd, LOCK_UN); Darwin.close(fd) }
@@ -128,7 +132,10 @@ enum SidebarSync {
     }
 
     static func withRequiredLaunchLock<T>(_ work: () throws -> T) throws -> T {
-        try withLaunchLock {
+        // A deletion runs on the main thread and already holds the state lock.
+        guard processLock.try() else { throw Graft.StateLockError.unavailable }
+        defer { processLock.unlock() }
+        return try withLaunchFileLock(waiting: false) {
             guard !storageBlocked else { throw Graft.StateLockError.unavailable }
             return try work()
         }

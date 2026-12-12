@@ -33,14 +33,13 @@ if (args.Length == 1 && args[0] == "--stop-sharing")
     return 0;
 }
 
-if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0]))
+var folder = Shortcut.LinkFolder(args, WindowsCommandLine.Original);
+if (string.IsNullOrWhiteSpace(folder))
 {
     Diagnostics.Note("launcher.noArgs", null);
     return 1;
 }
 
-// Older shortcuts left a multi-word folder unquoted. Its first word may be another login.
-var folder = string.Join(' ', args).Trim();
 Diagnostics.Note("launcher.run", new Dictionary<string, object?> { ["folder"] = folder });
 try
 {

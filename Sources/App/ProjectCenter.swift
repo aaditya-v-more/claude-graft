@@ -20,9 +20,7 @@ final class ProjectCenter: ObservableObject {
     }
 
     let accounts: ArtifactCenter
-    @Published private(set) var projects: [ClaudeProject] = [] {
-        didSet { keepAvailableFilters() }
-    }
+    @Published private(set) var projects: [ClaudeProject] = []
     @Published private(set) var projectStates: [UUID: State] = [:]
 
     /// Everything the last search found, before the filters.
@@ -67,7 +65,7 @@ final class ProjectCenter: ObservableObject {
         // `@Published` hands over the new list before the property holds it,
         // so the list is taken from what is handed over.
         watching.append(accounts.$accounts.dropFirst().sink { [weak self] list in
-            self?.accountsChanged(to: Set(list.map(\.id)))
+            self?.accountsChanged(to: list)
         })
         watching.append(accounts.$lastSignIn.compactMap { $0 }.sink { [weak self] signIn in
             self?.signedIn(signIn.account, moved: signIn.moved)
@@ -90,10 +88,10 @@ final class ProjectCenter: ObservableObject {
     var loadingProjects: Bool { projectStates.values.contains(.loading) }
     var searching: Bool { searchStates.values.contains(.loading) }
 
-    /// The accounts claude.ai would not answer for, by name, for the one line
-    /// under a list.
+    /// The shared sign-in error and the accounts claude.ai would not answer for.
     func trouble(in states: [UUID: State]) -> [String] {
-        accounts.accounts.compactMap { account in
+        let problems = [accounts.signInProblem].compactMap { $0 }
+        return problems + accounts.accounts.compactMap { account in
             switch states[account.id] {
             case .signedOut: return L10n.format("Sign in to %@ again", accounts.name(of: account.id))
             case .failed: return L10n.format("%@ didn't answer", accounts.name(of: account.id))
@@ -110,14 +108,28 @@ final class ProjectCenter: ObservableObject {
     // MARK: - Accounts
 
     /// An account signed out anywhere leaves every list here with it.
-    private func accountsChanged(to ids: Set<UUID>) {
+    private func accountsChanged(to list: [ArtifactAccount]) {
+        let ids = Set(list.map(\.id))
+        var selected = filters.account
+        // Keep the project choice until the same account and organization answer again.
+        for account in list where accounts.account(account.id) == nil {
+            guard let previous = account.previousStore(in: accounts.accounts) else { continue }
+            projectLists[account.id] = projectLists[previous]?.map { project in
+                var updated = project
+                updated.account = account.id
+                return updated
+            }
+            if selected == previous { selected = account.id }
+        }
         projectLists = projectLists.filter { ids.contains($0.key) }
         projectStates = projectStates.filter { ids.contains($0.key) }
         searchStates = searchStates.filter { ids.contains($0.key) }
         codeLists = codeLists.filter { ids.contains($0.key) }
-        projects = projects.filter { ids.contains($0.account) }
+        projects = ClaudeAPI.merge(list.compactMap { projectLists[$0.id] })
         results = results.filter { ids.contains($0.account) }
-        if let account = filters.account, !ids.contains(account) { filters.account = nil }
+        if let account = selected, !ids.contains(account) { selected = nil }
+        if filters.account != selected { filters.account = selected }
+        keepAvailableFilters()
     }
 
     /// An account signed in from any pane is asked for here as well, once,
@@ -128,6 +140,7 @@ final class ProjectCenter: ObservableObject {
         if moved {
             projectLists[id] = nil
             projects = projects.filter { $0.account != id }
+            keepAvailableFilters()
             results = results.filter { $0.account != id }
         }
         codeLists[id] = nil
@@ -200,6 +213,7 @@ final class ProjectCenter: ObservableObject {
         let signedIn = Set(accounts.accounts.map(\.id))
         projectLists = projectLists.filter { signedIn.contains($0.key) }
         projects = ClaudeAPI.merge(accounts.accounts.compactMap { projectLists[$0.id] })
+        keepAvailableFilters()
     }
 
     // MARK: - Search

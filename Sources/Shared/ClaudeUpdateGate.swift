@@ -36,8 +36,9 @@ enum ClaudeUpdateGate {
         let descriptor = open(file.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw Failure.unavailable }
         guard flock(descriptor, mode | LOCK_NB) == 0 else {
+            let failure = errno
             close(descriptor)
-            throw Failure.busy
+            throw failure == EWOULDBLOCK || failure == EINTR ? Failure.busy : Failure.unavailable
         }
         return Lease(descriptor)
     }

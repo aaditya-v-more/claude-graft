@@ -116,12 +116,25 @@ public static class PoolAccounts
         return Store(accounts, index, account, borrower);
     }
 
-    public static bool Renew(string id, PoolAccount account)
+    public static bool Renew(string id, PoolAccount account) => Renew(id, account, out _);
+
+    public static bool Renew(string id, PoolAccount account, [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? problem)
     {
         var accounts = Read();
         var index = accounts.FindIndex(a => a.Id == id);
-        if (index < 0 || !accounts[index].AcceptsRenewal(account.AccountUuid, account.OrganizationUuid)) return false;
-        Store(accounts, index, account with { Added = accounts[index].Added });
+        if (index < 0 || !accounts[index].AcceptsRenewal(account.AccountUuid, account.OrganizationUuid))
+        {
+            problem = L10n.Text("Choose the same account and organization to sign in again.");
+            return false;
+        }
+        if (accounts.Any(a => a.Id != id && string.Equals(a.AccountUuid, account.AccountUuid, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.OrganizationUuid, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase)))
+        {
+            problem = L10n.Text("This account is already listed for that organization. Sign in again from its other row.");
+            return false;
+        }
+        Store(accounts, index, account);
+        problem = null;
         return true;
     }
 

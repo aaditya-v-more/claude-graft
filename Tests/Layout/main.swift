@@ -90,6 +90,44 @@ func descendants(_ view: NSView) -> [NSView] {
 }
 func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
 
+do {
+    Graft.applicationSupportOverride = temporary.appending(path: "update-policy")
+    defer { Graft.applicationSupportOverride = temporary }
+    var kept = Shortcut(name: "Protected")
+    kept.installedName = kept.name
+    let duplicate = Shortcut(name: "Repeated")
+    check(Graft.writePrivateJSON([duplicate, duplicate, kept], to: Graft.shortcutsFile),
+          "the shortcut list includes an unrelated protected profile beside two repeated IDs")
+    let damaged = ShortcutStore()
+    try ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile, kept.profileDir])
+    let before = try Data(contentsOf: ManualUpdates.stateFile)
+    let library = try ManualUpdates.library(for: kept.profileDir)
+    let mainLibrary = try ManualUpdates.library(for: Graft.mainProfile)
+    let mainID = try ManualUpdates.readState().changes.values.first { $0.folder == mainLibrary.deletingLastPathComponent().lastPathComponent }!.configID
+    let mainConfig = mainLibrary.appending(path: mainID + ".json")
+    try Data("{}".utf8).write(to: mainConfig)
+    let policy = ManualUpdateSettings()
+    func loadPolicy(_ store: ShortcutStore) {
+        policy.start(watching: store)
+        let deadline = Date().addingTimeInterval(5)
+        while policy.changing && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    loadPolicy(damaged)
+    check(!policy.changing && policy.enabled && !policy.canChange
+            && damaged.loadProblem != nil && policy.problem == damaged.loadProblem
+            && (try? Data(contentsOf: ManualUpdates.stateFile)) == before
+            && Graft.exists(library.appending(path: "_meta.json")),
+          "an unreadable list explains the disabled switch and keeps update protection on every profile")
+    let repairedPolicy = try JSONSerialization.jsonObject(with: Data(contentsOf: mainConfig)) as? [String: Bool]
+    check(repairedPolicy?["disableAutoUpdates"] == true,
+          "the main profile still receives its missing update protection with a damaged list")
+    check(Graft.writePrivateJSON([duplicate, kept], to: Graft.shortcutsFile), "the repeated ID is removed")
+    let repaired = ShortcutStore()
+    loadPolicy(repaired)
+    check(policy.enabled && policy.canChange && policy.problem == nil && Graft.exists(library.appending(path: "_meta.json")),
+          "after repair the protected profile remains and the switch works again")
+}
+
 /// Each identified element's name as a reader in another process gets it:
 /// its description, or its title when it has none. The run loop keeps turning
 /// while the reader works, because every question it asks is answered here, on
@@ -1578,6 +1616,9 @@ MainActor.assumeIsolated {
           <ol><li>first</li><li>second</li></ol></li></ul>
         <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td><td hidden>hidden cell</td></tr>
           <tr class="gone"><td>hidden row</td></tr><tfoot hidden><tr><td>hidden footer</td></tr></tfoot></table>
+        <table><tr><th>Name</th><th>Cost</th><th>Quantity</th></tr>
+          <tr><td>Ana</td><td style="visibility:hidden">hidden cost</td><td>8</td></tr>
+          <tr><td>Bo</td><td class="gone">hidden cell</td><td>5</td><td>9</td></tr></table>
         <ul><li>Visible<ul hidden><li>hidden list</li></ul></li></ul>
         <pre>let x = 1<span hidden>hidden pre</span></pre>
         <p><code>visible<span hidden>hidden code</span></code></p>
@@ -1628,6 +1669,7 @@ MainActor.assumeIsolated {
         "Ship **roles**, *exports* and `a_b`. See [the notes](https://example.com/x).",
         "- [x] done\n- [ ] next\n  1. first\n  2. second",
         "| Name | Role |\n| --- | --- |\n| Ana | Editor |",
+        "| Name | Cost | Quantity |\n| --- | --- | --- |\n| Ana |  | 8 |\n| Bo | 5 | 9 |",
         "```\nlet x = 1\n```",
         "Drawn by script",
     ]

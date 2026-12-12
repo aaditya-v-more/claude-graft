@@ -41,17 +41,34 @@ public static partial class Graft
         Directory.CreateDirectory(folder);
     }
 
-    /// The stashed copy of an organization folder, whichever way it was put away
-    /// — the sibling a cross-account graft leaves, or the same records one level
-    /// down inside a whole store two same-account profiles stash. Null rather
-    /// than a guess when neither is there.
-    private static string? StashedCounterpart(string folder, string store)
+    // Switching accounts can leave a stash beside the organization and another above the store.
+    private static IEnumerable<string> StashLocations(string folder, string store)
     {
-        var sibling = StashPath(folder);
-        if (Fs.IsDirectory(sibling)) return sibling;
+        yield return StashPath(folder);
         var account = Path.GetFileName(Path.GetDirectoryName(folder)!);
-        var inside = Path.Combine(StashPath(store), account, Path.GetFileName(folder));
-        return Fs.IsDirectory(inside) ? inside : null;
+        yield return Path.Combine(StashPath(store), account, Path.GetFileName(folder));
+    }
+
+    private static string? StashedCounterpart(string folder, string store) =>
+        StashLocations(folder, store).FirstOrDefault(Fs.IsDirectory);
+
+    private static bool RememberOwnChats(string folder)
+    {
+        var stash = StashPath(folder);
+        if (Junction.IsLink(stash) || !Junction.ResolvesInside(stash, ProfileOfChatFolder(folder))) return false;
+        try
+        {
+            var owned = MirroredNames(stash);
+            foreach (var name in MirroredNames(folder))
+            {
+                if (owned.Contains(name)) continue;
+                var path = Path.Combine(folder, name);
+                if (Fs.IsReparsePoint(path)) return false;
+                File.Copy(path, Path.Combine(stash, name));
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// Take the borrowed copies back out of a folder about to be stashed a
@@ -187,26 +204,28 @@ public static partial class Graft
             return Path.Combine(ownAccountPath, CounterpartDirectory(ownAccountPath, org) ?? org);
         }).ToList();
         var theirs = orgs.Select(org => Path.Combine(theirAccount, org)).ToList();
-        // A lender signing into the borrower's account can move the source of an existing pair.
-        var paired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in MirrorPairsBorrowedBy(dst))
-        {
-            if (PairFolders(key) is not (string folder, string old)) continue;
-            var i = mine.FindIndex(path => Fs.SamePath(path, folder));
-            if (i < 0) continue;
-            paired.Add(mine[i]);
-            if (!Fs.SamePath(old, theirs[i])) Repair(mine[i], old);
-        }
-        ForgetStalePairs(dst, mine.Zip(theirs).Select(p => (p.First, p.Second)).ToList());
+        if (!PreparePairs(dst, mine.Zip(theirs, PairKey), out var paired)) return;
 
-        // Only the first pass over the whole store can put every organization away together.
         for (var i = 0; i < mine.Count; i++)
-            if (!paired.Contains(mine[i])) DropBorrowedCopies(mine[i], theirs[i], dst);
-        OpenForMirror(dst, firstPass: paired.Count == 0);
+        {
+            if (paired.Contains(mine[i])) continue;
+            DropBorrowedCopies(mine[i], theirs[i], dst);
+            // Keep chats written during the gap without fetching previously deleted ones out of the stash.
+            if (paired.Count > 0 && Directory.Exists(mine[i]) && !Junction.IsLink(mine[i])
+                && Junction.ResolvesInside(mine[i], Path.GetDirectoryName(dst)!)
+                && Directory.Exists(StashPath(mine[i])))
+            {
+                if (!RememberOwnChats(mine[i])) return;
+                paired.Add(mine[i]);
+            }
+        }
+        // A linked organization needs its sibling stash to stay beside it during conversion.
+        var stashWholeStore = paired.Count == 0 && !mine.Any(Junction.IsLink);
+        OpenForMirror(dst, firstPass: stashWholeStore);
         for (var i = 0; i < mine.Count; i++)
         {
             var newOrg = !paired.Contains(mine[i]);
-            OpenForMirror(mine[i], firstPass: newOrg && paired.Count != 0);
+            OpenForMirror(mine[i], firstPass: newOrg && !stashWholeStore);
             if (newOrg) SeedOwnChats(mine[i], dst);
             MirrorChatFolders(mine[i], theirs[i]);
         }
@@ -241,16 +260,8 @@ public static partial class Graft
         var mine = Path.Combine(dst, ownAccountDir, ownOrg);
         var theirs = Path.Combine(src, sourceAccountDir, sourceOrg);
         Directory.CreateDirectory(Path.GetDirectoryName(mine)!);
-        // Asked before anything is dropped. The lender signing into another
-        // account, or working in another organization, moves the source half;
-        // a folder borrowing yesterday is not new today because of that, and
-        // read as a first pass it stashed the old source's chats as its own.
-        var newKey = PairKey(mine, theirs);
-        var borrowing = MirrorPairsBorrowedBy(mine);
-        var firstPass = borrowing.Count == 0;
-        foreach (var key in borrowing.Where(k => k != newKey))
-            if (PairFolders(key) is (_, string old)) Repair(mine, old);
-        ForgetStalePairs(dst, new List<(string, string)> { (mine, theirs) });
+        if (!PreparePairs(dst, [PairKey(mine, theirs)], out var paired)) return;
+        var firstPass = !paired.Contains(mine);
         if (firstPass) DropBorrowedCopies(mine, theirs, dst);
         OpenForMirror(mine, firstPass);
         if (firstPass) SeedOwnChats(mine, dst);

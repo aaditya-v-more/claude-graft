@@ -224,8 +224,10 @@ final class AutoSessions: ObservableObject {
 
     // MARK: - Sending
 
+    private var listsReady: Bool { store?.loadProblem == nil && pool?.loadProblem == nil }
+
     func dueTarget(for key: String, now: Date) -> SessionStarter.Target? {
-        guard isOn(key), let target = target(of: key) else {
+        guard listsReady, isOn(key), let target = target(of: key) else {
             unknownSince[key] = nil
             return nil
         }
@@ -239,7 +241,7 @@ final class AutoSessions: ObservableObject {
 
     /// Run by this object's timer, and at the moment a switch is turned on.
     private func consider(now: Date = Date()) {
-        guard !sending, !accounts.isEmpty, let store, let usage, let pool,
+        guard !sending, !accounts.isEmpty, listsReady, let store, let usage, let pool,
               !usage.entries.isEmpty else { return }
         forget(besides: Set(pool.claudes + pool.accounts.map(\.id)))
 

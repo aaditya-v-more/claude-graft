@@ -493,7 +493,8 @@ struct TokenAttribution {
     }
 
     static func name(account: String, organization: String, among allowances: Set<String>) -> String {
-        let scoped = account + "/" + organization
+        let account = account.lowercased()
+        let scoped = account + "/" + organization.lowercased()
         return allowances.contains(scoped) ? scoped : account
     }
 

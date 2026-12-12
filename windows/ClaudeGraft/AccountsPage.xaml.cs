@@ -205,12 +205,7 @@ public sealed partial class AccountsPage : Page
         {
             if (PoolAccount.IsAccount(key)) PoolAccounts.SetKeepWarm(key, enabled);
             else if (key == UsageSharing.MainKey) { App.Settings.KeepMainWarm = enabled; App.Settings.Save(); }
-            else if (App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key) is { } shortcut)
-            {
-                var edited = shortcut.Copy();
-                edited.KeepWarm = enabled;
-                App.Store.Update(edited);
-            }
+            else if (Guid.TryParse(key, out var id)) App.Store.SetKeepWarm(id, enabled);
         }
         var current = App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key);
         // Kept across redraws: a new switch that starts on plays its slide from off.
@@ -468,19 +463,19 @@ public sealed partial class AccountsPage : Page
             };
             PoolAccount? account;
             try { account = await Dialogs.SignIn(waiting, XamlRoot, renewing: expected); }
-            catch (AccountSignIn.Failure f) { await Warn(L10n.Text("The account was not added"), f.Message); return; }
+            catch (AccountSignIn.Failure f) { await Warn(L10n.Text("The login was not renewed"), f.Message); return; }
             if (account is null) return;
             try
             {
-                if (!PoolAccounts.Renew(expected.Id, account))
+                if (!PoolAccounts.Renew(expected.Id, account, out var problem))
                 {
-                    await Warn(L10n.Text("The account was not added"), L10n.Text("Choose the same account and organization to sign in again."));
+                    await Warn(L10n.Text("The login was not renewed"), problem);
                     return;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
-                await Warn(L10n.Text("The account was not added"), ex.Message);
+                await Warn(L10n.Text("The login was not renewed"), ex.Message);
                 return;
             }
             App.Instance.SyncSharingSoon();

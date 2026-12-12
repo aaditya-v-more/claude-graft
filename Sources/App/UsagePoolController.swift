@@ -88,6 +88,13 @@ struct Allowance: Equatable {
         return login.organization == organization
     }
 
+    static var renewalMismatch: String {
+        L10n.text("""
+            That is a different account from the one being signed in again. \
+            Switch accounts in the browser, then try again.
+            """)
+    }
+
     /// What each goes by wherever accounts are counted: the login alone,
     /// until two organizations are seen under it.
     static func names(_ known: [String: Allowance]) -> [String: String] {
@@ -408,6 +415,7 @@ final class UsagePoolController: ObservableObject {
             return
         }
         accounts = saved
+        nameAllowances()
         if settings == nil { readProblem = Graft.unreadableList(UsagePool.settingsFile) }
     }
 
@@ -427,11 +435,11 @@ final class UsagePoolController: ObservableObject {
 
     func start(store: ShortcutStore, usage: UsageMonitor) {
         attach(store: store, usage: usage)
-        guard loadProblem == nil else { return }
         schedule()
+        sync()
+        guard loadProblem == nil else { return }
         watchClaudes()
         watchSleep()
-        sync()
         let peek = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             self?.followStores()
             self?.peek()
@@ -450,7 +458,7 @@ final class UsagePoolController: ObservableObject {
     /// this asks the relay what it carried and reads again only the records
     /// whose files changed.
     private func peek() {
-        guard status != nil, sharing.lenders.values.contains(where: { !$0.isEmpty }) else { return }
+        guard loadProblem == nil, status != nil, sharing.lenders.values.contains(where: { !$0.isEmpty }) else { return }
         // A write that lands while records are being read may be the one that
         // matters, so it is read once the current look is done rather than
         // waiting out the next tick.
@@ -558,6 +566,15 @@ final class UsagePoolController: ObservableObject {
     /// Long enough to get to the Claude and start typing, short enough that a
     /// choice forgotten about does not catch a conversation begun much later.
     static let nextWindow: TimeInterval = 10 * 60
+    private var choicesNeedSaving = false
+    private var unsavedTaken: [PoolNext] = []
+
+    // The relay forgets a choice once its ID disappears. A restart can still
+    // read the old choice until its assignment reaches disk.
+    var choicesForRelay: [PoolNext]? {
+        guard !unsavedTaken.isEmpty else { return sharing.next }
+        return (sharing.next ?? []) + unsavedTaken
+    }
 
     /// What the dropdown offers for the next conversation in a Claude.
     struct NextConversation: Equatable {
@@ -656,11 +673,33 @@ final class UsagePoolController: ObservableObject {
     /// `sent` is when the configuration the relay just answered was made; a
     /// look at the status alone delivers none.
     private func settleNext(over sent: Date? = nil) -> Bool {
-        guard sharing.next != nil else { return false }
-        var next = Self.settled(sharing, taken: status?.taken ?? [:])
+        settleNext(taken: status?.taken ?? [:], over: sent)
+    }
+
+    func settleNext(taken: [String: String], over sent: Date?) -> Bool {
+        guard sharing.next != nil || choicesNeedSaving else { return false }
+        var next = Self.settled(sharing, taken: taken)
         if let sent { next.next = Self.unspent(next.next, over: sent) }
-        guard next != sharing else { return false }
-        return persist(next)
+        let changed = next != sharing
+        if changed {
+            let consumed = sharing.next?.filter { taken[$0.id] != nil }
+            unsavedTaken += Self.ended(consumed, at: .distantPast) ?? []
+            sharing = next
+        }
+        if changed || choicesNeedSaving { saveChoices() }
+        return changed
+    }
+
+    // Sleep and a relay taking a choice cannot be undone by a failed write.
+    private func saveChoices() {
+        if !write(sharing, to: UsagePool.settingsFile) { choicesNeedSaving = true }
+    }
+
+    func expireNextForSleep(at now: Date) {
+        guard let ended = Self.ended(sharing.next, at: now), ended != sharing.next else { return }
+        sharing.next = ended
+        saveChoices()
+        sync()
     }
 
     /// Sleep ends a choice for the next conversation: it was made for the
@@ -670,16 +709,13 @@ final class UsagePoolController: ObservableObject {
         let center = NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
                                             queue: .main) { [weak self] _ in
-            guard let self, let ended = UsagePoolController.ended(self.sharing.next, at: Date()),
-                  ended != self.sharing.next else { return }
-            var next = self.sharing
-            next.next = ended
-            if self.persist(next) { self.sync() }
+            self?.expireNextForSleep(at: Date())
         })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
                                             queue: .main) { [weak self] _ in
-            guard self?.sharing.next != nil else { return }
-            self?.sync()
+            guard let self, self.sharing.next != nil || self.choicesNeedSaving else { return }
+            if self.choicesNeedSaving { self.saveChoices() }
+            self.sync()
         })
     }
 
@@ -723,9 +759,16 @@ final class UsagePoolController: ObservableObject {
 
     /// A new login in the old one's place: its name, its colour and the
     /// Claudes drawing on it stay as they were.
-    func renew(_ id: String, with account: PoolAccount) {
+    @discardableResult
+    func renew(_ id: String, with account: PoolAccount) -> String? {
+        if let loadProblem { return loadProblem }
         guard let index = accounts.firstIndex(where: { $0.id == id }),
-              accounts[index].allowance?.acceptsRenewal(account.allowance) == true else { return }
+              let login = account.allowance, accounts[index].allowance?.acceptsRenewal(login) == true
+        else { return Allowance.renewalMismatch }
+        // Learning an organization must not create a second row with independent borrowers.
+        if accounts.contains(where: { $0.id != id && $0.allowance == login }) {
+            return L10n.text("This account is already listed for that organization. Sign in again from its other row.")
+        }
         var stored = account
         stored.id = id
         stored.iconPreset = accounts[index].iconPreset
@@ -733,9 +776,10 @@ final class UsagePoolController: ObservableObject {
         stored.added = accounts[index].added
         var updated = accounts
         updated[index] = stored
-        guard saveAccounts(updated) else { return }
+        guard saveAccounts(updated) else { return saveProblem }
         sync()
         askUsage(of: id)
+        return nil
     }
 
     /// An empty name, or its own address, goes back to the address.
@@ -1127,6 +1171,10 @@ final class UsagePoolController: ObservableObject {
             saveProblem = L10n.format("Graft could not save %@. Check the folder and try again.", url.lastPathComponent)
             return false
         }
+        if url == UsagePool.settingsFile {
+            choicesNeedSaving = false
+            unsavedTaken.removeAll()
+        }
         if saveProblem != nil { saveProblem = nil }
         return true
     }
@@ -1438,6 +1486,7 @@ final class UsagePoolController: ObservableObject {
     }
 
     func restartRelay() {
+        guard loadProblem == nil else { return }
         queue.async {
             _ = try? PoolSocket.send(PoolCommand(quit: true))
             self.lastSpawn = .distantPast
@@ -1458,14 +1507,23 @@ final class UsagePoolController: ObservableObject {
     /// only the shortcut list and the usage figures, which belong to the main
     /// thread, are read here.
     func sync() {
-        // Pruning needs all three lists, including the shortcuts, to be complete.
-        guard loadProblem == nil, let store, let usage else { return }
-        prune(against: store)
+        guard let store, let usage else { return }
         if syncing {
             syncAgain = true
             return
         }
         syncing = true
+        // Pruning needs all three lists, and a failed rollback can leave one unreadable.
+        if loadProblem == nil { prune(against: store) }
+        guard loadProblem == nil else {
+            queue.async {
+                if let command = Self.readOnlyRelayCommand(commandLineHeld: self.commandLineHeld) {
+                    _ = self.deliver(command, wanted: true)
+                }
+                DispatchQueue.main.async { self.finishSync() }
+            }
+            return
+        }
         let sharing = self.sharing
         let accounts = self.accounts
 
@@ -1510,7 +1568,9 @@ final class UsagePoolController: ObservableObject {
         let assignments = sharing.assignments.mapValues(\.to)
         let holders = sharing.holders?.mapValues(\.to)
         let first = sharing.first
-        let waiting = sharing.next
+        // A choice may expire during sleep while this snapshot waits on the queue.
+        let sent = Date()
+        let waiting = choicesForRelay
         let wantsCommandLine = inputs.contains { $0.key == Self.commandLineKey }
         let wantsPi = inputs.contains { $0.key == Self.piKey }
         let readsPi = wantsPi || piAsked
@@ -1575,8 +1635,8 @@ final class UsagePoolController: ObservableObject {
             let wanted = !members.isEmpty || !journal.profiles.isEmpty || commandLineHeld
                 || CommandLineEnvironment.stillPointing()
             let paused = keyShut && !members.isEmpty
-            let sent = Date()
-            var (status, problem) = self.deliver(configuration, wanted: wanted, complete: !keyShut)
+            let command = PoolCommand(configure: keyShut ? nil : configuration)
+            var (status, problem) = self.deliver(command, wanted: wanted)
             // Shut, the relay is only asked how it is, and told nothing.
             var configured = status != nil && !keyShut
             let commandLineState = Self.settleCommandLine(wanted: wantsCommandLine, relayReady: status != nil,
@@ -1603,7 +1663,7 @@ final class UsagePoolController: ObservableObject {
                 }
                 // A relay that was not needed until the lines went in.
                 if status == nil, states.values.contains(where: \.holdsLines) {
-                    (status, problem) = self.deliver(configuration, wanted: true, complete: true)
+                    (status, problem) = self.deliver(command, wanted: true)
                     configured = status != nil
                 }
             } else if wanted, key == nil {
@@ -1632,14 +1692,18 @@ final class UsagePoolController: ObservableObject {
                 if self.focused != records.focused { self.focused = records.focused }
                 self.awaitTranscripts(records.awaiting)
                 if self.settleNext(over: delivered) { self.syncAgain = true }
-                self.syncing = false
-                if self.syncAgain {
-                    self.syncAgain = false
-                    self.sync()
-                }
-                self.peekAgainIfAsked()
+                self.finishSync()
             }
         }
+    }
+
+    private func finishSync() {
+        syncing = false
+        if syncAgain {
+            syncAgain = false
+            sync()
+        }
+        peekAgainIfAsked()
     }
 
     typealias Login = (state: Lending, identify: [String], token: String?, organization: String?)
@@ -1757,9 +1821,12 @@ final class UsagePoolController: ObservableObject {
         return relayReady ? .on : .waiting
     }
 
+    var canReinstallPiAddOn: Bool { loadProblem == nil && !lenders(of: Self.piKey).isEmpty }
+
     /// For a copy something else has spoiled: the pass that follows puts back
     /// the one that goes with the relay running.
     func reinstallPiAddOn() {
+        guard canReinstallPiAddOn else { return }
         queue.async {
             Diagnostics.note("pi add-on reinstalled", ["removed": PiHarness.removeAddOn()])
             DispatchQueue.main.async { self.sync() }
@@ -2185,15 +2252,19 @@ final class UsagePoolController: ObservableObject {
         }
     }
 
-    /// On `queue`. `complete` is false while the key cannot be read, when
-    /// every login in `configuration` reads as missing: such a configuration
-    /// is never sent, since a relay told it forgets every login it was
-    /// lending, and the relay that is there is left with what it has. With no
-    /// relay at all one is still started, because a Claude pointed at a relay
-    /// that is not there has no Claude Code; it passes everything through as
-    /// it came until a pass can tell it more.
-    private func deliver(_ configuration: PoolConfiguration, wanted: Bool,
-                         complete: Bool) -> (PoolStatus?, String?) {
+    // A damaged list cannot tell us who still needs the relay. Keep existing
+    // proxies working without clearing a command-line record or changing a running relay.
+    static func readOnlyRelayCommand(commandLineHeld: Bool) -> PoolCommand? {
+        guard !PoolEnvironment.readJournal().profiles.isEmpty
+                || (CommandLineEnvironment.read()?.holding ?? commandLineHeld)
+                || CommandLineEnvironment.takenOut().map({ PoolPeer.claudeCodeStarted(before: $0) }) == true
+        else { return nil }
+        return PoolCommand()
+    }
+
+    // Without a complete configuration a live relay keeps its logins and a
+    // missing one starts in pass-through mode until it can be configured.
+    private func deliver(_ command: PoolCommand, wanted: Bool) -> (PoolStatus?, String?) {
         guard wanted else {
             // Nobody left to serve and no Claude still pointed at it. A relay
             // still running is asked to step aside; one that is not is left
@@ -2211,9 +2282,8 @@ final class UsagePoolController: ObservableObject {
         guard let executable = Self.relayExecutable, let expected = Self.bundledDigest else {
             return (nil, L10n.text("This copy of Claude Graft has no relay in it."))
         }
-        let command = complete ? PoolCommand(configure: configuration) : PoolCommand()
         let (status, reply) = Self.ask(command)
-        switch Self.relayStep(reply, bundled: expected, canConfigure: complete) {
+        switch Self.relayStep(reply, bundled: expected, canConfigure: command.configure != nil) {
         case .keep:
             return (status, nil)
         case .replace:

@@ -24,7 +24,7 @@ public sealed class ProjectCenter
     private readonly Dictionary<Guid, int> _projectLoads = new();
     private int _nextProjectLoad;
     private HashSet<Guid> _known;
-    private (Guid, DateTimeOffset)? _lastSignIn;
+    private (Guid, DateTimeOffset, Guid?)? _lastSignIn;
     /// Whether the pane has asked yet: a sign-in made before it was ever shown
     /// waits for it, like every other account.
     private bool _asked;
@@ -39,17 +39,28 @@ public sealed class ProjectCenter
 
     public bool Loading => ProjectStates.Values.Contains(State.Loading);
 
-    /// The accounts claude.ai would not answer for, by name, for the line under
-    /// the list.
-    public List<string> Trouble() => Accounts.Accounts.Select(a => ProjectStates.GetValueOrDefault(a.Id) switch
+    public List<string> Trouble() => Trouble(ProjectStates);
+
+    /// The shared sign-in error and the accounts claude.ai would not answer for.
+    private List<string> Trouble(Dictionary<Guid, State> states) => Accounts.Accounts.Select(a => states.GetValueOrDefault(a.Id) switch
     {
         State.SignedOut => L10n.Format("Sign in to {0} again", Accounts.NameOf(a.Id)),
         State.Failed => L10n.Format("{0} didn't answer", Accounts.NameOf(a.Id)),
         _ => null,
-    }).OfType<string>().ToList();
+    }).Prepend(Accounts.SignInProblem).OfType<string>().ToList();
 
     private void AccountsChanged()
     {
+        var signIn = Accounts.LastSignIn;
+        if (signIn == _lastSignIn) signIn = null;
+        if (signIn is { } change)
+        {
+            _lastSignIn = change;
+            ProjectStates.Remove(change.Account);
+            _projectLoads.Remove(change.Account);
+            _codeLists.Remove(change.Account);
+            _filters = ClaudeAPI.RefreshProjectAccount(_lists, _filters, change.Account, change.Previous);
+        }
         var ids = Accounts.Accounts.Select(a => a.Id).ToHashSet();
         if (!ids.SetEquals(_known))
         {
@@ -62,19 +73,14 @@ public sealed class ProjectCenter
             foreach (var gone in _codeLists.Keys.Where(k => !ids.Contains(k)).ToList()) _codeLists.Remove(gone);
             Results = Results.Where(h => ids.Contains(h.Account)).ToList();
             if (Filters.Account is { } chosen && !ids.Contains(chosen)) Filters = Filters with { Account = null };
-            Merge();
+            if (signIn is null) Merge();
         }
         // A sign-in from either pane is asked for here too, since a person just
         // asked for that account.
-        if (Accounts.LastSignIn is { } signIn && signIn != _lastSignIn)
+        if (signIn is { } refreshed)
         {
-            _lastSignIn = signIn;
-            ProjectStates.Remove(signIn.Account);
-            _lists.Remove(signIn.Account);
-            _projectLoads.Remove(signIn.Account);
-            _codeLists.Remove(signIn.Account);
             Merge();
-            if (_asked) _ = Load(signIn.Account);
+            if (_asked) _ = Load(refreshed.Account);
             // A search on screen is run again so it covers the new account too.
             if (Searched is { } query) Search(query);
         }
@@ -168,12 +174,7 @@ public sealed class ProjectCenter
         return Results.Where(h => Filters.Admits(h, now)).ToList();
     }
 
-    public List<string> SearchTrouble() => Accounts.Accounts.Select(a => SearchStates.GetValueOrDefault(a.Id) switch
-    {
-        State.SignedOut => L10n.Format("Sign in to {0} again", Accounts.NameOf(a.Id)),
-        State.Failed => L10n.Format("{0} didn't answer", Accounts.NameOf(a.Id)),
-        _ => null,
-    }).OfType<string>().ToList();
+    public List<string> SearchTrouble() => Trouble(SearchStates);
 
     public string? ProjectName(string? id, Guid account) =>
         id is null ? null : Projects.FirstOrDefault(p => p.Id == id && p.Account == account)?.Name;

@@ -136,13 +136,16 @@ enum Installer {
         return names.filter(isBundleName)
     }
 
+    static func configuration(of bundle: URL) -> GraftConfig? {
+        guard bundle.pathExtension == "app", !Graft.isSymlink(bundle),
+              let data = try? Data(contentsOf: bundle.appending(path: "Contents/Resources/graft.json"))
+        else { return nil }
+        return try? JSONDecoder().decode(GraftConfig.self, from: data)
+    }
+
     /// The profile a bundle's `graft.json` opens, or nil without a readable one.
     static func describedProfile(of bundle: URL) -> URL? {
-        guard bundle.pathExtension == "app", !Graft.isSymlink(bundle),
-              let data = try? Data(contentsOf: bundle.appending(path: "Contents/Resources/graft.json")),
-              let config = try? JSONDecoder().decode(GraftConfig.self, from: data)
-        else { return nil }
-        return URL(fileURLWithPath: config.profileDir)
+        configuration(of: bundle).map { URL(fileURLWithPath: $0.profileDir) }
     }
 
     private static func describes(_ bundle: URL, _ profile: URL) -> Bool {
@@ -196,7 +199,8 @@ enum Installer {
     /// profile, and the new one is not described by anything yet.
     @discardableResult
     static func install(_ shortcut: Shortcut, sourceDir: URL?, replacing previous: Shortcut? = nil,
-                        among shortcuts: [Shortcut] = []) throws -> URL {
+                        among shortcuts: [Shortcut] = [],
+                        commit: (_ publish: () throws -> Void) throws -> Void = { try $0() }) throws -> URL {
         guard let launcher = Bundle.main.url(forResource: "graft-launch", withExtension: nil) else {
             throw InstallError.missingLauncher
         }
@@ -231,18 +235,25 @@ enum Installer {
                 folder: shortcut.folder)
         }
 
+        guard Graft.enterStateLock() else { throw Graft.StateLockError.unavailable }
+        defer { Graft.leaveStateLock() }
+        guard Graft.readableMirrorState() != nil else { throw Graft.StateLockError.unreadableMirrors }
+
         // Written under the name asked for, beside the app it replaces. That
         // app may be under an older name or one given it in Finder, and it is
         // removed only once its replacement is in place.
         let existing = previous.flatMap { installedBundle(for: $0, among: shortcuts) }
             ?? installedBundle(for: shortcut, among: shortcuts)
             ?? namedBundle(for: shortcut, among: shortcuts)
+        let existingID = try existing.map(identity)
         let bundle = bundleURL(for: shortcut, in: existing?.deletingLastPathComponent())
         // Something is already there and it is not a shortcut of ours. Checked
         // before anything is removed, so a refused rename leaves both intact.
-        if fm.fileExists(atPath: bundle.path), !isGraftBundle(bundle) {
+        let replacing = Graft.exists(bundle)
+        if replacing, !isGraftBundle(bundle) {
             throw InstallError.nameTaken(bundle.path)
         }
+        let original = replacing ? try identity(of: bundle) : nil
         // One of ours, but another shortcut's: the app it was created as,
         // whatever folder that opens. Written over, that shortcut lost its
         // app to this one. Not when the app is this shortcut's too: it was
@@ -270,16 +281,14 @@ enum Installer {
         guard config.validForShortcut else {
             throw InstallError.badFolder(L10n.text("Choose a profile and source directly inside Application Support, without symbolic links."))
         }
-        guard Graft.enterStateLock() else { throw Graft.StateLockError.unavailable }
-        defer { Graft.leaveStateLock() }
-        guard Graft.readableMirrorState() != nil else { throw Graft.StateLockError.unreadableMirrors }
         // Render and sign beside the destination before replacing anything.
         // A missing icon or failed conversion must leave a working shortcut,
         // including its old name and profile description, exactly as it was.
         let staging = bundle.deletingLastPathComponent()
             .appending(path: ".graft-install-\(UUID().uuidString).noindex")
         let replacement = staging.appending(path: bundle.lastPathComponent)
-        defer { try? fm.removeItem(at: staging) }
+        var keepBackup = false
+        defer { if !keepBackup { try? fm.removeItem(at: staging) } }
         let contents = replacement.appending(path: "Contents")
         let macos = contents.appending(path: "MacOS")
         let resources = contents.appending(path: "Resources")
@@ -302,19 +311,50 @@ enum Installer {
             guard sign(replacement),
                   Graft.runTool("/usr/bin/codesign", ["--verify", "--strict", replacement.path]) == 0
             else { throw InstallError.writeFailed(L10n.text("The shortcut could not be signed. Its existing app was kept.")) }
-            try ManualUpdates.synchronize([Graft.mainProfile, shortcut.profileDir])
-            try fm.createDirectory(at: shortcut.profileDir, withIntermediateDirectories: true)
-            if fm.fileExists(atPath: bundle.path) {
-                _ = try fm.replaceItemAt(bundle, withItemAt: replacement)
-            } else {
-                try fm.moveItem(at: replacement, to: bundle)
+            let staged = try identity(of: replacement)
+            let flags = UInt32(replacing ? RENAME_SWAP : RENAME_EXCL)
+            var published = false
+            var createdFolder = false
+            func publish() throws {
+                guard !published, config.validForShortcut else {
+                    throw InstallError.badFolder(L10n.text("Choose a profile and source directly inside Application Support, without symbolic links."))
+                }
+                if let original, !isGraftBundle(bundle) || (try? identity(of: bundle)) != original {
+                    throw InstallError.nameTaken(bundle.path)
+                }
+                if !Graft.exists(shortcut.profileDir) {
+                    try fm.createDirectory(at: shortcut.profileDir, withIntermediateDirectories: false)
+                    createdFolder = true
+                }
+                guard Graft.isDirectory(shortcut.profileDir), !Graft.isSymlink(shortcut.profileDir) else {
+                    throw CocoaError(.fileWriteInvalidFileName)
+                }
+                // A swap keeps the previous signed app in staging until the list is saved.
+                guard renamex_np(replacement.path, bundle.path, flags) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                published = true
+            }
+            do {
+                try ManualUpdates.whileInstalling(shortcut.profileDir) {
+                    try commit(publish)
+                    guard published else { throw CocoaError(.fileWriteUnknown) }
+                }
+            } catch {
+                if published, (try? identity(of: bundle)) != staged || renamex_np(bundle.path, replacement.path, flags) != 0 {
+                    keepBackup = replacing
+                    throw InstallError.writeFailed(L10n.format("Graft could not undo the shortcut update. Check %@ and %@ before opening it.", bundle.path, staging.path))
+                }
+                if createdFolder { _ = rmdir(shortcut.profileDir.path) }
+                throw error
             }
         } catch {
             throw InstallError.writeFailed(error.localizedDescription)
         }
 
         // A failed rename keeps its old app until the new one is usable.
-        if let existing, !Graft.samePath(existing, bundle), isGraftBundle(existing) {
+        if let existing, !Graft.samePath(existing, bundle), isGraftBundle(existing),
+           (try? identity(of: existing)) == existingID {
             try? fm.removeItem(at: existing)
         }
         touch(bundle)
@@ -329,6 +369,12 @@ enum Installer {
             Graft.apply(config)
         }
         return bundle
+    }
+
+    private static func identity(of bundle: URL) throws -> ino_t {
+        var info = stat()
+        guard lstat(bundle.path, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
+        return info.st_ino
     }
 
     /// Bring the launchers inside already-installed shortcuts up to date.

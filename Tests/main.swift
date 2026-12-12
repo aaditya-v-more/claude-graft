@@ -833,12 +833,87 @@ do {
     let blocked = store.delete(source.id, deletingProfile: true)
     try! fm.removeItem(at: launchLock)
     check(blocked != nil && Graft.isDirectory(profile) && store.shortcuts == saved && (try? Data(contentsOf: file)) == bytes,
-          "a failed launch lock rolls back the exact list before another profile can open")
+          "a failed launch lock leaves the shortcut list untouched")
+
+    func whileLocked(_ path: URL?, attempt: () -> Void) {
+        let held = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { done.signal() }
+            func hold() {
+                held.signal()
+                _ = release.wait(timeout: .now() + 4)
+            }
+            if let path {
+                let fd = Darwin.open(path.path, O_CREAT | O_RDWR, 0o600)
+                guard fd >= 0 else { return }
+                defer { Darwin.close(fd) }
+                guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return }
+                hold()
+            } else {
+                SidebarSync.withLaunchLock(hold)
+            }
+        }
+        guard held.wait(timeout: .now() + 2) == .success else {
+            release.signal()
+            check(false, "another writer could take the lock for a deletion check")
+            return
+        }
+        let start = Date()
+        attempt()
+        release.signal()
+        check(Date().timeIntervalSince(start) < 2 && done.wait(timeout: .now() + 2) == .success,
+              "an edit or removal on the main thread does not wait for the busy writer to finish")
+    }
+    let originalFile = try! fm.attributesOfItem(atPath: file.path)[.systemFileNumber] as! NSNumber
     let other = ShortcutStore()
-    other.shortcuts.append(Shortcut(name: "New holder", folder: source.folder, source: .own))
+    let adopted = saved + [Shortcut(name: "New holder", folder: source.folder, source: .own)]
+    whileLocked(Graft.graftFolder.appending(path: "shortcuts.lock")) {
+        other.shortcuts = adopted
+        check(other.shortcuts == saved && store.delete(source.id, deletingProfile: true) != nil,
+              "an ordinary edit and a deletion both respect another shortcut writer")
+    }
+    whileLocked(nil) {
+        check(store.delete(source.id, deletingProfile: true) != nil,
+              "a sidebar pass in this process also prevents a folder removal")
+    }
+    whileLocked(launchLock) {
+        check(store.delete(source.id, deletingProfile: true) != nil && Graft.isDirectory(profile)
+                && (try? fm.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber) == originalFile,
+              "a launcher in another process prevents removal before the list is replaced")
+        other.shortcuts = adopted
+        check(ShortcutStore().shortcuts == adopted, "another shortcut can safely adopt the folder during a launch")
+    }
+    store.shortcuts[0].name = "Stale edit"
+    check(store.shortcuts == saved && ShortcutStore().shortcuts == adopted,
+          "editing a stale list cannot overwrite a new holder of the folder")
     check(store.delete(source.id, deletingProfile: true) != nil && Graft.isDirectory(profile) && ShortcutStore().shortcuts.count == 3,
           "a stale confirmation cannot delete a folder another shortcut has since adopted")
-    other.shortcuts = saved
+    whileLocked(Graft.stateLockFile) {
+        other.shortcuts = saved
+        check(ShortcutStore().shortcuts == saved && store.delete(source.id, deletingProfile: true) != nil,
+              "a chat sweep allows edits but a folder removal waits for another attempt")
+    }
+    let interrupted = ShortcutStore { _ in
+        let concurrent = ShortcutStore()
+        let duringRemoval = concurrent.shortcuts
+        concurrent.shortcuts = adopted
+        check(duringRemoval.count == 1 && ShortcutStore().shortcuts == duringRemoval,
+              "the list stays locked until the folder removal finishes")
+        // Older versions can still replace the list without taking its lock.
+        try JSONEncoder().encode(adopted).write(to: file, options: .atomic)
+        throw Graft.ProfileError.running
+    }
+    let warning = interrupted.delete(source.id, deletingProfile: true)
+    let backups = try! fm.contentsOfDirectory(at: Graft.graftFolder, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.hasPrefix(".shortcuts-") }
+    check(warning != nil && interrupted.loadProblem == warning && Graft.isDirectory(profile)
+            && ShortcutStore().shortcuts == adopted,
+          "a refused removal never restores its old list over a newer edit")
+    check(backups.count == 1 && warning?.contains(backups[0].lastPathComponent) == true
+            && (try? Data(contentsOf: backups[0])) == bytes,
+          "the warning names the backup holding the exact list from before the removal")
+    for backup in backups { try? fm.removeItem(at: backup) }
+    ShortcutStore().shortcuts = saved
     check(store.delete(source.id, deletingProfile: true) == nil && !Graft.exists(profile)
             && ShortcutStore().shortcut(borrower.id)?.source == .own,
           "a successful retry removes the profile and saves the borrower's own chats together")
@@ -2580,6 +2655,55 @@ do {
           "switching off while another account is starting cancels the queued start")
     try? fm.removeItem(at: AutoSessions.file)
 
+    do {
+        let previous = Graft.applicationSupportOverride
+        defer { Graft.applicationSupportOverride = previous }
+        for damagedShortcuts in [true, false] {
+            Graft.applicationSupportOverride = root.appending(path: damagedShortcuts ? "duplicate-shortcuts" : "duplicate-accounts")
+            let another = Shortcut(name: "Another")
+            let kept = Shortcut(name: "Kept")
+            let lender = PoolAccount(id: "account:a", accountUuid: "a", email: nil, organizationName: nil,
+                                     scopes: [], expires: now, added: now, sealed: "fixture")
+            let saved = PoolAccount(id: "account:b", accountUuid: "b", email: nil, organizationName: nil,
+                                    scopes: [], expires: now, added: now, sealed: "fixture")
+            let shortcuts = damagedShortcuts ? [another, another, kept] : [another, kept]
+            let accounts = damagedShortcuts ? [lender, saved] : [lender, lender, saved]
+            check(Graft.writePrivateJSON(shortcuts, to: Graft.shortcutsFile)
+                    && Graft.writePrivateJSON(accounts, to: UsagePool.accountsFile),
+                  "the fixture has one ambiguous list and an unrelated entry")
+            let damaged = ShortcutStore()
+            let blocked = UsagePoolController()
+            let readings = UsageMonitor()
+            let ready = UsageMonitor.Entry(name: "Claude", profile: Graft.mainProfile, usage: figures(fiveHour: 0),
+                                           isRunning: false, shortcut: nil)
+            readings.setEntriesForTesting([ready])
+            blocked.attach(store: damaged, usage: readings)
+            let key = damagedShortcuts ? UsagePoolController.key(for: kept) : saved.id
+            let planned = AutoSessions()
+            planned.add(600, to: key)
+            planned.attach(store: damaged, usage: readings, pool: blocked)
+            planned.set("missing", on: true)
+            let restored = AutoSessions()
+            check(blocked.loadProblem != nil && restored.isOn(key) && restored.times(of: key) == [600],
+                  "an incomplete profile or account list cannot erase another entry's automatic start time")
+            restored.set("main", on: true)
+            restored.attach(store: damaged, usage: readings, pool: blocked)
+            check(restored.dueTarget(for: "main", now: now) == nil,
+                  "an incomplete list also stops an otherwise eligible queued start")
+            check(Graft.writePrivateJSON([another, kept], to: Graft.shortcutsFile)
+                    && Graft.writePrivateJSON([lender, saved], to: UsagePool.accountsFile),
+                  "the duplicate entry can be removed")
+            let repaired = ShortcutStore()
+            let complete = UsagePoolController()
+            complete.attach(store: repaired, usage: readings)
+            let reopened = AutoSessions()
+            reopened.attach(store: repaired, usage: readings, pool: complete)
+            check(reopened.dueTarget(for: "main", now: now) == .profile(Graft.mainProfile)
+                    && reopened.isOn(key) && reopened.times(of: key) == [600],
+                  "reopening the repaired lists restores eligibility and keeps the unrelated schedule")
+        }
+    }
+
     let resets: [String: Date] = ["a": now + 3 * 86_400, "b": now + 86_400]
     func ordered(_ first: [String], account: @escaping (String) -> String? = { _ in nil }) -> [String] {
         UsagePoolController.order(["a", "b", "c"], first: first, account: account,
@@ -3009,7 +3133,7 @@ do {
     check(!detail.contains("text: $shortcut.folder") && detail.contains("folderDraft = typed"),
           "a created shortcut's folder edit waits for Update instead of going straight into the list")
     check(detail.contains("let previous = shortcut") && detail.contains("replacing: previous")
-            && detail.contains("store.recordInstallation(target)"),
+            && detail.contains("store.recordInstallation(target, among: list, publish: publish)"),
           "and Update hands the installer the shortcut as it was, so the old app is the one replaced")
 
     do {
@@ -3018,19 +3142,34 @@ do {
         defer { edited.shortcuts = original }
         var target = Shortcut(name: "Before", source: .own)
         edited.shortcuts = [target]
+        let before = edited.shortcuts
         edited.shortcuts[0].stopAskingChatsFor = "account"
         target.name = "After"
         target.folder = "Claude-After"
         var writes: [[Shortcut]] = []
         let watch = edited.$savedShortcuts.dropFirst().sink { writes.append($0) }
-        let updated = edited.recordInstallation(target)
+        try! edited.recordInstallation(target, among: before) {}
         watch.cancel()
         target.installedName = target.name
         target.stopAskingChatsFor = "account"
-        check(updated == target && writes == [[target]] && ShortcutStore().shortcuts == [target],
+        check(edited.shortcut(target.id) == target && writes == [[target]] && ShortcutStore().shortcuts == [target],
               "a completed Update saves the folder and both names in one change while keeping a later choice")
+        let draft = Shortcut(name: "Unrelated draft")
+        edited.shortcuts.append(draft)
+        var accepted = false
+        try? edited.recordInstallation(target, among: [target]) { accepted = true }
+        check(accepted && ShortcutStore().shortcuts == [target, draft],
+              "adding an unrelated draft during signing leaves it in the list and allows the update")
+        var conflicting = target
+        conflicting.folder = draft.folder
+        accepted = false
+        try? edited.recordInstallation(conflicting, among: [target]) { accepted = true }
+        check(!accepted && ShortcutStore().shortcuts == [target, draft],
+              "a draft that took the requested folder during signing prevents publication")
         edited.shortcuts = []
-        check(edited.recordInstallation(target) == nil && ShortcutStore().shortcuts.isEmpty,
+        var published = false
+        try? edited.recordInstallation(target, among: [target]) { published = true }
+        check(!published && ShortcutStore().shortcuts.isEmpty,
               "a late Update does not bring a removed shortcut back")
     }
 
@@ -3050,6 +3189,76 @@ do {
     check(pressed.contains("guard !installing") && detail.contains(".disabled(installing)")
             && detail.contains("ProgressView().controlSize(.small) } }"),
           "with the button held and a spinner in it until the answer comes back")
+}
+
+do {
+    let saved = Graft.applicationSupportOverride
+    Graft.applicationSupportOverride = root.appending(path: "shortcut-registration")
+    defer { Graft.applicationSupportOverride = saved }
+    let store = ShortcutStore()
+    var original = Shortcut(name: "Register safely", source: .own)
+    original.installedName = original.name
+    store.shortcuts = [original]
+    let old = try! Installer.install(original, sourceDir: nil)
+    let settings = old.appending(path: "Contents/Resources/graft.json")
+    let oldData = try! Data(contentsOf: settings)
+    let source = Graft.mainProfile
+    let org = source.appending(path: "claude-code-sessions/ORG/ONE")
+    try! fm.createDirectory(at: org, withIntermediateDirectories: true)
+    try! Data(#"{"lastKnownAccountUuid":"ORG"}"#.utf8).write(to: source.appending(path: "config.json"))
+    try! Data("{}".utf8).write(to: org.appending(path: "local_never.json"))
+    let list = Graft.shortcutsFile
+    let backup = list.appendingPathExtension("saved")
+    var target = original
+    target.folder = "Claude-Register-Safely-Next"
+    target.source = .main
+    store.shortcuts[0].source = .main
+    let snapshot = store.shortcuts
+    try! ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile, original.profileDir])
+    let priorPolicies = Set(try! ManualUpdates.readState().changes.keys)
+    let newPolicy = try! ManualUpdates.library(for: target.profileDir)
+
+    func update(_ target: Shortcut, refuseSave: Bool) throws -> URL {
+        try Installer.install(target, sourceDir: source, replacing: original, among: snapshot) { publish in
+            try store.recordInstallation(target, among: snapshot) {
+                try publish()
+                if refuseSave {
+                    try fm.moveItem(at: list, to: backup)
+                    try fm.createSymbolicLink(at: list, withDestinationURL: backup)
+                }
+            }
+        }
+    }
+
+    for name in [original.name, "Register safely renamed"] {
+        target.name = name
+        let result = try? update(target, refuseSave: true)
+        check(result == nil && Graft.isSymlink(list) && (try? Data(contentsOf: settings)) == oldData
+              && ShortcutStore().shortcuts == snapshot && store.shortcuts == snapshot,
+              "a failed list write restores the previous shortcut and leaves the saved folder alone")
+        check((name == original.name || !Graft.exists(Installer.bundleURL(for: target)))
+              && !Graft.exists(target.profileDir) && Graft.loadMirrorState().pairs.isEmpty,
+              "a failed update leaves behind neither a renamed app nor an applied graft")
+        check(!Graft.exists(newPolicy) && Set(try! ManualUpdates.readState().changes.keys) == priorPolicies,
+              "a failed update releases only the protection requested for the new folder")
+        try! fm.removeItem(at: list)
+        try! fm.moveItem(at: backup, to: list)
+    }
+
+    let installed = try! update(target, refuseSave: false)
+    guard let current = store.shortcut(target.id) else { fatalError("the shortcut disappeared") }
+    check(Installer.describedProfile(of: installed)?.path == current.profileDir.path
+          && current.folder == target.folder && !Graft.exists(old) && ShortcutStore().shortcuts == store.shortcuts
+          && Graft.exists(newPolicy),
+          "a successful retry saves the new app and folder together")
+    try! fm.moveItem(at: source, to: source.appendingPathExtension("backing"))
+    try! fm.createSymbolicLink(at: source, withDestinationURL: source.appendingPathExtension("backing"))
+    var refused = false
+    do { _ = try ProfileOpener.destination(profile: current.profileDir, shortcut: current) }
+    catch ProfileOpener.Failure.invalidSource(let path) { refused = path == source.path }
+    catch {}
+    check(refused, "Open reports the linked source from the installed app before launching it")
+    try? fm.removeItem(at: installed)
 }
 
 // MARK: - Profiles lost during Claude's update restart
@@ -3542,17 +3751,6 @@ do {
           "and one with nothing running and nothing installed is reported unfinished, not started again")
     let updaterSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/App/ClaudeDesktopUpdater.swift"), encoding: .utf8)) ?? ""
-    if let body = updaterSource.range(of: "private func resume() {"),
-       let end = updaterSource.range(of: "private func settleResume()", range: body.upperBound..<updaterSource.endIndex) {
-        let resume = String(updaterSource[body.upperBound..<end.lowerBound])
-        check(resume.contains("lease = try ClaudeUpdateGate.acquire()") && !resume.contains("snapshot()"),
-              "a restarted Graft takes the update lock before it reads anything that can fail")
-    } else {
-        check(false, "a restarted Graft takes the update lock before it reads anything that can fail")
-    }
-    check(updaterSource.contains("if pendingResume != nil { settleResume(); return }")
-            && updaterSource.contains("do { sample = try Self.snapshot() } catch {\n            DispatchQueue.main.async { self.problem = error.localizedDescription }\n            return\n        }"),
-          "and a snapshot it cannot read keeps the journal and asks again on the next poll")
 
     check(ClaudeUpdateStop.resendsQuit(lastQuit: now.addingTimeInterval(-10), now: now)
             && !ClaudeUpdateStop.resendsQuit(lastQuit: now.addingTimeInterval(-4), now: now),
@@ -3628,6 +3826,50 @@ do {
         try ClaudeUpdateGate.requireLaunchAllowed()
         check(true, "normal launches resume when the update releases its lock")
     } catch { check(false, "normal launches resume when the update releases its lock") }
+
+    struct SavedRun: Encodable {
+        var flow: ClaudeUpdateFlow
+        var logOffset: UInt64 = 0
+    }
+    let journal = ClaudeDesktopUpdater.directory.appending(path: "run.json")
+    let saved = try! JSONEncoder().encode(SavedRun(flow: flow()))
+    try! Graft.fm.createDirectory(at: ClaudeDesktopUpdater.directory, withIntermediateDirectories: true)
+    try! saved.write(to: journal)
+    var reads = 0
+    var installing = true
+    let recovery = ClaudeDesktopUpdater(version: { "1.2.4" }, snapshot: {
+        reads += 1
+        check((try? ClaudeUpdateGate.withLaunchPermission { true }) == nil,
+              "a restarted Graft takes the exclusive lock before reading processes")
+        if reads == 1 { throw CocoaError(.fileReadUnknown) }
+        return installing ? sample([], installing: true) : sample([], installed: "1.2.4")
+    })
+    try! ClaudeUpdateGate.withLaunchPermission {
+        recovery.resume()
+        recovery.poll()
+        check(reads == 0 && (try? Data(contentsOf: journal)) == saved,
+              "a shortcut still opening leaves recovery pending without reading processes or changing the journal")
+    }
+    recovery.poll()
+    check(reads == 1 && Graft.exists(journal) && (try? ClaudeUpdateGate.withLaunchPermission { true }) == nil,
+          "the next poll takes the lock and keeps it through an unreadable process list")
+    recovery.poll()
+    check(reads > 1 && Graft.exists(journal) && (try? ClaudeUpdateGate.withLaunchPermission { true }) == nil,
+          "a later poll follows the running installer and keeps shortcuts waiting")
+    installing = false
+    recovery.poll()
+    check(!Graft.exists(journal) && (try? ClaudeUpdateGate.withLaunchPermission { true }) == true,
+          "the recovered update clears its journal and releases shortcuts once installation finishes")
+
+    let previousReads = reads
+    withExtendedLifetime(try! ClaudeUpdateGate.acquire()) {
+        try! saved.write(to: journal)
+        recovery.resume()
+        try! Graft.fm.removeItem(at: journal)
+    }
+    recovery.poll()
+    check(reads == previousReads && (try? ClaudeUpdateGate.withLaunchPermission { true }) == true,
+          "an update finished by the previous lock owner leaves nothing to resume")
 }
 
 section("Keeping Claude's updater signed out")
@@ -5720,6 +5962,160 @@ do {
 }
 
 do {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let lender = makeProfile("Claude-Joins-Late", account: "FIRST", org: "OLD", chats: ["first"])
+    let borrower = makeProfile("Claude-Joins-Late-B", account: "NEXT", org: "HOME", chats: ["own"])
+    defer { for file in [lender, borrower, Graft.mirrorStateFile] { try? fm.removeItem(at: file) } }
+    let mine = borrower.appending(path: "claude-code-sessions/NEXT/HOME")
+    let first = lender.appending(path: "claude-code-sessions/FIRST/OLD")
+    let second = lender.appending(path: "claude-code-sessions/NEXT/HOME")
+    Graft.graft(from: lender, into: borrower)
+    try! Data("{}".utf8).write(to: mine.appending(path: "local_during.json"))
+    _ = makeProfile("Claude-Joins-Late", account: "NEXT", org: "EXTRA", chats: ["shared"])
+    Graft.graft(from: lender, into: borrower)
+    Graft.mirrorKnownPairs()
+    check(records(in: first) == ["local_during.json", "local_first.json", "local_own.json"]
+          && records(in: mine) == ["local_own.json"],
+          "the previous lender gets its chats back even when the new account has only another organization")
+
+    try! Data("{}".utf8).write(to: mine.appending(path: "local_private.json"))
+    _ = makeProfile("Claude-Joins-Late", account: "NEXT", org: "HOME", chats: ["second"])
+    Graft.graft(from: lender, into: borrower)
+    Graft.mirrorKnownPairs()
+    check(records(in: second) == ["local_own.json", "local_private.json", "local_second.json"]
+          && records(in: mine) == records(in: second),
+          "an organization that appears later receives only what the borrower brought")
+    Graft.ungraft(borrower)
+    check(chatsVisible(to: borrower) == ["local_own.json", "local_private.json"] && !Graft.exists(Graft.stashURL(for: mine)),
+          "going back keeps chats the borrower wrote while the organization was unpaired")
+}
+
+do {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let lender = makeProfile("Claude-Interrupted", account: "FIRST", org: "OLD", chats: ["first"])
+    let borrower = makeProfile("Claude-Interrupted-B", account: "NEXT", org: "HOME", chats: ["own", "deleted"])
+    defer { for file in [lender, borrower, Graft.mirrorStateFile] { try? fm.removeItem(at: file) } }
+    let mine = borrower.appending(path: "claude-code-sessions/NEXT/HOME")
+    let first = lender.appending(path: "claude-code-sessions/FIRST/OLD")
+    let second = lender.appending(path: "claude-code-sessions/NEXT/HOME")
+    Graft.graft(from: lender, into: borrower)
+    try! fm.removeItem(at: mine.appending(path: "local_deleted.json"))
+    Graft.mirrorKnownPairs()
+
+    // The process stopped after taking one borrowed copy out, before completing the handover.
+    let key = Graft.pairKey(mine, first)
+    var interrupted = Graft.loadMirrorState()
+    interrupted.pairs[key] = nil
+    interrupted.retiring = [key]
+    check(Graft.saveMirrorState(interrupted), "the interrupted handover is recorded on disk")
+    try! fm.removeItem(at: mine.appending(path: "local_first.json"))
+    Graft.mirrorKnownPairs()
+    check(records(in: first) == ["local_first.json", "local_own.json"] && records(in: mine) == records(in: first),
+          "a sync after interrupted cleanup recovers the copy without deleting the lender's chat")
+
+    _ = makeProfile("Claude-Interrupted", account: "NEXT", org: "EXTRA", chats: ["shared"])
+    Graft.graft(from: lender, into: borrower)
+    _ = makeProfile("Claude-Interrupted", account: "NEXT", org: "HOME", chats: ["second"])
+    Graft.graft(from: lender, into: borrower)
+    Graft.mirrorKnownPairs()
+    check(records(in: second) == ["local_own.json", "local_second.json"] && records(in: mine) == records(in: second),
+          "returning to a previously shared organization does not seed a deleted conversation from its stash")
+}
+
+if geteuid() != 0 {
+    func withRestrictedAccess(_ target: URL, mode: Int, _ work: () -> Void) {
+        let original = try! fm.attributesOfItem(atPath: target.path)[.posixPermissions]!
+        try! fm.setAttributes([.posixPermissions: mode], ofItemAtPath: target.path)
+        defer { try! fm.setAttributes([.posixPermissions: original], ofItemAtPath: target.path) }
+        work()
+    }
+    for account in ["NEXT", "OTHER"] {
+        try? fm.removeItem(at: Graft.mirrorStateFile)
+        let lender = makeProfile("Claude-Delayed", account: "FIRST", org: "OLD", chats: ["first"])
+        let borrower = makeProfile("Claude-Delayed-B", account: "NEXT", org: "HOME", chats: ["own"])
+        defer { for file in [lender, borrower, Graft.mirrorStateFile] { try? fm.removeItem(at: file) } }
+        let mine = borrower.appending(path: "claude-code-sessions/NEXT/HOME")
+        let first = lender.appending(path: "claude-code-sessions/FIRST/OLD")
+        let second = lender.appending(path: "claude-code-sessions/\(account)/HOME")
+        let shared = ["local_first.json", "local_own.json"]
+        let switched = ["local_own.json", "local_second.json"]
+        let oldKey = Graft.pairKey(mine, first)
+        let stateFolder = Graft.mirrorStateFile.deletingLastPathComponent()
+        withRestrictedAccess(stateFolder, mode: 0o500) { Graft.graft(from: lender, into: borrower) }
+        check(Graft.loadMirrorState().pairs[oldKey] == nil
+              && records(in: mine) == ["local_own.json"] && records(in: first) == ["local_first.json"],
+              "a failed registration leaves no untracked copies to carry into \(account)")
+        Graft.graft(from: lender, into: borrower)
+        _ = makeProfile("Claude-Delayed", account: account, org: "HOME", chats: ["second"])
+        let newKey = Graft.pairKey(mine, second)
+        for (target, mode) in [(stateFolder, 0o500), (first.appending(path: "local_first.json"), 0o000),
+                               (mine, 0o500)] {
+            withRestrictedAccess(target, mode: mode) { Graft.graft(from: lender, into: borrower) }
+            Graft.mirrorKnownPairs()
+            let pairs = Graft.loadMirrorState().pairs
+            check(pairs[oldKey] != nil && pairs[newKey] == nil && records(in: mine) == shared
+                  && records(in: first) == shared && records(in: second) == ["local_second.json"],
+                  "a blocked \(target.lastPathComponent) leaves the old pairing safe through the next sync before switching to \(account)")
+        }
+        Graft.graft(from: lender, into: borrower)
+        Graft.mirrorKnownPairs()
+        check(records(in: first) == shared && records(in: mine) == switched && records(in: second) == switched,
+              "the switch to \(account) succeeds once all records and the pairing file are available")
+        withRestrictedAccess(stateFolder, mode: 0o500) { Graft.ungraft(borrower) }
+        Graft.mirrorKnownPairs()
+        check(records(in: second) == switched && records(in: mine) == switched
+              && Graft.loadMirrorState().pairs[newKey] != nil,
+              "a failed save while leaving \(account) cannot turn a borrowed copy into a deletion")
+        Graft.ungraft(borrower)
+        check(records(in: mine) == ["local_own.json"] && records(in: second) == switched,
+              "returning to the borrower's own chats can be retried after leaving \(account) was blocked")
+    }
+}
+
+do {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let lender = makeProfile("Claude-Lost-Org", account: "FIRST", org: "OLD", chats: ["first"])
+    let borrower = makeProfile("Claude-Lost-Org-B", account: "NEXT", org: "HOME", chats: ["own"])
+    defer { for file in [lender, borrower, Graft.mirrorStateFile] { try? fm.removeItem(at: file) } }
+    let first = lender.appending(path: "claude-code-sessions/FIRST/OLD")
+    let second = lender.appending(path: "claude-code-sessions/NEXT/HOME")
+    Graft.graft(from: lender, into: borrower)
+    try! fm.removeItem(at: first)
+    _ = makeProfile("Claude-Lost-Org", account: "NEXT", org: "HOME", chats: ["second"])
+    Graft.graft(from: lender, into: borrower)
+    Graft.mirrorKnownPairs()
+    check(!Graft.exists(first) && records(in: second) == ["local_second.json"],
+          "a missing lender's last copy is neither exported to a new account nor used to rebuild the old folder")
+    Graft.ungraft(borrower)
+    check(chatsVisible(to: borrower) == ["local_first.json", "local_own.json"],
+          "going back keeps the only remaining copy of the missing lender's chat")
+}
+
+for (wholeStore, account) in [(true, "TEAM"), (false, "TEAM"), (false, "OTHER")] {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let source = makeProfile("Claude-Chain", account: "TEAM", org: "HOME", chats: ["shared"])
+    let lender = makeProfile("Claude-Chain-One", account: "TEAM", org: "HOME", chats: ["one"])
+    let borrower = makeProfile("Claude-Chain-Two", account: account, org: "HOME", chats: ["two"])
+    defer { for file in [source, lender, borrower, Graft.mirrorStateFile] { try? fm.removeItem(at: file) } }
+    Graft.graft(from: source, into: lender)
+    let original = source.appending(path: "claude-code-sessions/TEAM/HOME")
+    let theirs = lender.appending(path: "claude-code-sessions/TEAM/HOME")
+    let mine = borrower.appending(path: "claude-code-sessions/\(account)/HOME")
+    let key = Graft.pairKey(theirs, original)
+    let link = wholeStore ? borrower.appending(path: "claude-code-sessions") : mine
+    linkTheOldWay(link, to: wholeStore ? lender.appending(path: "claude-code-sessions") : theirs)
+
+    Graft.graft(from: lender, into: borrower)
+    check(!Graft.isSymlink(link) && records(in: mine) == ["local_one.json", "local_shared.json", "local_two.json"],
+          "converting a legacy \(link.lastPathComponent) link on \(account) includes the borrower's stashed chats")
+    Graft.ungraft(borrower)
+    Graft.mirrorKnownPairs()
+    check(Graft.loadMirrorState().pairs[key] != nil && records(in: theirs).contains("local_shared.json")
+          && records(in: mine) == ["local_two.json"],
+          "converting and undoing the \(account) link leaves the lender's own pairing intact")
+}
+
+do {
     // The pass that must never happen: `apply` runs on every launch, so a
     // second one that put the borrowed chats away as though they were the
     // profile's own would empty the sidebar and fetch it all again, for ever.
@@ -7777,6 +8173,10 @@ do {
     check(CommandLineEnvironment.read() == CommandLineEnvironment.Reading(holding: true, complete: true, conflict: nil)
             && CommandLineEnvironment.putIn() == .unchanged,
           "and lines already in place are not written again")
+    let beforeUpkeep = settingsText()
+    let upkeep = UsagePoolController.readOnlyRelayCommand(commandLineHeld: false)
+    check(upkeep != nil && upkeep?.configure == nil && upkeep?.quit == nil && settingsText() == beforeUpkeep,
+          "a command line still pointed at the relay keeps it up without changing settings or sending logins")
     lay("""
         {
           "spinnerTipsEnabled": false,
@@ -7886,6 +8286,9 @@ do {
     CommandLineEnvironment.takeOut(now: Date(timeIntervalSince1970: 1_000))
     check(CommandLineEnvironment.takenOut() == Date(timeIntervalSince1970: 1_000),
           "taking the lines out notes when, for any Claude Code that read them before then")
+    check(UsagePoolController.readOnlyRelayCommand(commandLineHeld: false) == nil
+            && CommandLineEnvironment.takenOut() == Date(timeIntervalSince1970: 1_000),
+          "a read-only pass leaves the relay and the old removal date alone when nothing still needs it")
     check(!CommandLineEnvironment.stillPointing() && CommandLineEnvironment.takenOut() == nil,
           "and the note goes once nothing that old is running")
     try! fm.removeItem(at: dotfiles)
@@ -8040,6 +8443,34 @@ do {
           "and nothing else is left in Pi's extensions folder")
     let earlierAddOn = Data("// Claude Graft for Pi. An earlier build.\n".utf8)
     try! earlierAddOn.write(to: PiHarness.addOnFile)
+    do {
+        let previous = Graft.applicationSupportOverride
+        Graft.applicationSupportOverride = root.appending(path: "damaged-pool")
+        defer { Graft.applicationSupportOverride = previous }
+        let profile = PoolEnvironment.key(for: Graft.mainProfile)
+        let entry = PoolEnvironment.Entry(wanted: false, plain: nil, pooled: "proxy")
+        let journal = PoolEnvironment.Journal(profiles: [profile: entry])
+        PoolEnvironment.writeJournal(journal)
+        try! JSONEncoder().encode(twice).write(to: UsagePool.accountsFile)
+        let sharing = try! JSONEncoder().encode(UsageSharing(lenders: [pi: [twice[0].id]]))
+        try! sharing.write(to: UsagePool.settingsFile)
+        let loaded = UsagePoolController()
+        check(loaded.accountUuid(of: twice[0].id) == "login/personal"
+                && loaded.accountUuid(of: twice[1].id) == "login/team",
+              "stored accounts have their organization names even before any Claude reports its login")
+        let damaged = Data("[".utf8)
+        try! damaged.write(to: UsagePool.accountsFile)
+        let blocked = UsagePoolController()
+        blocked.reinstallPiAddOn()
+        check(loaded.canReinstallPiAddOn && !blocked.canReinstallPiAddOn
+                && (try? Data(contentsOf: PiHarness.addOnFile)) == earlierAddOn,
+              "a damaged account list prevents taking out the Pi add-on when it cannot be reinstalled")
+        let command = UsagePoolController.readOnlyRelayCommand(commandLineHeld: false)
+        check(command != nil && command?.configure == nil && command?.quit == nil
+                && PoolEnvironment.readJournal() == journal && (try? Data(contentsOf: UsagePool.accountsFile)) == damaged
+                && (try? Data(contentsOf: UsagePool.settingsFile)) == sharing,
+              "a profile awaiting removal of its proxy still needs the relay, with its journal and both lists untouched")
+    }
     check(UsagePoolController.settlePi(wanted: true, relayReady: true, otherBuild: true, addOn: addOn) == .on
             && (try? Data(contentsOf: PiHarness.addOnFile)) == earlierAddOn,
           "beside a relay from another build, kept while the keychain is shut, the add-on there is left as it is")
@@ -8332,6 +8763,19 @@ do {
               "an exact organization still wins when an older login has no organization")
         let saved = try! Data(contentsOf: list)
         let sharing = try! Data(contentsOf: settings)
+        let unknown = here.accounts.last?.id ?? ""
+        var collision = work
+        collision.accountUuid = "A"
+        collision.organizationUuid = "ORG"
+        collision.sealed = "rejected"
+        check(here.renew(unknown, with: collision) != nil && here.accounts.map(\.sealed) == ["updated", "unknown"]
+                && (try? Data(contentsOf: list)) == saved && (try? Data(contentsOf: settings)) == sharing,
+              "a renewal cannot give another row the same login and organization or change its borrowers")
+        collision.organizationUuid = "personal"
+        check(UsagePoolController().renew(unknown, with: collision) == nil && UsagePoolController().accounts.last?.organizationUuid == "personal"
+                && (try? Data(contentsOf: settings)) == sharing,
+              "a login with no organization can learn one that has no row yet")
+        try! saved.write(to: list)
         check([list, settings].allSatisfy { (try? fm.attributesOfItem(atPath: $0.path)[.posixPermissions] as? Int) == 0o600 },
               "only this user can read the account file and its list of borrowers")
         let broken = Data("[".utf8)
@@ -9364,6 +9808,78 @@ do {
           "taking a choice back ends it at once, and only that Claude's")
     check(UsagePoolController.ended([soon, elsewhere], at: now)?.allSatisfy { $0.until == now } == true,
           "sleep ends every choice")
+    do {
+        let previous = Graft.applicationSupportOverride
+        Graft.applicationSupportOverride = root.appending(path: "sleep-choices")
+        defer { Graft.applicationSupportOverride = previous }
+        let file = UsagePool.settingsFile
+        let pending = UsageSharing(lenders: ["main": ["second"], "second": ["main"]], next: [soon, elsewhere])
+        check(Graft.writePrivateJSON(pending, to: file), "the two choices are waiting before sleep")
+        let sleeping = UsagePoolController()
+        try! fm.removeItem(at: file)
+        try! fm.createDirectory(at: file, withIntermediateDirectories: true)
+        sleeping.expireNextForSleep(at: now)
+        check(sleeping.saveProblem != nil && sleeping.next(in: "main", now: now + 5) == nil
+                && sleeping.sharing.next == UsagePoolController.ended(pending.next, at: now),
+              "a failed write at sleep keeps both identifiers and sends only expired choices on wake")
+        check(sleeping.settleNext(taken: [soon.id: "s1"], over: now - 1)
+                && sleeping.sharing.assignments["s1"] == settled.assignments["s1"]
+                && sleeping.sharing.next?.map(\.id) == [elsewhere.id],
+              "a choice taken just before sleep stays with its conversation even while saving fails")
+        try! fm.removeItem(at: file)
+        check(!sleeping.settleNext(taken: [:], over: nil) && sleeping.saveProblem == nil
+                && UsagePoolController().sharing == sleeping.sharing,
+              "a later pass saves the assignment and the remaining expiry without changing the relay again")
+        check(sleeping.settleNext(taken: [:], over: now + 5) && UsagePoolController().sharing.next == nil,
+              "the unused choice goes once a configuration containing its expiry is acknowledged")
+    }
+    do {
+        let previous = Graft.applicationSupportOverride
+        Graft.applicationSupportOverride = root.appending(path: "unsaved-assignment")
+        defer { Graft.applicationSupportOverride = previous }
+        let file = UsagePool.settingsFile
+        let relay = PoolState()
+        let members = [PoolMember(id: "main", name: "Main", identify: [], borrowsFrom: ["second"]),
+                       PoolMember(id: "second", name: "Second", identify: [], token: "second")]
+        func configure(_ controller: UsagePoolController, starting session: String? = nil) -> [String: String] {
+            let configuration = PoolConfiguration(enabled: true, members: members,
+                                                  assignments: controller.sharing.assignments.mapValues(\.to),
+                                                  next: controller.choicesForRelay)
+            let finished = DispatchSemaphore(value: 0)
+            let reply = OSAllocatedUnfairLock(initialState: [String: String]())
+            Task.detached {
+                await relay.configure(configuration, now: now)
+                if let session {
+                    _ = await relay.plan(own: "main", session: session, pinned: false, begins: true, now: now)
+                }
+                let status = await relay.status(binary: "fixture", pid: 1, started: now, now: now)
+                reply.withLock { $0 = status.taken ?? [:] }
+                finished.signal()
+            }
+            check(finished.wait(timeout: .now() + 5) == .success, "the relay answers the configuration")
+            return reply.withLock { $0 }
+        }
+
+        check(Graft.writePrivateJSON(sharing, to: file), "the next conversation has a saved choice")
+        let controller = UsagePoolController()
+        let taken = configure(controller, starting: "s1")
+        try! fm.removeItem(at: file)
+        try! fm.createDirectory(at: file, withIntermediateDirectories: true)
+        check(taken == [soon.id: "s1"] && controller.settleNext(taken: taken, over: now)
+                && controller.saveProblem != nil && controller.sharing == settled
+                && controller.choicesForRelay?.first?.until ?? .distantFuture <= now,
+              "a failed save sends the consumed ID back expired while keeping the assignment")
+        let repeated = configure(controller)
+        check(repeated == taken && !controller.settleNext(taken: repeated, over: now),
+              "the relay remembers the first conversation without triggering another immediate pass")
+        try! fm.removeItem(at: file)
+        check(Graft.writePrivateJSON(sharing, to: file), "the previous settings become readable again")
+        let restarted = UsagePoolController()
+        let recovered = configure(restarted, starting: "s2")
+        check(recovered == taken && restarted.settleNext(taken: recovered, over: now)
+                && UsagePoolController().sharing == settled && configure(restarted).isEmpty,
+              "after a restart the first conversation keeps the choice and saving lets the relay forget it")
+    }
     check(UsagePoolController.unspent(ended, over: now) == [elsewhere]
             && UsagePoolController.unspent([soon], over: now) == [soon],
           "an ended choice is let go once the relay has answered a configuration that said so, and a live one is not")
@@ -9517,19 +10033,29 @@ do {
                                                                    org: "org-b"))
     check(added.accounts.map(\.id) == [first.id, fresh] && added.retired.isEmpty,
           "a sign-in to an account not yet listed adds it and lets nothing go")
-    let crossed = ArtifactAccounts.signedIn([first, second], store: first.id,
+    let crossed = ArtifactAccounts.signedIn([first, second], store: fresh,
                                             as: ArtifactAPI.Identity(accountUuid: "acc-b", email: "b@example.com",
-                                                                     org: "org-b"))
-    check(crossed.accounts.map(\.id) == [first.id] && crossed.accounts.first?.accountUuid == "acc-b"
-            && crossed.retired == [second.id],
-          "signing in again to one account as another listed one leaves that one listed once, on the store now holding it")
-    let same = ArtifactAccounts.signedIn([first, second], store: second.id,
+                                                                     org: "org-b"), replacing: first.id)
+    check(crossed.accounts.map(\.id) == [fresh] && crossed.accounts.first?.accountUuid == "acc-b"
+            && crossed.retired == [first.id, second.id],
+          "a fresh sign-in as a different listed account replaces both old stores with the one that signed in")
+    let same = ArtifactAccounts.signedIn([first, second], store: fresh,
                                          as: ArtifactAPI.Identity(accountUuid: "acc-b", email: "b@example.com",
-                                                                  org: "org-b2"))
-    check(same.accounts.map(\.id) == [first.id, second.id] && same.accounts.last?.org == "org-b2" && same.retired.isEmpty,
-          "signing in again to an account as itself keeps its store and its place")
-    check(crossed.moved && same.moved && !added.moved,
-          "a store changing account or organization drops its earlier lists")
+                                                                  org: "org-b2"), replacing: second.id)
+    check(same.accounts.map(\.id) == [first.id, fresh] && same.accounts.last?.org == "org-b2" && same.retired == [second.id],
+          "signing in again to an account as itself keeps its place and takes the fresh store")
+    let teammate = ArtifactAccounts.signedIn([first, second], store: fresh,
+                                            as: ArtifactAPI.Identity(accountUuid: "acc-c", email: "c@example.com",
+                                                                     org: "org-a"), replacing: first.id)
+    check(teammate.accounts.map(\.id) == [fresh, second.id] && teammate.retired == [first.id]
+            && teammate.accounts.first?.previousStore(in: [first, second]) == nil
+            && same.accounts.last?.previousStore(in: [first, second]) == nil
+            && again.accounts.first?.previousStore(in: [first, second]) == first.id,
+          "only the same account in the same organization keeps its earlier project selection")
+    check(!crossed.moved && crossed.accounts.first?.previousStore(in: [first, second]) == second.id,
+          "signing in as a listed B from A keeps B's projects and selection while B's list reloads")
+    check(teammate.moved && same.moved && !added.moved,
+          "a change of account or organization without a matching list drops the earlier projects")
 
     if let inTwo {
         let store = UUID()
@@ -9671,6 +10197,15 @@ do {
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let center = (try? String(contentsOf: repo.appending(path: "Sources/App/ArtifactCenter.swift"),
                               encoding: .utf8)) ?? ""
+    func markdownTable(in path: String) -> Substring? {
+        guard let source = try? String(contentsOf: repo.appending(path: path), encoding: .utf8),
+              let start = source.range(of: "function table(element)"),
+              let end = source.range(of: "function blocks(node, out)"), start.lowerBound < end.lowerBound else { return nil }
+        return source[start.lowerBound..<end.lowerBound]
+    }
+    let table = markdownTable(in: "Sources/App/ArtifactExport.swift")
+    check(table != nil && table == markdownTable(in: "windows/ClaudeGraft/Artifacts/ArtifactExporter.cs"),
+          "Windows exports tables the same way as the Mac layout fixture with hidden cells")
     let app = ((try? FileManager.default.contentsOfDirectory(atPath: repo.appending(path: "Sources/App").path)) ?? [])
         .compactMap { try? String(contentsOf: repo.appending(path: "Sources/App/\($0)"), encoding: .utf8) }
         .joined()
@@ -9690,11 +10225,16 @@ do {
           "a store is removed only once every page on it has let go, and nothing builds a new one on it meanwhile")
     check(center.range(of: #"release\(\)\s*let done = self\.done\s*Task \{ done\(self, identity\) \}"#,
                        options: .regularExpression) != nil
-            && center.range(of: #"if signIn\?\.account == id \{\s*signIn\?\.close\(\)"#, options: .regularExpression) != nil,
+            && center.range(of: #"if signIn\?\.replacing == id \{\s*signIn\?\.close\(\)"#, options: .regularExpression) != nil,
           "a sign-in window lets go of its pages before its sign-in is acted on, and signing out closes it")
-    check(center.contains("guard let self, self.signIn === window else { return }")
-            && center.contains("done(self, nil)") && center.contains("self.retire(account.id)"),
-          "a cancelled sign-in discards its new store and a late answer cannot replace a newer window")
+    check(center.contains("let store = UUID()") && center.contains("ClaudeWebSession.configuration(for: store)")
+            && center.contains("guard let self, self.signIn === window else { return }")
+            && center.contains("done(self, nil)") && center.contains("self.retire(window.store)")
+            && center.contains("self.signedIn(window.store, identity, replacing: window.replacing)"),
+          "even a second sign-in uses its own store so cancellation leaves the listed login alone")
+    check(center.range(of: #"guard saveAccounts\(change.accounts\) else \{\s*retire\(id\)[\s\S]*?return\s*\}[\s\S]*?accounts = change.accounts"#,
+                       options: .regularExpression) != nil,
+          "a failed account save discards the new sign-in before retiring any listed store")
     check(center.contains("guard answer.status == 200 else { throw Failure.unreachable }")
             && !ArtifactAPI.meansSignedOut(429, at: ArtifactAPI.accountPath)
             && !ArtifactAPI.meansSignedOut(503, at: ArtifactAPI.accountPath),
@@ -9707,8 +10247,8 @@ do {
           "stores no listed account is under are removed at launch, and only against an accounts file that was read")
     check(center.contains("mayWriteAccounts = Self.setAside(ArtifactFiles.accounts)")
             && center.contains("mayWriteGroups = Self.setAside(ArtifactFiles.groups)")
-            && center.contains("guard mayWriteAccounts else { return }")
-            && center.components(separatedBy: "ArtifactFiles.save(accounts").count == 2,
+            && center.contains("guard mayWriteAccounts else { return false }")
+            && center.components(separatedBy: "ArtifactFiles.save(list ?? accounts").count == 2,
           "an accounts or groups file that will not read is set aside before anything is saved where it was")
     check(center.contains("observe(\\.url"),
           "a sign-in that ends by moving inside claude.ai's page is noticed, not only one that loads a new page")
@@ -10179,7 +10719,7 @@ do {
           "an account moved to another organization is announced as moved, and its projects and results are asked for again")
     check(source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(account: id, at: Date(), moved: change.moved)").count == 2
             && source("ArtifactCenter.swift").components(separatedBy: "lastSignIn = SignIn(").count == 3
-            && source("ArtifactCenter.swift").contains("ArtifactAccounts.signedIn(accounts, store: id, as: identity)")
+            && source("ArtifactCenter.swift").contains("ArtifactAccounts.signedIn(accounts, store: id, as: identity, replacing: target)")
             && source("ArtifactCenter.swift").contains("for earlier in change.retired { retire(earlier) }"),
           "a sign-in is announced under the store it was made in, whether it adds an account or finds one already there")
 }
@@ -11110,13 +11650,17 @@ do {
         .appending(path: "claude-code-sessions/TOKACCT/TOKORG/local_tokens.json")
     try! JSONSerialization.data(withJSONObject: ["cliSessionId": "s-recorded", "priorCliSessionIds": ["s-earlier"]])
         .write(to: record)
-    let records = TokenAttribution.readRecords()
-    check(records["s-recorded"] == "TOKACCT" && records["s-earlier"] == "TOKACCT",
-          "a session goes under the account whose sidebar files its record, and so do the sessions it grew out of")
-    let organizations: Set<String> = ["TOKACCT/TOKORG", "TOKACCT/TEAM"]
+    let personal = Allowance(account: "TokAcct", organization: "TokOrg")
+    let single = Set(Allowance.names(["desktop": personal]).values)
+    let records = TokenAttribution.readRecords(among: single)
+    check(records["s-recorded"] == "tokacct" && records["s-earlier"] == "tokacct"
+            && TokenAttribution.name(account: "TOKACCT", organization: "TokOrg", among: single) == "tokacct",
+          "the sidebar record, its earlier sessions and a terminal share one account despite different casing")
+    let team = Allowance(account: "tokacct", organization: "Team")
+    let organizations = Set(Allowance.names(["desktop": personal, "terminal": team]).values)
     let scoped = TokenAttribution.readRecords(among: organizations)
-    check(scoped["s-recorded"] == "TOKACCT/TOKORG" && scoped["s-earlier"] == "TOKACCT/TOKORG"
-            && TokenAttribution.name(account: "TOKACCT", organization: "TEAM", among: organizations) == "TOKACCT/TEAM",
+    check(scoped["s-recorded"] == "tokacct/tokorg" && scoped["s-earlier"] == "tokacct/tokorg"
+            && TokenAttribution.name(account: "TOKACCT", organization: "TEAM", among: organizations) == "tokacct/team",
           "a login in two organizations puts recorded and terminal answers under the same allowances as the relay")
     let attribution = TokenAttribution(holders: ["s-shared": "LENDER"],
                                        records: ["s-shared": "TOKACCT", "s-recorded": "TOKACCT", "s-3p": "TOKACCT"],

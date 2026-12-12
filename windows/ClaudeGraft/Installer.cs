@@ -206,7 +206,8 @@ public static class Installer
     {
         var (file, index) = ShortcutIcons.LinkIcon(shortcut);
         var desktop = LinkPath(shortcut.Name);
-        var moved = previous is not null && !previous.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase);
+        var moved = previous is not null && previous.Id == shortcut.Id
+            && !previous.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase);
         var oldLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (moved && Shortcut.ValidateName(previous!.Name) is null)
         {
@@ -283,8 +284,7 @@ public static class Installer
         {
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
             var link = shell.CreateShortcut(linkPath);
-            return IsLauncher((string)link.TargetPath)
-                && (shortcut.MatchesLink((string)link.Arguments) || previous?.MatchesLink((string)link.Arguments) == true);
+            return IsLauncher((string)link.TargetPath) && shortcut.OwnsNamedLink((string)link.Arguments, previous);
         }
         catch { return false; }
     }

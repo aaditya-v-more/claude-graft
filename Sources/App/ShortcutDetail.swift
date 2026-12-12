@@ -560,18 +560,23 @@ struct ShortcutDetail: View {
         target.name = shortcut.name.trimmingCharacters(in: .whitespaces)
         target.folder = (folderDraft ?? shortcut.folder).trimmingCharacters(in: .whitespaces)
         let previous = shortcut
+        let store = self.store
         let sourceDir = store.sourceDir(for: target)
         let list = store.shortcuts
         installing = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try Installer.install(target, sourceDir: sourceDir, replacing: previous, among: list)
+                try Installer.install(target, sourceDir: sourceDir, replacing: previous, among: list) { publish in
+                    try DispatchQueue.main.sync {
+                        try store.recordInstallation(target, among: list, publish: publish)
+                    }
+                }
             }
             DispatchQueue.main.async {
                 installing = false
                 switch result {
                 case .success(let bundle):
-                    guard let installed = store.recordInstallation(target) else { return }
+                    guard let installed = store.shortcut(target.id) else { return }
                     folderDraft = nil
                     installedAt = bundle
                     refresh(installed)

@@ -9,6 +9,9 @@ public static class WindowsCommandLine
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CommandLineToArgvW(string command, out int count);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("kernel32.dll", ExactSpelling = true)] private static extern IntPtr GetCommandLineW();
+
+    public static string Original => Marshal.PtrToStringUni(GetCommandLineW()) ?? "";
 
     public static string[] Parse(string command)
     {

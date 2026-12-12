@@ -201,8 +201,12 @@ public static class ArtifactExporter
 
         function table(element) {
             const rows = [...element.rows].filter((row) => !hidden(row) && !hidden(row.parentElement))
-                .map((row) => [...row.cells].filter((cell) => !hidden(cell))
-                    .map((cell) => inline(cell).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|")));
+                .map((row) => [...row.cells].flatMap((cell) => {
+                    const style = getComputedStyle(cell);
+                    if (style.display === "none") return [];
+                    if (style.visibility === "hidden") return [""];
+                    return [inline(cell).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|")];
+                }));
             const width = Math.max(0, ...rows.map((row) => row.length));
             if (!width) return "";
             const pad = (row) => "| " + [...row, ...Array(width - row.length).fill("")].join(" | ") + " |";

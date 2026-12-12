@@ -293,6 +293,10 @@
 "Graft could not read mirrored-chats.json. No changes were made." = "Graft не удалось прочитать mirrored-chats.json. Изменения не внесены.";
 "The shortcut list could not be read" = "Не удалось прочитать список ярлыков";
 "The shortcut list could not be saved" = "Не удалось сохранить список ярлыков";
+"The shortcut list changed. Reopen Graft before editing it." = "Список ярлыков изменился. Перезапустите Graft, прежде чем его редактировать.";
+"The shortcut list changed during removal. Review the current list and its backup at %@ before reopening Graft." = "Список ярлыков изменился во время удаления. Перед перезапуском Graft проверьте текущий список и его резервную копию по адресу %@.";
+"Graft could not undo the shortcut update. Check %@ and %@ before opening it." = "Не удалось отменить обновление ярлыка. Перед запуском проверьте %@ и %@.";
+"This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft." = "Источник чатов этого ярлыка недействителен. Проверьте %@ и обновите ярлык в Claude Graft.";
 "Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Восстановите файл %@ под именем shortcuts.json и снова откройте Graft, прежде чем менять профили.";
 "Choose a profile and source directly inside Application Support, without symbolic links." = "Выберите профиль и источник непосредственно в Application Support, без символических ссылок.";
 "Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft не удалось прочитать %@. Чтобы изменить список, восстановите файл и перезапустите Graft.";
@@ -531,6 +535,8 @@
 "That account's login has expired. Sign in to it again." = "Вход этой учётной записи истёк. Войдите в неё снова.";
 "That account's login could not be read on this Mac." = "Не удалось прочитать вход этой учётной записи на этом Mac.";
 "That account's login was refused. Sign in to it again." = "Вход этой учётной записи отклонён. Войдите в неё снова.";
+"This account is already listed for that organization. Sign in again from its other row." = "Для этой организации уже есть запись с таким аккаунтом. Повторите вход из другой строки этого аккаунта.";
+"Return to Claude Graft to check whether the login was renewed." = "Вернитесь в Claude Graft, чтобы проверить, удалось ли обновить данные входа.";
 "That is a different account from the one being signed in again. Switch accounts in the browser, then try again." = "Это не та учётная запись, в которую выполняется повторный вход. Смените учётную запись в браузере и попробуйте снова.";
 "Anthropic granted that login for too short a time to keep." = "Anthropic выдала этот вход на слишком короткий срок, чтобы его сохранять.";
 "Sign In Again" = "Войти снова";

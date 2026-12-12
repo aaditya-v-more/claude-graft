@@ -54,7 +54,10 @@ final class AccountSignIn: ObservableObject {
             // Before the first pass has read it, the profile is asked directly.
             let own = known ?? profile.flatMap(Graft.account(of:)).map { Allowance(account: $0) }
             return self.run(attempt, excluding: own, expecting: nil, interactive: interactive)
-        } then: { self.pool.add($0, to: claude) }
+        } then: {
+            self.pool.add($0, to: claude)
+            return self.pool.loadProblem ?? self.pool.saveProblem
+        }
     }
 
     /// Signs an account already here in again, from `place`: a new login in
@@ -69,7 +72,7 @@ final class AccountSignIn: ObservableObject {
 
     private func begin(at place: String,
                        _ signIn: @escaping (Progress) -> Result<PoolAccount, Failure>,
-                       then keep: @escaping (PoolAccount) -> Void) {
+                       then keep: @escaping (PoolAccount) -> String?) {
         if case .waiting = phase { return }
         if let problem = pool.loadProblem {
             phase = .failed(place, message: problem)
@@ -85,8 +88,7 @@ final class AccountSignIn: ObservableObject {
                 self.current = nil
                 switch result {
                 case .success(let account):
-                    keep(account)
-                    if let problem = self.pool.saveProblem {
+                    if let problem = keep(account) {
                         self.phase = .failed(place, message: problem)
                     } else {
                         self.phase = .idle
@@ -156,10 +158,7 @@ final class AccountSignIn: ObservableObject {
                     Switch accounts in the browser, then try again.
                     """)
             case .otherAccount:
-                return L10n.text("""
-                    That is a different account from the one being signed in again. \
-                    Switch accounts in the browser, then try again.
-                    """)
+                return Allowance.renewalMismatch
             case .shortLived:
                 return L10n.text("Anthropic granted that login for too short a time to keep.")
             case .keychain:
@@ -226,9 +225,11 @@ final class AccountSignIn: ObservableObject {
             }
             switch result {
             case .success(let account):
-                Loopback.respond(connection, status: 200, page: Self.page(
-                    L10n.format("%@ is signed in. You can close this tab and go back to Claude Graft.",
-                                account.email ?? L10n.text("The account"))))
+                let message = expecting != nil
+                    ? L10n.text("Return to Claude Graft to check whether the login was renewed.")
+                    : L10n.format("%@ is signed in. You can close this tab and go back to Claude Graft.",
+                                  account.email ?? L10n.text("The account"))
+                Loopback.respond(connection, status: 200, page: Self.page(message))
             case .failure(let failure):
                 Loopback.respond(connection, status: 200, page: Self.page(failure.message))
             }

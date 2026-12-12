@@ -104,7 +104,10 @@ public static class AccountSignIn
                 {
                     var account = await Finish(code, redirect, verifier, state, ownAccount, ownOrganization, cancel, renewing);
                     cancel.ThrowIfCancellationRequested();
-                    await Respond(stream, 200, Page(L10n.Format("{0} is signed in. You can close this tab and go back to Claude Graft.", account.Name)));
+                    var message = renewing is not null
+                        ? L10n.Text("Return to Claude Graft to check whether the login was renewed.")
+                        : L10n.Format("{0} is signed in. You can close this tab and go back to Claude Graft.", account.Name);
+                    await Respond(stream, 200, Page(message));
                     return account;
                 }
                 catch (Failure f)

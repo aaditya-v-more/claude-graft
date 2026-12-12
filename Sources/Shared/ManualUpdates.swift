@@ -85,9 +85,32 @@ enum ManualUpdates {
         Diagnostics.note("updates.manual-mode", ["enabled": enabled])
     }
 
-    static func synchronize(_ profiles: [URL]) throws {
+    static func synchronize(_ profiles: [URL], protectOnly: Bool = false) throws {
         guard Graft.exists(stateFile) else { return }
-        try withState { try synchronize(profiles, state: &$0) }
+        try withState { state in
+            if state.enabled || !protectOnly { try synchronize(profiles, state: &state) }
+        }
+    }
+
+    static func whileInstalling(_ profile: URL, _ install: () throws -> Void) throws {
+        guard Graft.exists(stateFile) else { return try install() }
+        try withState { state in
+            try synchronize([Graft.mainProfile], state: &state)
+            guard state.enabled else { return try install() }
+            let held = Set(state.changes.keys)
+            do {
+                try protect(profile, state: &state)
+                try install()
+            } catch {
+                // A rejected shortcut must not leave a new hold on an unrelated profile.
+                for key in state.changes.keys where !held.contains(key) {
+                    if let change = state.changes[key] { try restore(change) }
+                    state.changes[key] = nil
+                    try save(state)
+                }
+                throw error
+            }
+        }
     }
 
     private static func synchronize(_ profiles: [URL], state: inout State) throws {
@@ -191,7 +214,8 @@ enum ManualUpdates {
         var config = try readObject(file, optional: applied == nil)
         guard config["bootstrapUrl"] == nil && config["bootstrap.url"] == nil else { throw Failure.managed }
         let key = folder + "/" + id
-        var keys = state.changes[key]?.keys ?? []
+        let savedKeys = state.changes[key]?.keys ?? []
+        var keys = savedKeys
         for name in policyKeys where config[name] != nil {
             guard let previous = bool(config[name]!) else { throw Failure.unreadable(name) }
             if !keys.contains(where: { $0.name == name }) {
@@ -208,7 +232,7 @@ enum ManualUpdates {
         state.changes[key]?.keys = keys
         // The undo record lands first, including on a disk that fills up
         // between these writes. It contains no provider credentials.
-        try save(state)
+        if savedKeys.count != keys.count { try save(state) }
         let needsWrite = state.changes[key]!.keys.contains { saved in
             config[saved.name].flatMap(bool) != true
         }

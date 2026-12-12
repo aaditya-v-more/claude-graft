@@ -14,6 +14,8 @@ public sealed class ShortcutStore
 
     private static string File => Path.Combine(GraftPaths.OwnData, "shortcuts.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    // The move callback saves on a worker while a flyout can reload on the UI thread.
+    private readonly object _changes = new();
 
     public ShortcutStore() => Load();
 
@@ -22,13 +24,23 @@ public sealed class ShortcutStore
     /// shortcut the person has, so <see cref="Save"/> refuses.
     public string? LoadError
     {
-        get => _loadError ?? (Staging.ListUnreadable ? "shortcuts.json could not be read (staged from the debug window)." : null);
+        get => RecoveryError ?? _loadError ?? (Staging.ListUnreadable ? "shortcuts.json could not be read (staged from the debug window)." : null);
         private set => _loadError = value;
     }
 
     private string? _loadError;
+    public string? RecoveryError { get; private set; }
+
+    private bool Matches(List<Shortcut> shortcuts) =>
+        JsonSerializer.SerializeToUtf8Bytes(shortcuts, Options)
+            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(Shortcuts, Options));
 
     public void Load()
+    {
+        lock (_changes) LoadUnlocked();
+    }
+
+    private void LoadUnlocked()
     {
         try
         {
@@ -37,12 +49,15 @@ public sealed class ShortcutStore
             if (shortcuts.Any(s => s is null || !ids.Add(s.Id) || s.Name is null || s.Folder is null
                 || s.Source is null || !Enum.IsDefined(s.Source.Kind)))
                 throw new UnreadableStateException(File, new JsonException("Invalid shortcut in list."));
+            // The shortened list also parses. Only the original choices end a failed rollback.
+            if (RecoveryError is not null && !Matches(shortcuts)) return;
+            RecoveryError = null;
             Shortcuts = shortcuts;
             LoadError = null;
         }
         catch (UnreadableStateException e)
         {
-            Shortcuts = new();
+            if (RecoveryError is null) Shortcuts = new();
             LoadError = e.Message;
             Diagnostics.Note("shortcuts.unreadable", new Dictionary<string, object?> { ["error"] = e.InnerException?.Message });
         }
@@ -224,6 +239,57 @@ public sealed class ShortcutStore
         Shortcuts = next;
     }
 
+    // A dialog, profile card and account switch can all outlive the object they were drawn from.
+    private Shortcut Edit(Guid id, Action<Shortcut> edit)
+    {
+        lock (_changes)
+        {
+            var current = Get(id)?.Copy() ?? throw new UnreadableStateException(File, null);
+            edit(current);
+            Update(current);
+            return current;
+        }
+    }
+
+    public Shortcut SetKeepWarm(Guid id, bool enabled) => Edit(id, s => s.KeepWarm = enabled);
+
+    public Shortcut StopAskingChats(Guid id, string account) => Edit(id, s => s.StopAskingChatsFor = account);
+
+    public void UpdateProfile(Shortcut edited) => Edit(edited.Id, s =>
+    {
+        if (s.InstalledName is not null) s.InstalledFolder ??= s.Folder;
+        s.Name = edited.Name;
+        s.Folder = edited.Folder;
+        s.Source = edited.Source;
+        s.IconPreset = edited.IconPreset;
+    });
+
+    public void RecordInstallation(Shortcut installed) => Edit(installed.Id, s =>
+    {
+        if (s.Name != installed.Name || s.Folder != installed.Folder)
+            throw new UnreadableStateException(File, null);
+        s.InstalledName = installed.Name;
+        s.InstalledFolder = installed.Folder;
+    });
+
+    public Shortcut? LastInstallation(Shortcut? row)
+    {
+        if (row is null || Get(row.Id) is not { } shortcut || shortcut.InstalledName is not string name) return null;
+        var folder = shortcut.InstalledFolder ?? shortcut.Folder;
+        if (Shortcut.ValidateName(name) is not null || Graft.ValidateFolder(folder) is not null) return null;
+        if (Shortcuts.Any(other => other.Id != shortcut.Id
+            && (other.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                || other.InstalledName?.Equals(name, StringComparison.OrdinalIgnoreCase) == true))) return null;
+        // A retry must never retarget another profile's copies of a reused folder.
+        if (!folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase)
+            && (Shortcuts.Any(s => s.Id != shortcut.Id && s.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))
+                || Fs.Exists(GraftPaths.Profile(folder)))) return null;
+        var installed = shortcut.Copy();
+        installed.Name = name;
+        installed.Folder = folder;
+        return installed;
+    }
+
     /// Why a delete must not start at all. Deleting the profile of a Claude that
     /// is open used to remove the shortcut and then refuse the folder, leaving a
     /// login and a history nothing in Graft could reach again.
@@ -245,16 +311,8 @@ public sealed class ShortcutStore
     /// only goes when explicitly asked for, and never while another shortcut
     /// still points at it. Returns a message when the profile could not be
     /// removed. The installer removes the desktop link after this succeeds.
-    public string? Delete(Guid id, bool deletingProfile = false) => StateLock.Run(() =>
-    {
-        string? problem = null;
-        SidebarSync.WithLaunchLock(held =>
-        {
-            if (!held) throw new StateBusyException();
-            problem = DeleteUnlocked(id, deletingProfile);
-        });
-        return problem;
-    });
+    public string? Delete(Guid id, bool deletingProfile = false) =>
+        StateLock.Run(() => SidebarSync.WithAvailableLaunchLock(() => DeleteUnlocked(id, deletingProfile)), TimeSpan.Zero);
 
     private string? DeleteUnlocked(Guid id, bool deletingProfile)
     {
@@ -262,8 +320,7 @@ public sealed class ShortcutStore
         if (Get(id) is not Shortcut shortcut) return null;
         // The confirmation can outlive a change to the folder or another shortcut using it.
         var saved = new ShortcutStore();
-        if (saved.LoadError is not null || !JsonSerializer.SerializeToUtf8Bytes(saved.Shortcuts, Options)
-                .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(Shortcuts, Options)))
+        if (saved.LoadError is not null || !Matches(saved.Shortcuts))
             throw new UnreadableStateException(File, null);
         var sharedWithAnother = SharesFolder(shortcut);
 
@@ -292,8 +349,8 @@ public sealed class ShortcutStore
             try { System.IO.File.Move(backup, File, overwrite: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                LoadError = L10n.Format("Restore {0} as shortcuts.json and reopen Graft before changing profiles.", backup);
-                throw new IOException(LoadError, e);
+                RecoveryError = L10n.Format("Restore {0} as shortcuts.json and reopen Graft before changing profiles.", backup);
+                throw new IOException(RecoveryError, e);
             }
             throw;
         }

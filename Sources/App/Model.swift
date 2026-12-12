@@ -176,15 +176,20 @@ final class ShortcutStore: ObservableObject {
     var shortcuts: [Shortcut] {
         get { savedShortcuts }
         set {
-            guard loadProblem == nil else { return }
-            guard write(newValue) else { saveFailed.send(saveProblem); return }
-            savedShortcuts = newValue
+            let problem = withListLock {
+                guard write(newValue) else { return saveProblem }
+                savedShortcuts = newValue
+                return nil
+            }
+            if let problem { saveFailed.send(problem) }
         }
     }
 
     private let file: URL = Graft.shortcutsFile
+    private let removeProfile: (URL) throws -> Void
 
-    init() {
+    init(removeProfile: @escaping (URL) throws -> Void = Graft.deleteProfileUnderLocks) {
+        self.removeProfile = removeProfile
         guard let decoded = Graft.readState(at: file, empty: [Shortcut]()),
               Set(decoded.map(\.id)).count == decoded.count else {
             loadProblem = Graft.unreadableList(file)
@@ -195,6 +200,26 @@ final class ShortcutStore: ObservableObject {
 
     private var saveProblem: String {
         L10n.format("Graft could not save %@. Check the folder and try again.", file.lastPathComponent)
+    }
+
+    // Edits need to exclude a deletion, but typing a name need not wait for a chat sweep.
+    private func withListLock(_ edit: () -> String?) -> String? {
+        if let loadProblem { return loadProblem }
+        let folder = file.deletingLastPathComponent()
+        try? Graft.fm.createDirectory(at: folder, withIntermediateDirectories: true,
+                                      attributes: [.posixPermissions: 0o700])
+        let fd = Darwin.open(folder.appending(path: "shortcuts.lock").path,
+                             O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return saveProblem }
+        defer { Darwin.close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return Graft.StateLockError.unavailable.localizedDescription }
+        defer { flock(fd, LOCK_UN) }
+        guard !Graft.isSymlink(file), let current = Graft.readState(at: file, empty: [Shortcut]())
+        else { return Graft.unreadableList(file) }
+        guard current == savedShortcuts else {
+            return L10n.text("The shortcut list changed. Reopen Graft before editing it.")
+        }
+        return edit()
     }
 
     private func write(_ list: [Shortcut]) -> Bool {
@@ -210,15 +235,46 @@ final class ShortcutStore: ObservableObject {
 
     func shortcut(_ id: UUID) -> Shortcut? { shortcuts.first { $0.id == id } }
 
-    // A completed install can arrive after another edit. Keep those choices and publish the bundle in one write.
-    func recordInstallation(_ target: Shortcut) -> Shortcut? {
-        guard let index = shortcuts.firstIndex(where: { $0.id == target.id }) else { return nil }
-        var installed = shortcuts[index]
-        installed.name = target.name
-        installed.folder = target.folder
-        installed.installedName = target.name
-        shortcuts[index] = installed
-        return shortcut(target.id) == installed ? installed : nil
+    func recordInstallation(_ target: Shortcut, among original: [Shortcut], publish: () throws -> Void) throws {
+        let problem = withListLock {
+            guard let index = shortcuts.firstIndex(where: { $0.id == target.id }),
+                  installationStillCurrent(target, current: shortcuts[index], original: original) else {
+                return L10n.text("The shortcut list changed. Reopen Graft before editing it.")
+            }
+            var next = shortcuts
+            next[index].name = target.name
+            next[index].folder = target.folder
+            next[index].installedName = target.name
+            do { try publish() } catch { return error.localizedDescription }
+            guard write(next) else { return saveProblem }
+            savedShortcuts = next
+            return nil
+        }
+        if let problem { throw Installer.InstallError.writeFailed(problem) }
+    }
+
+    // Signing can outlast a chat prompt or a change to a different shortcut.
+    private func installationStillCurrent(_ target: Shortcut, current: Shortcut, original: [Shortcut]) -> Bool {
+        guard var before = original.first(where: { $0.id == target.id }) else { return false }
+        before.stopAskingChatsFor = current.stopAskingChatsFor
+        guard before == current else { return false }
+        if case let .shortcut(id) = target.source,
+           original.first(where: { $0.id == id })?.folder != shortcut(id)?.folder { return false }
+        let previous = Dictionary(original.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for other in shortcuts where other.id != target.id {
+            let old = previous[other.id]
+            if old?.folder != other.folder,
+               Graft.isNamed(other.folder, target.folder) || Graft.isNamed(other.folder, current.folder)
+                || Graft.samePath(other.profileDir, target.profileDir) || Graft.samePath(other.profileDir, current.profileDir) {
+                return false
+            }
+            if old?.name != other.name, Graft.isNamed(other.name, target.name) { return false }
+            if let name = other.installedName, old?.installedName != name,
+               Graft.isNamed(name, target.name) || current.installedName.map({ Graft.isNamed(name, $0) }) == true {
+                return false
+            }
+        }
+        return true
     }
 
     /// What to call a profile on screen. Claude's own has no shortcut standing
@@ -235,10 +291,15 @@ final class ShortcutStore: ObservableObject {
     /// Returns a message when the profile could not be removed.
     @discardableResult
     func delete(_ id: UUID, deletingProfile: Bool = false) -> String? {
-        if let loadProblem { return loadProblem }
+        do {
+            return try Graft.withDeletionLocks(includingProfile: deletingProfile) {
+                withListLock { deleteUnderLocks(id, deletingProfile: deletingProfile) }
+            }
+        } catch { return error.localizedDescription }
+    }
+
+    private func deleteUnderLocks(_ id: UUID, deletingProfile: Bool) -> String? {
         guard let shortcut = shortcut(id) else { return nil }
-        guard Graft.enterStateLock() else { return Graft.StateLockError.unavailable.localizedDescription }
-        defer { Graft.leaveStateLock() }
         guard Graft.readableMirrorState() != nil else { return Graft.StateLockError.unreadableMirrors.localizedDescription }
 
         // As the disk compares them, which ignores case: `Claude-Work` and
@@ -252,8 +313,6 @@ final class ShortcutStore: ObservableObject {
         let invalidFolder = Graft.validateFolder(shortcut.folder)
         let removingFolder = deletingProfile && !sharedWithAnother
         if removingFolder, let invalidFolder { return invalidFolder }
-        guard !Graft.isSymlink(file), Graft.readState(at: file, empty: [Shortcut]()) == shortcuts
-        else { return Graft.unreadableList(file) }
         var next = shortcuts.filter { $0.id != id }
         for index in next.indices where next[index].source == .shortcut(id) {
             next[index].source = .own
@@ -269,8 +328,13 @@ final class ShortcutStore: ObservableObject {
             return saveProblem
         }
         if removingFolder {
-            do { try Graft.deleteProfile(shortcut.profileDir) }
+            do { try removeProfile(shortcut.profileDir) }
             catch {
+                guard !Graft.isSymlink(file), Graft.exists(file),
+                      Graft.readState(at: file, empty: [Shortcut]()) == next else {
+                    loadProblem = L10n.format("The shortcut list changed during removal. Review the current list and its backup at %@ before reopening Graft.", backup.path)
+                    return loadProblem
+                }
                 if rename(backup.path, file.path) != 0 {
                     loadProblem = L10n.format("Restore %@ as shortcuts.json and reopen Graft before changing profiles.", backup.path)
                     return loadProblem

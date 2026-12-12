@@ -287,6 +287,84 @@ public sealed class WindowsSafetyTests : IDisposable
         });
     }
 
+    [Theory(DisplayName = "a busy state pass or launcher refuses deletion before changing the list or the folder")]
+    [InlineData("state")]
+    [InlineData("launcher")]
+    [InlineData("mutex")]
+    public async Task BusyDeletion(string held)
+    {
+        var store = new ShortcutStore();
+        var work = Shortcut.New("Work", source: ShortcutSource.Own);
+        store.Add(work);
+        Directory.CreateDirectory(work.ProfileDir);
+        var file = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var bytes = File.ReadAllBytes(file);
+        ClaudeProcesses.Enumerate = () => [];
+        var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        void Hold() { inside.SetResult(); release.Wait(); }
+        var holder = Task.Run(() =>
+        {
+            if (held == "state") StateLock.Run(Hold);
+            else if (held == "launcher") SidebarSync.WithLaunchLock(Hold);
+            else
+            {
+                using var mutex = new Mutex(false, SidebarSync.LaunchLockName);
+                mutex.WaitOne();
+                try { Hold(); }
+                finally { mutex.ReleaseMutex(); }
+            }
+        });
+        try
+        {
+            await inside.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var attempt = Task.Run(() => Record.Exception(() => store.Delete(work.Id, deletingProfile: true)));
+            Assert.IsType<StateBusyException>(await attempt.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(bytes, File.ReadAllBytes(file));
+            Assert.True(Directory.Exists(work.ProfileDir));
+            Assert.Same(work, store.Get(work.Id));
+            Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        }
+        finally { release.Set(); await holder; }
+        Assert.Null(store.Delete(work.Id, deletingProfile: true));
+        Assert.False(Directory.Exists(work.ProfileDir));
+    }
+
+    [Fact(DisplayName = "a failed link write leaves only the previous installation eligible for repair")]
+    public void RetryMovedLink()
+    {
+        var store = new ShortcutStore();
+        var work = Shortcut.New("Work", "Old  Work", ShortcutSource.Own);
+        work.InstalledName = work.Name;
+        store.Add(work);
+        Directory.CreateDirectory(work.ProfileDir);
+        ClaudeProcesses.Enumerate = () => [];
+        var edited = work.Copy();
+        edited.Folder = "New Work";
+        Assert.Equal(Graft.ProfileMove.Moved, Graft.MoveProfileFolder(work.Folder, edited.Folder,
+            () => store.UpdateProfile(edited)));
+
+        // The link could not be written, so no installation was recorded before the next launch.
+        store = new ShortcutStore();
+        var retry = store.Get(work.Id)!;
+        var previous = store.LastInstallation(retry);
+        Assert.Equal(edited.Folder, retry.Folder);
+        Assert.True(retry.OwnsNamedLink(work.LinkArguments(), previous));
+        Assert.False(retry.OwnsNamedLink("Other", previous));
+        Assert.False(retry.OwnsNamedLink(work.LinkArguments(), Shortcut.New(work.Name, work.Folder)));
+        var renamed = retry.Copy();
+        renamed.Name = "Design";
+        Assert.False(renamed.OwnsNamedLink(work.LinkArguments(), previous));
+
+        var other = Shortcut.New("Other", work.Folder);
+        store.Add(other);
+        Assert.Null(store.LastInstallation(retry));
+        store.Delete(other.Id);
+        store.RecordInstallation(retry);
+        store.Load();
+        Assert.False(retry.OwnsNamedLink(work.LinkArguments(), store.LastInstallation(store.Get(work.Id))));
+    }
+
     [Fact(DisplayName = "an Open waiting on a moved shortcut cannot recreate or start the previous profile")]
     public void StaleOpen()
     {
@@ -334,8 +412,16 @@ public sealed class WindowsSafetyTests : IDisposable
         Assert.Contains(backup, error.Message);
         Assert.Equal(before, File.ReadAllBytes(backup));
         Assert.True(Directory.Exists(work.ProfileDir));
-        Assert.NotNull(store.LoadError);
+        var warning = store.LoadError;
+        Assert.NotNull(warning);
+        store.Load();
+        Assert.Equal(warning, store.LoadError);
         Assert.Throws<UnreadableStateException>(() => store.Save());
+        Assert.Throws<UnreadableStateException>(() => store.Add(Shortcut.New("New")));
+        File.Move(backup, file, overwrite: true);
+        store.Load();
+        Assert.Null(store.LoadError);
+        Assert.NotNull(store.Get(work.Id));
     }
 
     [Fact(DisplayName = "an old link cannot recreate a folder removed while Open was waiting")]

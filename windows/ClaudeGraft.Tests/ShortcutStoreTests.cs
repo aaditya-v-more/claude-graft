@@ -51,11 +51,32 @@ public sealed class ShortcutStoreTests : IDisposable
         Assert.NotNull(Graft.ValidateFolder("--stop-sharing"));
     }
 
+    [Theory(DisplayName = "quoted and legacy commands keep every space in the profile folder")]
+    [InlineData("Work Account")]
+    [InlineData("Work  Account")]
+    [InlineData("Work   Team  Account")]
+    public void LinkSpacing(string folder)
+    {
+        var shortcut = Shortcut.New("Design", folder);
+        var legacy = folder.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var exe in new[] { "GraftLaunch.exe", "\"C:\\Program Files\\GraftLaunch.exe\"" })
+        {
+            var quoted = $"{exe} {shortcut.LinkArguments()}";
+            var unquoted = $"{exe} {folder}";
+            Assert.Equal(folder, Shortcut.LinkFolder([folder], quoted));
+            Assert.Equal(folder, Shortcut.LinkFolder(legacy, unquoted));
+            if (!OperatingSystem.IsWindows()) continue;
+            Assert.Equal(folder, Shortcut.LinkFolder(WindowsCommandLine.Parse(quoted)[1..], quoted));
+            Assert.Equal(folder, Shortcut.LinkFolder(WindowsCommandLine.Parse(unquoted)[1..], unquoted));
+        }
+        Assert.Null(Shortcut.LinkFolder(legacy, "GraftLaunch.exe Different Account"));
+    }
+
     [Fact(DisplayName = "the desktop name is checked before a folder move or a change to the list")]
     public void CheckBeforeMove()
     {
         var page = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Here())!, "..", "ClaudeGraft", "MainPage.xaml.cs"));
-        var check = page.IndexOf("Installer.CheckInstall(shortcut, existing)", StringComparison.Ordinal);
+        var check = page.IndexOf("Installer.CheckInstall(shortcut, previousLink)", StringComparison.Ordinal);
         Assert.True(check >= 0 && check < page.IndexOf("Graft.MoveProfileFolder(", StringComparison.Ordinal));
         Assert.True(check < page.IndexOf("App.Store.Add(shortcut)", StringComparison.Ordinal));
     }
@@ -70,6 +91,32 @@ public sealed class ShortcutStoreTests : IDisposable
         Assert.Single(reloaded.Shortcuts);
         Assert.Equal("Work", reloaded.Shortcuts[0].Name);
         Assert.Equal(SourceKind.Own, reloaded.Shortcuts[0].Source.Kind);
+    }
+
+    [Fact(DisplayName = "an old chat prompt, editor and installation cannot undo an Auto-start opt-out")]
+    public void IndependentEdits()
+    {
+        var store = new ShortcutStore();
+        var row = Shortcut.New("Work", source: ShortcutSource.Own);
+        row.KeepWarm = true;
+        store.Add(row);
+        var draft = row.Copy();
+        draft.Name = "Studio";
+        store.SetKeepWarm(row.Id, false);
+        Assert.True(row.KeepWarm);
+        store.StopAskingChats(row.Id, "account");
+        Assert.False(new ShortcutStore().Get(row.Id)!.KeepWarm);
+        store.UpdateProfile(draft);
+        store.RecordInstallation(draft);
+        var saved = new ShortcutStore().Get(row.Id)!;
+        Assert.False(saved.KeepWarm);
+        Assert.Equal("account", saved.StopAskingChatsFor);
+        Assert.Equal("Studio", saved.InstalledName);
+
+        store.Delete(row.Id);
+        Assert.Throws<UnreadableStateException>(() => store.SetKeepWarm(row.Id, true));
+        Assert.Throws<UnreadableStateException>(() => store.StopAskingChats(row.Id, "other"));
+        Assert.Empty(new ShortcutStore().Shortcuts);
     }
 
     [Fact(DisplayName = "a source that would loop back is not offered")]

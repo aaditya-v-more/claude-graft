@@ -58,6 +58,7 @@ public sealed class ManualUpdatesTests : IDisposable
 {
     private readonly TempDir _t = new();
     private readonly string _folder;
+    private readonly Func<bool> _managed = ManualUpdates.Managed;
 
     public ManualUpdatesTests()
     {
@@ -70,6 +71,7 @@ public sealed class ManualUpdatesTests : IDisposable
     public void Dispose()
     {
         GraftPaths.ProfilesRootOverride = null;
+        ManualUpdates.Managed = _managed;
         ManualUpdates.Folder = () => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-3p");
         _t.Dispose();
@@ -119,6 +121,7 @@ public sealed class ManualUpdatesTests : IDisposable
         ManualUpdates.SetEnabled(true);
         var file = Path.Combine(Library, AppliedId + ".json");
         File.WriteAllText(file, """{"disableAutoUpdates":false,"theirs":true}""");
+        Assert.False(ManualUpdates.IsHeld);
         ManualUpdates.SetEnabled(false);
         Assert.True(File.Exists(file));
         Assert.False(Json(Path.GetFileName(file))["disableAutoUpdates"]!.GetValue<bool>());
@@ -152,6 +155,37 @@ public sealed class ManualUpdatesTests : IDisposable
         var contents = $$"""{"disableAutoUpdates":{{value}}}""";
         File.WriteAllText(file, contents);
         Assert.Throws<ManualUpdates.Refusal>(ManualUpdates.Synchronize);
+        Assert.False(ManualUpdates.IsHeld);
+        Assert.Equal(contents, File.ReadAllText(file));
+    }
+
+    [Fact(DisplayName = "a hold belongs to the selected configuration and ends when an administrator takes over")]
+    public void SelectedLocalPolicyOnly()
+    {
+        ManualUpdates.SetEnabled(true);
+        var metadata = Path.Combine(Library, "_meta.json");
+        var original = File.ReadAllText(metadata);
+        var id = Guid.NewGuid().ToString();
+        File.WriteAllText(Path.Combine(Library, id + ".json"), """{"disableAutoUpdates":true}""");
+        File.WriteAllText(metadata, $$"""{"appliedId":"{{id}}"}""");
+        Assert.False(ManualUpdates.IsHeld);
+        File.WriteAllText(metadata, original);
+        Assert.True(ManualUpdates.IsHeld);
+        ManualUpdates.Managed = () => true;
+        ManualUpdates.Synchronize();
+        Assert.False(ManualUpdates.IsHeld);
+    }
+
+    [Theory(DisplayName = "an unreadable, remote or conflicting policy cannot promise manual updates")]
+    [InlineData("{")]
+    [InlineData("""{"disableAutoUpdates":true,"bootstrap.url":"remote"}""")]
+    [InlineData("""{"disableAutoUpdates":true,"autoUpdate.disabled":false}""")]
+    public void PolicyNotConfirmed(string contents)
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, AppliedId + ".json");
+        File.WriteAllText(file, contents);
+        Assert.False(ManualUpdates.IsHeld);
         Assert.Equal(contents, File.ReadAllText(file));
     }
 
@@ -176,7 +210,9 @@ public sealed class ManualUpdatesTests : IDisposable
         ManualUpdates.SetEnabled(true);
         var file = Path.Combine(Library, AppliedId + ".json");
         File.WriteAllText(file, "{}");
+        Assert.False(ManualUpdates.IsHeld);
         ManualUpdates.Synchronize();
+        Assert.True(ManualUpdates.IsHeld);
         Assert.True(Json(Path.GetFileName(file))["disableAutoUpdates"]!.GetValue<bool>());
     }
 }
