@@ -33,6 +33,11 @@ public sealed record PoolAccount
     public string Title(IEnumerable<PoolAccount> others) =>
         DisplayName is null && Email is not null && others.Any(a => a.Id != Id && a.DisplayName is null && string.Equals(a.Email, Email, StringComparison.OrdinalIgnoreCase))
             ? Name + " · " + (OrganizationName ?? OrganizationUuid ?? Id) : Name;
+    public bool AcceptsRenewal(string? account, string? organization)
+        => !string.IsNullOrWhiteSpace(AccountUuid) &&
+            string.Equals(AccountUuid, account, StringComparison.OrdinalIgnoreCase) &&
+            (OrganizationUuid is null || string.Equals(OrganizationUuid, organization, StringComparison.OrdinalIgnoreCase));
+
     public static bool IsAccount(string key) => key.StartsWith(Prefix, StringComparison.Ordinal);
 }
 
@@ -50,7 +55,14 @@ public static class PoolAccounts
 
     private static List<PoolAccount> Read()
     {
-        try { return JsonSerializer.Deserialize<List<PoolAccount>>(System.IO.File.ReadAllBytes(File), Json) ?? throw new JsonException(); }
+        try
+        {
+            var accounts = JsonSerializer.Deserialize<List<PoolAccount>>(System.IO.File.ReadAllBytes(File), Json);
+            var ids = new HashSet<string>();
+            if (accounts is null || accounts.Any(a => string.IsNullOrWhiteSpace(a?.Id) || !ids.Add(a.Id)
+                || a.Sealed is null || a.Scopes is null)) throw new JsonException();
+            return accounts;
+        }
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
     }
@@ -80,8 +92,22 @@ public static class PoolAccounts
     /// A second sign-in to an account already here replaces its login and keeps its id.
     public static PoolAccount Add(PoolAccount account)
     {
-        var accounts = Load();
+        var accounts = Read();
         var index = Existing(accounts, account);
+        return Store(accounts, index, account);
+    }
+
+    public static bool Renew(string id, PoolAccount account)
+    {
+        var accounts = Read();
+        var index = accounts.FindIndex(a => a.Id == id);
+        if (index < 0 || !accounts[index].AcceptsRenewal(account.AccountUuid, account.OrganizationUuid)) return false;
+        Store(accounts, index, account with { Added = accounts[index].Added });
+        return true;
+    }
+
+    private static PoolAccount Store(List<PoolAccount> accounts, int index, PoolAccount account)
+    {
         var stored = index >= 0 ? account with
         {
             Id = accounts[index].Id, IconPreset = accounts[index].IconPreset ?? account.IconPreset, DisplayName = accounts[index].DisplayName,

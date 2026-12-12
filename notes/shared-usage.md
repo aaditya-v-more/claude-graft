@@ -58,6 +58,11 @@ accounts are used in and each one's Auto-start switch, Claudes included. The dro
 show the ones no Claude here is signed in to, under the Claudes; one that is
 also a Claude is that Claude's row already.
 
+Signing in again is tied to the selected row. A known account and organization
+must both match the answer. An older entry without an organization can learn
+one. Cancelling an attempt and starting again from the same row leaves the
+first answer with no claim on the second attempt.
+
 **The plan terms are said once, behind a symbol.** Anthropic's terms for Claude
 plans may not allow one person to combine subscriptions this way. That sentence
 closed the heading's explanation until 25 November 2026, was taken out, and came

@@ -102,6 +102,46 @@ public sealed class PoolAccountsTests : IDisposable
         Assert.Equal("new", PoolAccounts.Unseal(Assert.Single(PoolAccounts.Load()).Sealed));
     }
 
+    [Fact(DisplayName = "renewing changes only the selected login and requires the same account and organization")]
+    public void Renew()
+    {
+        var saved = new PoolAccount
+        {
+            Id = "account:a", AccountUuid = "user", OrganizationUuid = "work", DisplayName = "Mine",
+            Added = DateTimeOffset.UnixEpoch, Sealed = "before", KeepWarm = true, IconPreset = "blue",
+        };
+        PoolAccounts.Save([saved]);
+        var answer = saved with
+        {
+            Id = "account:other", OrganizationUuid = "WORK", DisplayName = null,
+            Added = DateTimeOffset.UtcNow, Sealed = "after", KeepWarm = false, IconPreset = null,
+        };
+        Assert.False(PoolAccounts.Renew("gone", answer));
+        Assert.False(PoolAccounts.Renew(saved.Id, answer with { AccountUuid = "another" }));
+        Assert.False(PoolAccounts.Renew(saved.Id, answer with { AccountUuid = null }));
+        Assert.False(PoolAccounts.Renew(saved.Id, answer with { OrganizationUuid = "other" }));
+        Assert.False(PoolAccounts.Renew(saved.Id, answer with { OrganizationUuid = null }));
+        Assert.Equal("before", Assert.Single(PoolAccounts.Load()).Sealed);
+        Assert.True(PoolAccounts.Renew(saved.Id, answer));
+        var updated = Assert.Single(PoolAccounts.Load());
+        Assert.Equal((saved.Id, saved.DisplayName, saved.IconPreset, saved.Added, true, "after"),
+            (updated.Id, updated.DisplayName, updated.IconPreset, updated.Added, updated.KeepWarm, updated.Sealed));
+    }
+
+    [Fact(DisplayName = "adding an account never saves over an unreadable account list")]
+    public void UnreadableAccounts()
+    {
+        PoolAccounts.Save([]);
+        foreach (var broken in new[] { "[", "[null]", "[{\"id\":\"a\",\"sealed\":null}]" })
+        {
+            File.WriteAllText(PoolAccounts.File, broken);
+            Assert.Empty(PoolAccounts.Load());
+            Assert.ThrowsAny<System.Text.Json.JsonException>(() =>
+                PoolAccounts.Add(new PoolAccount { Id = "account:a", Sealed = "test" }));
+            Assert.Equal(broken, File.ReadAllText(PoolAccounts.File));
+        }
+    }
+
     [Fact(DisplayName = "each account is given a colour once, in the order added, never one a Claude already wears")]
     public void Colours()
     {

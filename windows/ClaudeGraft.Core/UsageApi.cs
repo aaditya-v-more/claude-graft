@@ -38,7 +38,10 @@ public static class UsageApi
         }
     }
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        UseCookies = false, AllowAutoRedirect = false,
+    }) { Timeout = TimeSpan.FromSeconds(10) };
     private static readonly HttpClient ProfileHttp = new(new SocketsHttpHandler
     {
         UseCookies = false, UseProxy = false, AllowAutoRedirect = false,

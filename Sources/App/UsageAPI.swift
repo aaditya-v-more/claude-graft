@@ -15,8 +15,41 @@ enum UsageAPI {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration)
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        return URLSession(configuration: configuration, delegate: DirectRequests(), delegateQueue: nil)
     }()
+
+    // A redirect must never replay a request carrying a login or a one-time code.
+    private final class DirectRequests: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static func perform(_ request: URLRequest, attempt: Progress? = nil) throws -> (data: Data?, response: HTTPURLResponse) {
+        var result: Result<(Data?, HTTPURLResponse), Error>?
+        let finished = DispatchSemaphore(value: 0)
+        let task = session.dataTask(with: request) { data, response, error in
+            if let error { result = .failure(error) }
+            else if let http = response as? HTTPURLResponse { result = .success((data, http)) }
+            else { result = .failure(Failure.unreadable) }
+            finished.signal()
+        }
+        attempt?.cancellationHandler = { task.cancel() }
+        defer { attempt?.cancellationHandler = nil }
+        guard attempt?.isCancelled != true else { task.cancel(); throw URLError(.cancelled) }
+        task.resume()
+        // A timed-out caller must not read a result the completion is still writing.
+        guard finished.wait(timeout: .now() + request.timeoutInterval + 5) == .success else {
+            task.cancel()
+            throw URLError(.timedOut)
+        }
+        guard let result else { throw Failure.unreadable }
+        return try result.get()
+    }
 
     struct Reading: Equatable {
         /// Nil when the account has no five-hour limit.
@@ -97,23 +130,10 @@ enum UsageAPI {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
 
-        var payload: Data?
-        var response: URLResponse?
-        var failure: Error?
-        let finished = DispatchSemaphore(value: 0)
-        session.dataTask(with: request) { data, urlResponse, error in
-            payload = data
-            response = urlResponse
-            failure = error
-            finished.signal()
-        }.resume()
-        _ = finished.wait(timeout: .now() + timeout + 5)
-
-        if let failure { throw failure }
-        let http = response as? HTTPURLResponse
-        let code = http?.statusCode ?? 0
+        let (payload, http) = try perform(request)
+        let code = http.statusCode
         guard code == 200 else {
-            let header = http?.value(forHTTPHeaderField: "Retry-After")
+            let header = http.value(forHTTPHeaderField: "Retry-After")
             throw Failure.http(code, retryAfter: header.flatMap(TimeInterval.init))
         }
         guard let payload,

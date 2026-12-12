@@ -466,11 +466,11 @@ public sealed partial class MainPage : Page
         if (sender is not FrameworkElement { Tag: LenderLine line } || line.Staged) return;
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), line.Claude.SharingKey, line.Key, false);
+            var next = SharedChats.SetLender(UsageSharing.Read(), line.Claude.SharingKey, line.Key, false);
             next.Save();
             PoolAccounts.ForgetUnused(next);
         }
-        catch (IOException ex) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
     }
@@ -546,11 +546,11 @@ public sealed partial class MainPage : Page
         }
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), borrower, lender, on);
+            var next = SharedChats.SetLender(UsageSharing.Read(), borrower, lender, on);
             next.Save();
             PoolAccounts.ForgetUnused(next);
         }
-        catch (IOException ex) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
     }
@@ -593,10 +593,11 @@ public sealed partial class MainPage : Page
         if (account is null) return;
         try
         {
+            var sharing = UsageSharing.Read();
             var stored = PoolAccounts.Add(account);
-            SharedChats.SetLender(UsageSharing.Load(), borrower, stored.Id, true).Save();
+            SharedChats.SetLender(sharing, borrower, stored.Id, true).Save();
         }
-        catch (IOException ex) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
     }

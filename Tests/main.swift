@@ -1719,6 +1719,8 @@ do {
     check(UsageAPI.session.configuration.urlCache == nil
             && UsageAPI.session.configuration.requestCachePolicy == .reloadIgnoringLocalCacheData,
           "a borrowed token goes out through a session that writes nothing down")
+    check(UsageAPI.session.configuration.httpCookieStorage == nil && UsageAPI.session.configuration.urlCredentialStorage == nil,
+          "one account's requests cannot supply cookies or credentials to the next")
     let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let sourceFiles = (fm.enumerator(at: repoRoot.appending(path: "Sources"), includingPropertiesForKeys: nil)?
         .compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "swift" }
@@ -7843,6 +7845,13 @@ do {
     var again = account("account:fresh", uuid: "a", sealed: "renewed")
     again.scopes = AccountSignIn.scopes
     pool.renew("account:a", with: again)
+    pool.renew("account:a", with: account("account:b", uuid: "b", sealed: "wrong"))
+    pool.renew("account:a", with: account("account:c", uuid: nil, sealed: "unknown"))
+    check(pool.accounts.first?.sealed == "renewed" && UsagePoolController().accounts.first?.sealed == "renewed",
+          "a missing or different identity cannot replace the selected account")
+    check(personal.acceptsRenewal(Allowance(account: "LOGIN", organization: "ORG-A"))
+            && unseen.acceptsRenewal(personal) && !personal.acceptsRenewal(team) && !personal.acceptsRenewal(unseen),
+          "a renewal can learn its organization but cannot switch it or forget it")
     let renewed = pool.accounts.first
     check(pool.accounts.count == 1 && renewed?.id == "account:a" && renewed?.sealed == "renewed"
             && renewed?.scopes == AccountSignIn.scopes && renewed?.name == "Work" && renewed?.iconPreset == .violet

@@ -486,6 +486,8 @@
   "Sign in to another account": "Вход в другую учётную запись",
   "Finish signing in in your browser. Choose the account this Claude should draw on; it cannot be the one this Claude already uses.": "Завершите вход в браузере. Выберите учётную запись, которой будет пользоваться этот Claude; это не может быть та, которой он уже пользуется.",
   "Cancel": "Отмена",
+  "Choose the same account and organization to sign in again.": "Для повторного входа выберите тот же аккаунт и ту же организацию.",
+  "The sign-in request timed out. Try again.": "Время ожидания входа истекло. Попробуйте ещё раз.",
   "The account was not added": "Учётная запись не добавлена",
   "Turn On": "Включить",
   "OK": "ОК",

@@ -36,8 +36,13 @@ public sealed partial class AccountsPage : Page
 
     private void Save(List<string> order)
     {
-        var sharing = UsageSharing.Load() with { Order = order };
-        sharing.Save();
+        try { (UsageSharing.Read() with { Order = order }).Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            Draw();
+            _ = Warn(L10n.Text("Could not save the account change"), ex.Message);
+            return;
+        }
         Draw();
         App.Instance.SyncSharingSoon();
     }
@@ -384,7 +389,7 @@ public sealed partial class AccountsPage : Page
         ToolTipService.SetToolTip(again, L10n.Text("Replaces this account's login with a new one, for another year"));
         AutomationProperties.SetName(again, L10n.Format("Sign in to {0} again", title));
         AutomationProperties.SetAutomationId(again, Spoken.Id("accounts", account.Id, "signInAgain"));
-        again.Click += async (_, _) => await SignInAgain();
+        again.Click += async (_, _) => await SignInAgain(account);
         var rename = At(new Button { Content = L10n.Text("Rename") }, 2);
         AutomationProperties.SetName(rename, L10n.Format("Rename {0}", title));
         AutomationProperties.SetAutomationId(rename, Spoken.Id("accounts", account.Id, "rename"));
@@ -445,7 +450,7 @@ public sealed partial class AccountsPage : Page
         await dialog.ShowAsync();
     }
 
-    private async Task SignInAgain()
+    private async Task SignInAgain(PoolAccount expected)
     {
         if (_signingIn) return;
         _signingIn = true;
@@ -455,13 +460,13 @@ public sealed partial class AccountsPage : Page
             using var cancel = new CancellationTokenSource();
             var waiting = new ContentDialog
             {
-                Title = L10n.Text("Sign in to another account"),
+                Title = L10n.Format("Sign in to {0} again", expected.Name),
                 Content = new TextBlock { Text = L10n.Text("Finish signing in in your browser."), TextWrapping = TextWrapping.Wrap },
                 CloseButtonText = L10n.Text("Cancel"),
             };
             Dialogs.Prepare(waiting, XamlRoot);
             waiting.Closed += (_, _) => cancel.Cancel();
-            var signIn = AccountSignIn.Run(null, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token);
+            var signIn = AccountSignIn.Run(null, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token, renewing: expected);
             var shown = waiting.ShowAsync().AsTask();
             PoolAccount? account = null;
             string? failure = null;
@@ -473,8 +478,19 @@ public sealed partial class AccountsPage : Page
             await shown;
             if (failure is not null) await Warn(L10n.Text("The account was not added"), failure);
             if (account is null) return;
-            try { PoolAccounts.Add(account); }
-            catch (IOException ex) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
+            try
+            {
+                if (!PoolAccounts.Renew(expected.Id, account))
+                {
+                    await Warn(L10n.Text("The account was not added"), L10n.Text("Choose the same account and organization to sign in again."));
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                await Warn(L10n.Text("The account was not added"), ex.Message);
+                return;
+            }
             App.Instance.SyncSharingSoon();
         }
         finally

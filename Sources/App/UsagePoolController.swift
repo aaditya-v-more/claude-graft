@@ -73,6 +73,14 @@ struct Allowance: Equatable {
             && (organization == nil || other.organization == nil || organization == other.organization)
     }
 
+    // An old entry can learn its organization. A known one needs a positive match.
+    func acceptsRenewal(_ login: Allowance?) -> Bool {
+        guard let login, !account.isEmpty, account.caseInsensitiveCompare(login.account) == .orderedSame
+        else { return false }
+        guard let organization else { return true }
+        return login.organization?.caseInsensitiveCompare(organization) == .orderedSame
+    }
+
     /// What each goes by wherever accounts are counted: the login alone,
     /// until two organizations are seen under it.
     static func names(_ known: [String: Allowance]) -> [String: String] {
@@ -691,7 +699,8 @@ final class UsagePoolController: ObservableObject {
     /// A new login in the old one's place: its name, its colour and the
     /// Claudes drawing on it stay as they were.
     func renew(_ id: String, with account: PoolAccount) {
-        guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = accounts.firstIndex(where: { $0.id == id }),
+              accounts[index].allowance?.acceptsRenewal(account.allowance) == true else { return }
         var stored = account
         stored.id = id
         stored.iconPreset = accounts[index].iconPreset
