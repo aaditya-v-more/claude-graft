@@ -159,6 +159,7 @@ public sealed class ShortcutStore
     /// use, so a pair an older version left sharing one can still be untangled.
     public string? Conflict(Shortcut shortcut, Shortcut? existing)
     {
+        if (Shortcut.ValidateName(shortcut.Name) is string problem) return problem;
         var others = Shortcuts.Where(s => s.Id != shortcut.Id).ToList();
         var movesHere = existing is null
             || !existing.Folder.Equals(shortcut.Folder, StringComparison.OrdinalIgnoreCase);

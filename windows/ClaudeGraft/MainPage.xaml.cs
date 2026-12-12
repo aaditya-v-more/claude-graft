@@ -923,6 +923,13 @@ public sealed partial class MainPage : Page
             var previousName = existing?.Name;
             var previousFolder = existing?.Folder;
 
+            try { Installer.CheckInstall(shortcut, existing); }
+            catch (Installer.InstallException ex)
+            {
+                await Warn(L10n.Text("Could not create the shortcut"), ex.Message);
+                return false;
+            }
+
             // A changed folder moves the profile's chats and login to the new
             // name rather than abandoning them at the old one. Its Claude must be
             // closed first — moving the files it has open could lose a chat — and
@@ -944,6 +951,11 @@ public sealed partial class MainPage : Page
                 catch (StateBusyException e)
                 {
                     await Warn(L10n.Text("The profile was not moved"), e.Message);
+                    return false;
+                }
+                catch (UnreadableStateException e)
+                {
+                    await Warn(L10n.Text("The profile was not moved"), RetryAfterReading(e));
                     return false;
                 }
                 if (moved == Graft.ProfileMove.TargetExists)
@@ -979,10 +991,10 @@ public sealed partial class MainPage : Page
 
             try
             {
-                Installer.Install(shortcut);
+                Installer.Install(shortcut, existing);
                 // A rename leaves the old-named .lnk behind; clear it.
-                if (previousName is not null && !string.Equals(previousName, shortcut.Name, StringComparison.OrdinalIgnoreCase))
-                    Installer.RemoveLink(previousName);
+                if (existing is not null && !string.Equals(previousName, shortcut.Name, StringComparison.OrdinalIgnoreCase))
+                    Installer.Uninstall(existing);
                 shortcut.InstalledName = shortcut.Name;
                 App.Store.Update(shortcut);
                 WindowIdentity.IconsChanged();
@@ -1049,6 +1061,11 @@ public sealed partial class MainPage : Page
             await Warn(L10n.Text("Nothing was removed"), e.Message);
             return;
         }
+        catch (UnreadableStateException e)
+        {
+            await Warn(L10n.Text("Nothing was removed"), RetryAfterReading(e));
+            return;
+        }
         catch (Exception e)
         {
             Diagnostics.Note("profile.removeFailed", new Dictionary<string, object?>
@@ -1063,6 +1080,9 @@ public sealed partial class MainPage : Page
 
         if (problem is not null) await Warn(L10n.Text("The profile folder was kept"), problem);
     }
+
+    private static string RetryAfterReading(UnreadableStateException error) =>
+        L10n.Format("Claude Graft could not read {0}. Try again when the file is readable.", Path.GetFileName(error.Path));
 
     private Task WarnListUnreadable() => Warn(L10n.Text("The profile list could not be read"),
         L10n.Text("shortcuts.json in %APPDATA%\\ClaudeGraft would not read, so nothing is saved over it until it does. Your profiles and their chats are untouched."));

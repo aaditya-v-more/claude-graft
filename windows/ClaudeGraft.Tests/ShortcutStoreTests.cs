@@ -24,6 +24,42 @@ public sealed class ShortcutStoreTests : IDisposable
     public void DerivesFolderFromName(string name, string expected) =>
         Assert.Equal(expected, Shortcut.FolderName(name));
 
+    [Theory(DisplayName = "a shortcut cannot be saved under a path or reserved Windows name")]
+    [InlineData(@"..\Other")]
+    [InlineData(@"C:\Other")]
+    [InlineData("sub/name")]
+    [InlineData("NUL.txt")]
+    [InlineData("Claude.")]
+    [InlineData("cLaUdE")]
+    [InlineData("Claude Graft")]
+    public void InvalidLinkName(string name)
+    {
+        var store = new ShortcutStore();
+        Assert.NotNull(store.Conflict(Shortcut.New(name, folder: "Claude-Work"), null));
+    }
+
+    [Fact(DisplayName = "a shortcut passes a folder with spaces as one argument and recognises only its own links")]
+    public void LinkFolder()
+    {
+        var shortcut = Shortcut.New("Design", folder: "Work Account");
+        Assert.Equal("\"Work Account\"", shortcut.LinkArguments());
+        Assert.True(shortcut.MatchesLink(shortcut.LinkArguments()));
+        Assert.True(shortcut.MatchesLink("work account"));
+        Assert.False(shortcut.MatchesLink("Work"));
+        Assert.False(shortcut.MatchesLink("\"Work Account 2\""));
+        Assert.NotNull(Graft.ValidateFolder(ChimeHook.Flag));
+        Assert.NotNull(Graft.ValidateFolder("--stop-sharing"));
+    }
+
+    [Fact(DisplayName = "the desktop name is checked before a folder move or a change to the list")]
+    public void CheckBeforeMove()
+    {
+        var page = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Here())!, "..", "ClaudeGraft", "MainPage.xaml.cs"));
+        var check = page.IndexOf("Installer.CheckInstall(shortcut, existing)", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < page.IndexOf("Graft.MoveProfileFolder(", StringComparison.Ordinal));
+        Assert.True(check < page.IndexOf("App.Store.Add(shortcut)", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "the store round-trips through its json file")]
     public void RoundTrips()
     {

@@ -954,6 +954,10 @@ do {
     try? fm.moveItem(at: holderApp, to: holderRenamed)
     check(Installer.installedBundle(for: holder, among: store.shortcuts).map { Graft.samePath($0, holderRenamed) } == true,
           "a created shortcut's app renamed in Finder is still found with a new shortcut on its folder")
+    let collision = Shortcut(name: "Renamed Holder", source: .own)
+    let created = try? Installer.install(collision, sourceDir: nil, among: [holder, collision])
+    check(created == nil && Installer.describedProfile(of: holderRenamed).map { Graft.samePath($0, holder.profileDir) } == true,
+          "a new shortcut cannot replace another shortcut's app under its Finder name")
     try? fm.moveItem(at: holderRenamed, to: holderApp)
     for leftover in [holderApp, holder.profileDir, spareFolder, spareNext] { try? fm.removeItem(at: leftover) }
 
@@ -1009,8 +1013,21 @@ do {
         check(refusal?.contains("Drift.app") == true
                 && driftedApp.flatMap(Installer.describedProfile(of:)).map { $0.lastPathComponent == "Claude-Drift" } == true,
               "a new shortcut finding another's app \(place) is refused it, and the app still opens its folder")
+        let list = [drifted, newcomer]
+        check(ProfileOpener.bundle(for: newcomer, among: list) == nil
+                && Installer.namedBundle(for: newcomer, among: list) == nil,
+              "neither the folder scan nor the name fallback hands another shortcut's app to the newcomer \(place)")
     }
-    if let driftedApp { try? fm.removeItem(at: driftedApp) }
+    if let driftedApp {
+        let draft = Shortcut(name: "Drift", folder: "Claude-Drift-2", source: .own)
+        let file = driftedApp.appending(path: "Contents/Resources/graft.json")
+        try! Data("broken".utf8).write(to: file)
+        check(!Installer.refreshConfig(for: draft, sourceDir: nil, among: [drifted, draft]),
+              "a draft cannot repair a namesake's unreadable app onto its own folder")
+        Installer.uninstall(draft, among: [drifted, draft])
+        check(Installer.isGraftBundle(driftedApp), "discarding the draft leaves the unreadable app with its owner")
+        try? fm.removeItem(at: driftedApp)
+    }
     for folder in ["Claude-Drift", "Claude-Drift-New", "Claude-Drift-2"] {
         try? fm.removeItem(at: Graft.applicationSupport.appending(path: folder))
     }

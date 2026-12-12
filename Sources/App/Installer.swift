@@ -82,9 +82,12 @@ enum Installer {
     static func installedBundle(for shortcut: Shortcut, among shortcuts: [Shortcut] = []) -> URL? {
         let others = shortcuts.filter { $0.id != shortcut.id }
         let theirs = others.compactMap(\.installedName)
+        func available(_ name: String) -> Bool {
+            shortcut.installedName.map { Graft.isNamed($0, name) } == true
+                || !theirs.contains(where: { Graft.isNamed($0, name) })
+        }
         for directory in searchDirectories {
-            for name in names(of: shortcut) where name == shortcut.installedName
-                || !theirs.contains(where: { Graft.isNamed($0, name) }) {
+            for name in names(of: shortcut) where available(name) {
                 let candidate = directory.appending(path: "\(name).app")
                 if describes(candidate, shortcut.profileDir) { return candidate }
             }
@@ -97,7 +100,8 @@ enum Installer {
             let candidates = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles])) ?? []
             if let found = candidates.sorted(by: { $0.path < $1.path })
-                .first(where: { describes($0, shortcut.profileDir) }) { return found }
+                .first(where: { describes($0, shortcut.profileDir)
+                    && available($0.deletingPathExtension().lastPathComponent) }) { return found }
         }
         return nil
     }
@@ -113,8 +117,9 @@ enum Installer {
     /// launch is what left a shortcut opening an empty profile.
     static func namedBundle(for shortcut: Shortcut, among shortcuts: [Shortcut] = []) -> URL? {
         let others = shortcuts.filter { $0.id != shortcut.id }
+        let theirs = others.compactMap(\.installedName)
         for directory in searchDirectories {
-            for name in names(of: shortcut) {
+            for name in names(of: shortcut) where !theirs.contains(where: { Graft.isNamed($0, name) }) {
                 let candidate = directory.appending(path: "\(name).app")
                 guard isGraftBundle(candidate) else { continue }
                 if let profile = describedProfile(of: candidate),
@@ -173,7 +178,7 @@ enum Installer {
                 return L10n.format("“%@” already uses the folder %@. Give this shortcut a folder of its own.",
                                    holder, folder)
             case .nameInUse(let holder, let app):
-                return L10n.format("“%@” was created as %@. Give this shortcut another name.", holder, app)
+                return L10n.format("“%@” already uses %@. Give this shortcut another name.", holder, app)
             case .selfSource:
                 return L10n.text("This shortcut is set to borrow chats from its own profile. Choose a different source.")
             case .missingIcon:
@@ -250,8 +255,12 @@ enum Installer {
         let ownApp = [previous?.installedName, shortcut.installedName].contains {
             $0.map { Graft.isNamed($0, appName) } == true
         } && [previous?.profileDir, shortcut.profileDir].contains { $0.map { describes(bundle, $0) } == true }
-        if !ownApp, fm.fileExists(atPath: bundle.path), let owner = shortcuts.first(where: {
-            $0.id != shortcut.id && $0.installedName.map { Graft.isNamed($0, appName) } == true
+        // Finder can put another shortcut's app at this name without changing its profile.
+        let profile = describedProfile(of: bundle)
+        if !ownApp, fm.fileExists(atPath: bundle.path), let owner = shortcuts.first(where: { other in
+            guard other.id != shortcut.id, let installed = other.installedName else { return false }
+            return Graft.isNamed(installed, appName)
+                || profile.map { Graft.samePath(other.profileDir, $0) } == true
         }) {
             throw InstallError.nameInUse(holder: owner.name.trimmingCharacters(in: .whitespacesAndNewlines),
                                          app: bundle.lastPathComponent)

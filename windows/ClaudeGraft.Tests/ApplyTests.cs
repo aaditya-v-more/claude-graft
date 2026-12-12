@@ -179,6 +179,20 @@ public sealed class DeleteProfileTests : IDisposable
         Assert.False(Directory.Exists(work));
     }
 
+    [Fact(DisplayName = "a profile is kept if its mirror pairs cannot be read before deletion")]
+    public void UnreadablePairsKeepProfile()
+    {
+        var work = Make("Claude-Work");
+        var login = Path.Combine(work, "config.json");
+        File.WriteAllText(login, "{}");
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        var state = Path.Combine(GraftPaths.OwnData, "mirrored-chats.json");
+        File.WriteAllText(state, "{broken");
+        Assert.Throws<UnreadableStateException>(() => Graft.DeleteProfile(work, NothingRunning));
+        Assert.Equal("{}", File.ReadAllText(login));
+        Assert.Equal("{broken", File.ReadAllText(state));
+    }
+
     [Fact(DisplayName = "a file still held open is refused as in use rather than thrown")]
     public void RefusesInUse()
     {

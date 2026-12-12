@@ -22,7 +22,7 @@ public static partial class Graft
         if (trimmed.Length == 0) return L10n.Text("The profile folder needs a name.");
         if (trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(':'))
             return L10n.Text("The profile folder must be a single folder name, not a path.");
-        if (trimmed is "." or ".." || trimmed.StartsWith('.'))
+        if (trimmed is "." or ".." or ChimeHook.Flag or "--stop-sharing" || trimmed.StartsWith('.'))
             return L10n.Format("“{0}” is not a usable folder name.", trimmed);
         if (trimmed.Equals("Claude", StringComparison.OrdinalIgnoreCase)
             || trimmed.Equals(GraftPaths.DefaultFolder, StringComparison.OrdinalIgnoreCase))
@@ -311,12 +311,18 @@ public static partial class Graft
 
     private static ProfileMove MoveProfileFolderUnlocked(string oldFolder, string newFolder)
     {
+        // The old name comes from the saved list and has not passed the editor's checks.
+        if (ValidateFolder(oldFolder) is not null || ValidateFolder(newFolder) is not null)
+            return ProfileMove.Failed;
         var from = Path.GetFullPath(GraftPaths.Profile(oldFolder));
         var to = Path.GetFullPath(GraftPaths.Profile(newFolder));
         if (Fs.SamePath(from, to)) return ProfileMove.NothingToMove;
+        if (Fs.Exists(to) || Fs.IsReparsePoint(to)) return ProfileMove.TargetExists;
+        if (Fs.IsReparsePoint(from)) return ProfileMove.Failed;
         if (!Directory.Exists(from)) return ProfileMove.NothingToMove;
-        if (Fs.Exists(to)) return ProfileMove.TargetExists;
 
+        // A bad state file must leave the profile where the shortcut still opens it.
+        var (mirror, records) = RemapProfileState(from, to);
         try
         {
             // Same volume — both are children of the profiles root — so this is a
@@ -333,7 +339,8 @@ public static partial class Graft
             return ProfileMove.Failed;
         }
 
-        RenameProfileInState(from, to);
+        SaveMirrorState(mirror);
+        records?.Save(SessionRecordStateFile);
         Diagnostics.Note("profile.move", new Dictionary<string, object?>
         {
             ["from"] = from, ["to"] = to,
@@ -345,7 +352,7 @@ public static partial class Graft
     /// profile folder to sit at the new one instead. String work on the stored
     /// keys, not a re-resolve, so it matches how they were written whether or not
     /// the folders still exist by their old names.
-    private static void RenameProfileInState(string oldRoot, string newRoot)
+    private static (MirrorState, SessionRecordState?) RemapProfileState(string oldRoot, string newRoot)
     {
         var mirror = LoadMirrorState();
         var movedPairs = new Dictionary<string, Dictionary<string, string>>();
@@ -361,17 +368,21 @@ public static partial class Graft
             movedPairs[one + PairSeparator + other] = value;
         }
         mirror.Pairs = movedPairs;
-        SaveMirrorState(mirror);
 
         var records = SessionRecordState.Load(SessionRecordStateFile);
         var moved = false;
         foreach (var session in records.Records.Keys.ToList())
-            if (RemapPath(records.Records[session], oldRoot, newRoot) is string moved2)
+        {
+            var path = records.Records[session];
+            if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
+                throw new UnreadableStateException(SessionRecordStateFile, null);
+            if (RemapPath(path, oldRoot, newRoot) is string moved2)
             {
                 records.Records[session] = moved2;
                 moved = true;
             }
-        if (moved) records.Save(SessionRecordStateFile);
+        }
+        return (mirror, moved ? records : null);
     }
 
     /// A path rewritten from under one root to the other, or null when it sat

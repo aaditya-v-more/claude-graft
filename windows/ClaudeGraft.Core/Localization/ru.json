@@ -508,6 +508,7 @@
   "Close Claude first": "Сначала закройте Claude",
   "“{0}” is open. Quit its Claude window before changing the folder — moving a profile's files while Claude is using them could lose chats.": "«{0}» открыт. Закройте его окно Claude, прежде чем менять папку: если перемещать файлы профиля, пока Claude ими пользуется, чаты могут потеряться.",
   "The profile was not moved": "Профиль не перемещён",
+  "Claude Graft could not read {0}. Try again when the file is readable.": "Claude Graft не удалось прочитать файл {0}. Повторите попытку, когда файл будет доступен для чтения.",
   "That folder is already in use": "Эта папка уже используется",
   "A folder named “{0}” already exists. Pick a name that is not in use, so nothing there is overwritten.": "Папка «{0}» уже существует. Выберите неиспользуемое имя, чтобы ничего в ней не перезаписать.",
   "Could not move the profile": "Не удалось переместить профиль",
@@ -646,7 +647,7 @@
   "Claude could not be opened: {0}": "Не удалось открыть Claude: {0}",
   "“{0}” is the name of Claude itself. Pick another.": "«{0}» — имя самого Claude. Выберите другое.",
   "This copy of Claude Graft is missing its launcher.": "В этой копии Claude Graft нет программы запуска.",
-  "A shortcut named “{0}” already exists that Claude Graft did not create.": "Ярлык «{0}» уже существует, и его создал не Claude Graft.",
+  "A shortcut named “{0}” already exists. Choose another name.": "Ярлык «{0}» уже существует. Выберите другое имя.",
   "Open {0} — a Claude Desktop profile": "Открыть {0} — профиль Claude Desktop",
   "Run extra Claude Desktop profiles": "Запуск дополнительных профилей Claude Desktop",
 

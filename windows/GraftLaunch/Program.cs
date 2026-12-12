@@ -39,7 +39,8 @@ if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0]))
     return 1;
 }
 
-var folder = args[0].Trim();
+// Older shortcuts left a multi-word folder unquoted. Its first word may be another login.
+var folder = string.Join(' ', args).Trim();
 Diagnostics.Note("launcher.run", new Dictionary<string, object?> { ["folder"] = folder });
 try
 {

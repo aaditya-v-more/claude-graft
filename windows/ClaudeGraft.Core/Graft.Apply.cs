@@ -78,6 +78,8 @@ public static partial class Graft
         if ((isRunning ?? ClaudeProcesses.IsRunning)(profile))
             throw new ProfileException(ProfileError.Running);
         if (!Fs.IsDirectory(profile)) return;
+        // ForgetMirrors cannot finish deleting the shortcut if the pair list is unreadable.
+        _ = LoadMirrorState();
         try { Directory.Delete(profile, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

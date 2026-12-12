@@ -49,6 +49,21 @@ public sealed class Shortcut
 
     [JsonIgnore] public string ProfileDir => GraftPaths.Profile(Folder);
 
+    public static string? ValidateName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return L10n.Text("The Claude needs a name.");
+        if (name.Trim().Equals("Claude", StringComparison.OrdinalIgnoreCase)
+            || name.Trim().Equals("Claude Graft", StringComparison.OrdinalIgnoreCase))
+            return L10n.Format("“{0}” is the name of Claude itself. Pick another.", name);
+        return Graft.ValidateWindowsName(name.Trim());
+    }
+
+    // WScript stores a command line. A folder containing spaces must reach the launcher whole.
+    public string LinkArguments() => Folder.Contains(' ') ? $"\"{Folder}\"" : Folder;
+
+    public bool MatchesLink(string arguments) =>
+        string.Equals(arguments.Trim().Trim('"'), Folder, StringComparison.OrdinalIgnoreCase);
+
     /// Everything, so an edit that is cancelled or saved loses nothing it did
     /// not show.
     public Shortcut Copy() => (Shortcut)MemberwiseClone();
