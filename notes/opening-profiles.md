@@ -29,16 +29,24 @@ The launcher checks saved paths too. A shortcut's folder and the folder it
 borrows from must be direct children of the profiles directory. A link or
 junction in place of either folder could send a later open to a different
 account. This check leaves links inside the profile alone. On a Mac, only
-the source may be Claude's main profile.
+the source may be Claude's main profile. Open checks the source recorded in
+the selected Mac app before sending it a launch request.
+
+The Mac installer signs a replacement beside its destination. It keeps the
+previous app until the new name and folder are on disk. If saving fails, it
+undoes the swap and releases any new update protection for the rejected
+folder. Sharing starts only after registration succeeds.
 
 **Removal starts with the list.** A confirmation can stay up long enough for
 another shortcut to adopt the folder. Both systems compare the saved list
 again, save the removal and the borrowers' choices together, and keep the old
 bytes until the requested folder removal succeeds. A refused removal puts
 those bytes back. If the restore itself fails, the error names the backup
-and further edits stop. The state lock comes first. The final running check
-and folder removal also hold the launch lock because an open may proceed
-while a state pass is busy.
+and further edits stop. A Windows flyout reload keeps that warning until
+the original choices return. Removing a folder takes the state and launch
+locks before publishing the shortened list. A busy lock leaves the list and
+folder alone. Mac list writers also take `shortcuts.lock` and reject a
+stale snapshot, so an edit cannot adopt a folder partway through removal.
 
 **One profile folder, one shortcut.** A new shortcut's folder comes from its
 name, and a shortcut keeps its folder when it is renamed, so "Claude 2" renamed
@@ -98,7 +106,10 @@ moves the folder and saves the edited shortcut last. A failed write rolls the
 move back. If the folder cannot be moved back, keep both folders and check the
 paths in the recovery message. A queued Open checks the saved shortcut again
 under each lock. An old link without a matching shortcut can still open an
-existing folder, but cannot recreate a removed one.
+existing folder, but cannot recreate a removed one. `installedFolder` keeps
+the last successfully linked folder so Save can retry after a refused link
+write. Taskbar commands quote folder names with spaces. Older commands
+need the original command line to distinguish one space from two.
 
 ## Topic guides
 

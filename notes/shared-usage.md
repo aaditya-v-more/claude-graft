@@ -72,7 +72,15 @@ account for a borrower or removing its last borrower can change both.
 Each app keeps the previous account bytes until the sharing file has been
 replaced. If that write fails, it restores those bytes or removes a file
 created for the first account. If either list fails to load at startup,
-Graft leaves the unreadable file in place.
+Graft leaves the unreadable file in place. Renewing a login whose organization
+was unknown cannot take an account and organization already on another row.
+
+On Mac, an incomplete list suspends automatic session starts and pruning.
+Profiles still pointing to the relay need it running. Graft can restart it
+in pass-through mode or check a running relay without sending a partial
+configuration. Sleep expires a pending choice in memory even if the settings
+write fails. A consumed choice keeps its expired ID in the relay until the
+assignment saves, so the same choice cannot be spent again on a retry.
 
 **The plan terms are said once, behind a symbol.** Anthropic's terms for Claude
 plans may not allow one person to combine subscriptions this way. That sentence
