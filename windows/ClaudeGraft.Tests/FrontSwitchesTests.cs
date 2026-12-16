@@ -23,8 +23,8 @@ public class FrontSwitchesTests
     {
         string Read(string file) => File.ReadAllText(Path.Combine(WindowsRoot(), "ClaudeGraft", file));
         var page = Read("SettingsPage.xaml.cs");
-        Assert.Contains("FrontIcon = FrontIconSwitch.IsOn", page);
-        Assert.Contains("FrontName = FrontNameSwitch.IsOn", page);
+        Assert.Contains("FrontIcon = FrontIconSwitch.IsChecked == true", page);
+        Assert.Contains("FrontName = FrontNameSwitch.IsChecked == true", page);
         var app = Read("App.xaml.cs");
         Assert.Contains("updated.FrontIcon == Settings.FrontIcon", app);
         Assert.Contains("updated.FrontName == Settings.FrontName", app);

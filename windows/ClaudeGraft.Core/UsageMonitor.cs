@@ -53,11 +53,11 @@ public static class UsageMonitor
     private static readonly object Lock = new();
     private static readonly Dictionary<string, ProfileState> States = new();
 
-    private static readonly TimeSpan LiveTtl = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan LiveTtl = TimeSpan.FromMinutes(5);
     /// How old a figure may be for a Claude in front, whose figure is the one
     /// being spent.
     public static readonly TimeSpan OpenProfileTtl = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan[] BackoffSteps =
+    internal static readonly TimeSpan[] BackoffSteps =
     {
         TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(5),
         TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30),

@@ -14,6 +14,16 @@
             <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
             <Setter Property="Padding" Value="16" />
         </Style>
+        <Style x:Key="ExpanderCard" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        </Style>
+        <Style x:Key="CardDivider" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        </Style>
     </Page.Resources>
 
     <Grid MaxWidth="1064" Padding="24,16,24,16" RowSpacing="10">
@@ -21,18 +31,39 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <ComboBox x:Name="SectionPicker" SelectedIndex="0" MinWidth="180" SelectionChanged="Section_SelectionChanged" local:Localized.AutomationName="Settings section"
-                  AutomationProperties.AutomationId="settings.section">
-            <ComboBoxItem x:Name="AppearanceChoice" local:Localized.Content="Appearance" />
-            <ComboBoxItem x:Name="StartupChoice" local:Localized.Content="Starting up" />
-            <ComboBoxItem x:Name="TaskbarChoice" local:Localized.Content="Taskbar and sound" />
-            <ComboBoxItem x:Name="UpdatesChoice" local:Localized.Content="Updates" />
-            <ComboBoxItem x:Name="AboutChoice" local:Localized.Content="About" />
-        </ComboBox>
+        <TextBlock x:Name="HubTitle" local:Localized.Text="Settings" Style="{StaticResource TitleTextBlockStyle}" FontSize="28" FontWeight="SemiBold"
+                   AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="settings.title" />
+        <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
+            <Button x:Name="BreadcrumbHome" Style="{StaticResource BreadcrumbButton}" local:Localized.Content="Settings" Click="Breadcrumb_Click"
+                    FontSize="28" FontWeight="SemiBold"
+                    local:Localized.AutomationName="Settings" AutomationProperties.AutomationId="settings.breadcrumb.home" />
+            <FontIcon Glyph="&#xE974;" FontSize="12" Margin="0,6,0,0" VerticalAlignment="Center"
+                      Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+            <TextBlock x:Name="BreadcrumbCurrent" Style="{StaticResource TitleTextBlockStyle}" FontSize="28" FontWeight="SemiBold"
+                       AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="settings.breadcrumb.current" />
+        </StackPanel>
         <ScrollViewer x:Name="SectionScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                       HorizontalContentAlignment="Stretch">
-            <Grid>
-                <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, AppearanceChoice), Mode=OneWay}">
+            <Grid x:Name="Layers">
+                <StackPanel x:Name="HubPanel" Spacing="4">
+                    <local:SettingsCard x:Name="AppearanceCategory" IsClickEnabled="True" Glyph="&#xE790;"
+                                        local:Localized.Header="Appearance" local:Localized.Description="Theme, mode, backdrop"
+                                        local:Localized.AutomationName="Appearance" AutomationProperties.AutomationId="settings.category.appearance" />
+                    <local:SettingsCard x:Name="StartupCategory" IsClickEnabled="True" Glyph="&#xE7E8;"
+                                        local:Localized.Header="Starting up" local:Localized.Description="Start with Windows, start hidden"
+                                        local:Localized.AutomationName="Starting up" AutomationProperties.AutomationId="settings.category.startup" />
+                    <local:SettingsCard x:Name="TaskbarCategory" IsClickEnabled="True" Glyph="&#xE7C4;"
+                                        local:Localized.Header="Taskbar and sound" local:Localized.Description="Usage strip, tray, badges, chime"
+                                        local:Localized.AutomationName="Taskbar and sound" AutomationProperties.AutomationId="settings.category.taskbar" />
+                    <local:SettingsCard x:Name="UpdatesCategory" IsClickEnabled="True" Glyph="&#xE895;"
+                                        local:Localized.Header="Updates" local:Localized.Description="Claude and Graft updates"
+                                        local:Localized.AutomationName="Updates" AutomationProperties.AutomationId="settings.category.updates" />
+                    <local:SettingsCard x:Name="AboutCategory" IsClickEnabled="True" Glyph="&#xE946;"
+                                        local:Localized.Header="About" local:Localized.Description="Version, help and feedback"
+                                        local:Localized.AutomationName="About" AutomationProperties.AutomationId="settings.category.about" />
+                </StackPanel>
+
+                <StackPanel x:Name="AppearancePanel" Spacing="4" Visibility="Collapsed">
                     <!-- The card's own measures, with the tiles under its name where the Toolkit's expander puts its items. -->
                     <Border Style="{StaticResource GroupCard}">
                         <StackPanel Spacing="12">
@@ -62,7 +93,7 @@
                     </local:SettingsCard>
                 </StackPanel>
 
-                <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, StartupChoice), Mode=OneWay}">
+                <StackPanel x:Name="StartupPanel" Spacing="4" Visibility="Collapsed">
                     <local:SettingsCard local:Localized.Header="Start with Windows" local:Localized.Description="Open Graft when you sign in" Glyph="&#xE7E8;">
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <TextBlock Text="{x:Bind local:SettingsCard.OnOff(AutoStartSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
@@ -79,15 +110,37 @@
                     </local:SettingsCard>
                 </StackPanel>
 
-                <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, TaskbarChoice), Mode=OneWay}">
-                    <local:SettingsCard local:Localized.Header="Show usage on the taskbar" Glyph="&#xE7C4;"
-                                        local:Localized.Description="The Claude in front, its usage and the conversation on screen, beside the tray icon">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="{x:Bind local:SettingsCard.OnOff(TaskbarStripSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
-                            <Grid Width="40"><ToggleSwitch x:Name="TaskbarStripSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
-                                                           local:Localized.AutomationName="Show usage on the taskbar" AutomationProperties.AutomationId="settings.taskbarStrip" /></Grid>
+                <StackPanel x:Name="TaskbarPanel" Spacing="4" Visibility="Collapsed">
+                    <Border x:Name="TaskbarStripGroup" Style="{StaticResource ExpanderCard}">
+                        <StackPanel>
+                            <local:SettingsCard x:Name="TaskbarStripCard" IsExpandable="True" Glyph="&#xE7C4;" Background="Transparent" BorderThickness="0"
+                                                local:Localized.Header="Show usage on the taskbar"
+                                                local:Localized.Description="The Claude in front, its usage and the conversation on screen, beside the tray icon"
+                                                local:Localized.AutomationName="Show usage on the taskbar" AutomationProperties.AutomationId="settings.taskbarStrip.expand">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <TextBlock Text="{x:Bind local:SettingsCard.OnOff(TaskbarStripSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
+                                    <Grid Width="40"><ToggleSwitch x:Name="TaskbarStripSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
+                                                                   local:Localized.AutomationName="Show usage on the taskbar" AutomationProperties.AutomationId="settings.taskbarStrip" /></Grid>
+                                </StackPanel>
+                            </local:SettingsCard>
+                            <StackPanel x:Name="TaskbarOptions" Visibility="Collapsed">
+                                <Border Style="{StaticResource CardDivider}" />
+                                <Grid MinHeight="48">
+                                <CheckBox x:Name="FrontIconSwitch" Margin="58,0,16,0" MinHeight="0" VerticalAlignment="Center" Padding="8,0,0,0" Checked="Changed" Unchecked="Changed"
+                                          IsEnabled="{x:Bind TaskbarStripSwitch.IsOn, Mode=OneWay}"
+                                          local:Localized.Content="Show the icon of the Claude in front"
+                                          local:Localized.AutomationName="Show the icon of the Claude in front" AutomationProperties.AutomationId="settings.frontIcon" />
+                                </Grid>
+                                <Border Style="{StaticResource CardDivider}" />
+                                <Grid MinHeight="48">
+                                <CheckBox x:Name="FrontNameSwitch" Margin="58,0,16,0" MinHeight="0" VerticalAlignment="Center" Padding="8,0,0,0" Checked="Changed" Unchecked="Changed"
+                                          IsEnabled="{x:Bind TaskbarStripSwitch.IsOn, Mode=OneWay}"
+                                          local:Localized.Content="Show the name of the Claude in front"
+                                          local:Localized.AutomationName="Show the name of the Claude in front" AutomationProperties.AutomationId="settings.frontName" />
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
-                    </local:SettingsCard>
+                    </Border>
                     <local:SettingsCard local:Localized.Header="Show Conversations in the tray" Glyph="&#xE8F2;"
                                         local:Localized.Description="Move Conversations into its own flyout, accessible from a tray icon">
                         <StackPanel Orientation="Horizontal" Spacing="12">
@@ -103,24 +156,6 @@
                             <ComboBoxItem local:Localized.Content="Comfortable" />
                             <ComboBoxItem local:Localized.Content="Compact" />
                         </ComboBox>
-                    </local:SettingsCard>
-                    <local:SettingsCard local:Localized.Header="Show the icon of the Claude in front" Glyph="&#xE8B9;"
-                                        local:Localized.Description="On the taskbar, beside its usage"
-                                        IsEnabled="{x:Bind TaskbarStripSwitch.IsOn, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="{x:Bind local:SettingsCard.OnOff(FrontIconSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
-                            <Grid Width="40"><ToggleSwitch x:Name="FrontIconSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
-                                                           local:Localized.AutomationName="Show the icon of the Claude in front" AutomationProperties.AutomationId="settings.frontIcon" /></Grid>
-                        </StackPanel>
-                    </local:SettingsCard>
-                    <local:SettingsCard local:Localized.Header="Show the name of the Claude in front" Glyph="&#xE8AC;"
-                                        local:Localized.Description="On the taskbar, beside its usage"
-                                        IsEnabled="{x:Bind TaskbarStripSwitch.IsOn, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="{x:Bind local:SettingsCard.OnOff(FrontNameSwitch.IsOn), Mode=OneWay}" VerticalAlignment="Center" />
-                            <Grid Width="40"><ToggleSwitch x:Name="FrontNameSwitch" Style="{StaticResource CardSwitch}" Toggled="Changed"
-                                                           local:Localized.AutomationName="Show the name of the Claude in front" AutomationProperties.AutomationId="settings.frontName" /></Grid>
-                        </StackPanel>
                     </local:SettingsCard>
                     <local:SettingsCard local:Localized.Header="Badges on Claude's taskbar buttons" Glyph="&#xEA8F;"
                                         local:Localized.Description="Red when a Claude needs you, green when it has finished a turn">
@@ -140,7 +175,7 @@
                     </local:SettingsCard>
                 </StackPanel>
 
-                <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, UpdatesChoice), Mode=OneWay}">
+                <StackPanel x:Name="UpdatesPanel" Spacing="4" Visibility="Collapsed">
                     <local:SettingsCard x:Name="ManualClaudeCard" local:Localized.Header="Update Claude only when I ask" Glyph="&#xE895;"
                                         local:Localized.Description="Claude never quits mid-task to install an update; Claude Desktop's line in the sidebar installs them">
                         <StackPanel Orientation="Horizontal" Spacing="12">
@@ -159,7 +194,7 @@
                     </local:SettingsCard>
                 </StackPanel>
 
-                <StackPanel Spacing="4" Visibility="{x:Bind local:SettingsPage.SectionVisibility(SectionPicker.SelectedItem, AboutChoice), Mode=OneWay}">
+                <StackPanel x:Name="AboutPanel" Spacing="4" Visibility="Collapsed">
                     <local:SettingsCard x:Name="AboutCard" Header="Claude Graft" Glyph="&#xE946;"
                                         local:Localized.Description="Keeps reporting usage from the tray icon after its window is closed; quit it from there">
                         <Button x:Name="CheckButton" local:Localized.Content="Check for Updates" Click="Check_Click"

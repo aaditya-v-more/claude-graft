@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
         Sections.Loaded += (_, _) =>
         {
             if (Named<FrameworkElement>(Sections, "VisualItemsSeparator", _ => true) is { } rule) rule.Opacity = 0;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitSidebarHeight);
         };
         AppTitleBar.Loaded += (_, _) =>
         {
@@ -101,6 +102,7 @@ public sealed partial class MainWindow : Window
             await Task.Delay(300);
             FinishClose();
         };
+        _historyButtons = new HistoryButtons(this, RootGrid, () => Walk(back: true), () => Walk(back: false));
         RootFrame.Navigate(typeof(MainPage));
         if (RootFrame.Content is MainPage page)
         {
@@ -124,7 +126,7 @@ public sealed partial class MainWindow : Window
             "dictation" => (L10n.Text("Dictation"), L10n.Text("Claude's built-in dictation, in any app")),
             "artifacts" => (L10n.Text("Artifacts"), L10n.Text("Every account")),
             "projects" => (L10n.Text("Projects"), L10n.Text("Every account")),
-            "search" => (L10n.Text("Search Chats"), L10n.Text("Every account")),
+            "search" => (L10n.Text("Chats"), L10n.Text("Every account")),
             "guide" => (L10n.Text("How to Use Graft"), "Claude Graft"),
             "settings" => (L10n.Text("Settings"), "Claude Graft"),
             _ => RootFrame.Content is MainPage page ? page.Heading : ("Claude", ""),
@@ -234,6 +236,24 @@ public sealed partial class MainWindow : Window
         var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
         _graftGap = Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
         DropGraftItems(1);
+    }
+
+    // Grows the opening window until every sidebar row shows without scrolling, as
+    // far as the screen allows; only on first layout, so a size the user set stands.
+    private bool _heightFitted;
+    private void FitSidebarHeight()
+    {
+        if (_heightFitted || MenuScroller is not { } list) return;
+        _heightFitted = true;
+        Sections.UpdateLayout();
+        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        var overflow = Math.Ceiling(content - list.ViewportHeight) + 2;
+        if (overflow <= 2) return;
+        var scale = GetDpiForWindow(Win32Interop.GetWindowFromWindowId(AppWindow.Id)) / 96.0;
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var size = AppWindow.Size;
+        var height = Math.Min(size.Height + (int)Math.Ceiling(overflow * scale), work.Height);
+        AppWindow.MoveAndResize(new RectInt32(AppWindow.Position.X, work.Y + (work.Height - height) / 2, size.Width, height));
     }
 
     private void FadeFooter(double to, double milliseconds, Action? then)
@@ -474,6 +494,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         var tag = (args.InvokedItemContainer as NavigationViewItem)?.Tag as string;
+        // Selecting what is already selected raises no SelectionChanged, so Settings is taken back to its hub here.
+        if (tag == "settings" && SectionFrame.Content is SettingsPage settings) settings.ShowHub();
         if (RootFrame.Content is not MainPage page) return;
         if (tag == "new")
         {
@@ -503,7 +525,9 @@ public sealed partial class MainWindow : Window
         SectionView.Content = view;
         SectionView.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         SectionFrame.Visibility = claudes || view is not null ? Visibility.Collapsed : Visibility.Visible;
+        if (!_walking && tag is not null) _history.Visit(new Place(tag));
         if (view is null) NavigateSection(tag, claudes);
+        WatchSettings();
         _leftClaudes = !claudes;
     }
 
@@ -547,6 +571,45 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _leftClaudes;
+
+    private readonly NavigationHistory _history = new();
+    private HistoryButtons? _historyButtons;
+    private SettingsPage? _watchedSettings;
+    private bool _walking;
+
+    // Settings' categories are places of their own, so back from one lands on the hub.
+    private void WatchSettings()
+    {
+        if (SectionFrame.Content is not SettingsPage settings || ReferenceEquals(settings, _watchedSettings)) return;
+        _watchedSettings = settings;
+        settings.PlaceChanged += category =>
+        {
+            if (!_walking && (Sections.SelectedItem as NavigationViewItem)?.Tag is "settings") _history.Visit(new Place("settings", category));
+        };
+    }
+
+    private void Walk(bool back)
+    {
+        _walking = true;
+        try
+        {
+            Place place;
+            while (back ? _history.TryBack(out place) : _history.TryForward(out place))
+                if (Show(place)) break;
+        }
+        finally { _walking = false; }
+    }
+
+    // False for a place whose row is gone (a Claude removed since), so the walk goes on past it.
+    private bool Show(Place place)
+    {
+        var item = Sections.MenuItems.Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>()
+            .FirstOrDefault(i => (string?)i.Tag == place.Section && i.Visibility == Visibility.Visible);
+        if (item is null) return false;
+        if (!ReferenceEquals(Sections.SelectedItem, item)) Sections.SelectedItem = item;
+        if (place.Section == "settings" && SectionFrame.Content is SettingsPage settings) settings.ShowPlace(place.Detail);
+        return true;
+    }
 
     private void ShowPi()
     {
@@ -741,6 +804,7 @@ public sealed partial class MainWindow : Window
     {
         Show();
         Sections.SelectedItem = SettingsItem;
+        if (SectionFrame.Content is SettingsPage settings) settings.ShowHub();
     }
 
     /// Dresses the window from the current settings: theme on the content root,

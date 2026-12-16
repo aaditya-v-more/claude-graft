@@ -26,6 +26,7 @@
                             <Color x:Key="GraftTrack">#484644</Color>
                             <!-- The heart beside Donate, red at 3.4:1 or more on these greys. -->
                             <Color x:Key="DonateHeart">#EE5A3A</Color>
+                            <SolidColorBrush x:Key="GraftCardBrush" Color="{StaticResource GraftCard}" />
                             <SolidColorBrush x:Key="GraftHeaderBrush" Color="{StaticResource GraftHeader}" />
                             <SolidColorBrush x:Key="GraftSidebarBrush" Color="{StaticResource GraftSidebar}" />
                             <SolidColorBrush x:Key="GraftMeterBrush" Color="{StaticResource GraftMeter}" />
@@ -58,6 +59,7 @@
                             <Color x:Key="GraftMeter">#34C759</Color>
                             <Color x:Key="GraftTrack">#DDDAD6</Color>
                             <Color x:Key="DonateHeart">#E0492B</Color>
+                            <SolidColorBrush x:Key="GraftCardBrush" Color="{StaticResource GraftCard}" />
                             <SolidColorBrush x:Key="GraftHeaderBrush" Color="{StaticResource GraftHeader}" />
                             <SolidColorBrush x:Key="GraftSidebarBrush" Color="{StaticResource GraftSidebar}" />
                             <SolidColorBrush x:Key="GraftMeterBrush" Color="{StaticResource GraftMeter}" />
@@ -107,6 +109,33 @@
                 </Setter>
             </Style>
 
+            <!-- The breadcrumb's first step: text only, no plate, lighter on hover and dimmer on press, as in Windows Settings. -->
+            <Style x:Key="BreadcrumbButton" TargetType="Button">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter x:Name="Content" Padding="{TemplateBinding Padding}" OpticalMarginAlignment="TrimSideBearings" Foreground="{TemplateBinding Foreground}"
+                                              Content="{TemplateBinding Content}" FontSize="{TemplateBinding FontSize}" FontWeight="{TemplateBinding FontWeight}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters><Setter Target="Content.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" /></VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters><Setter Target="Content.Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}" /></VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </ContentPresenter>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- The Community Toolkit's settings card, in its own measures. -->
             <Style TargetType="local:SettingsCard">
                 <Setter Property="MinHeight" Value="68" />
@@ -115,22 +144,33 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="16" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="local:SettingsCard">
-                            <Grid Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                  CornerRadius="{ThemeResource ControlCornerRadius}" Padding="{TemplateBinding Padding}" MinHeight="{TemplateBinding MinHeight}">
+                            <Grid MinHeight="{TemplateBinding MinHeight}">
+                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="{TemplateBinding CornerRadius}" />
+                                <!-- Hover and press lie over the card's own colour, so its tint stays at rest. -->
+                                <Border x:Name="StateOverlay" IsHitTestVisible="False" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                    <Border.BackgroundTransition><BrushTransition Duration="0:0:0.083" /></Border.BackgroundTransition>
+                                </Border>
+                            <Grid x:Name="Root" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <FontIcon x:Name="GlyphIcon" Glyph="{TemplateBinding Glyph}" FontSize="20" Margin="2,0,20,0" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,24,0">
-                                    <TextBlock Text="{TemplateBinding Header}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="HeaderText" Text="{TemplateBinding Header}" TextWrapping="Wrap" />
                                     <TextBlock x:Name="DescriptionText" Text="{TemplateBinding Description}" FontSize="12" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <ContentPresenter Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                                <FontIcon x:Name="ChevronIcon" Grid.Column="3" Glyph="{TemplateBinding ChevronGlyph}" FontSize="12" Margin="16,0,0,0" VerticalAlignment="Center"
+                                          Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
                             </Grid>
                         </ControlTemplate>
                     </Setter.Value>

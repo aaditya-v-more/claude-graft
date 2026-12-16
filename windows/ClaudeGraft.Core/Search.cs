@@ -147,12 +147,56 @@ public static class SearchAPI
             .Zip(words, (at, w) => (at, w)).Where(p => p.at >= 0).Select(p => (p.at, p.at + p.w.Length)).ToList();
     }
 
+    /// What the page's Recent list asks for per account, chats and sessions each.
+    public const int RecentLimit = 30;
+
+    /// The list endpoint answers a bare array, or `{data}` where claude.ai has
+    /// moved an account to the paged form; both are read.
+    public static string RecentChatsPath(string org, bool starred) =>
+        $"/api/organizations/{Uri.EscapeDataString(org)}/chat_conversations?limit={RecentLimit}&order_by=updated_at" + (starred ? "&starred=true" : "");
+
+    public static List<SearchHit>? RecentChats(string json, Guid account)
+    {
+        if (Parse(json) is not { } root) return null;
+        if ((root as JsonObject)?["data"] is JsonArray paged) root = paged;
+        if (root is not JsonArray rows) return null;
+        var hits = new List<SearchHit>();
+        foreach (var c in rows.OfType<JsonObject>())
+        {
+            if (ClaudeAPI.Text(c, "uuid") is not { } id) continue;
+            hits.Add(new SearchHit
+            {
+                Id = id, Account = account, Kind = SearchHit.Kinds.Chat,
+                Title = ClaudeAPI.Text(c, "name") is { Length: > 0 } name ? name : "Untitled",
+                Project = ClaudeAPI.Text(c, "project_uuid"),
+                Updated = ClaudeAPI.Date(ClaudeAPI.Text(c, "updated_at")),
+                IsArchived = ClaudeAPI.Flag(c, "is_archived") ?? false,
+                IsStarred = ClaudeAPI.Flag(c, "is_starred") ?? false,
+                Rank = hits.Count,
+                OpenUrl = $"{ArtifactAPI.Origin}/chat/{Uri.EscapeDataString(id)}",
+            });
+        }
+        return hits;
+    }
+
+    /// One account's latest chats and sessions, newest first.
+    public static List<SearchHit> RecentOf(IEnumerable<SearchHit> hits) =>
+        hits.OrderByDescending(h => h.Updated ?? DateTimeOffset.MinValue).Take(RecentLimit).ToList();
+
+    /// Accounts' recents as one list, starred pinned above the rest.
+    public static List<SearchHit> RecentMerged(IEnumerable<IEnumerable<SearchHit>> lists) =>
+        lists.SelectMany(l => l).DistinctBy(h => (h.Account, h.Id))
+            .OrderByDescending(h => h.IsStarred).ThenByDescending(h => h.Updated ?? DateTimeOffset.MinValue).ToList();
+
+    private static List<(int Start, int End)>? Matching(string? query, string title, params string?[] also) =>
+        query is null ? [] : CodeMatch(query, title, also);
+
     /// One account's Code sessions that match, each placed by what this PC's
     /// transcripts say, and the transcripts claude.ai no longer has. Gone is
     /// claimed only against a whole list, for its own organization, of a
     /// transcript last touched before the list was read, and never for an
-    /// earlier half of a conversation still going.
-    public static List<SearchHit> CodeHits(string query, Guid account, string? accountUuid, string? organization,
+    /// earlier half of a conversation still going. No query lists them all.
+    public static List<SearchHit> CodeHits(string? query, Guid account, string? accountUuid, string? organization,
         IReadOnlyList<RemoteCodeSession> remote, bool complete, DateTimeOffset? listedAt, IReadOnlyList<LocalCodeSession> local)
     {
         var byBridge = new Dictionary<string, LocalCodeSession>();
@@ -163,7 +207,7 @@ public static class SearchAPI
         {
             var session = remote[index];
             var here = byBridge.GetValueOrDefault(session.Id);
-            if (CodeMatch(query, session.Title, session.Repository, here?.Folder) is not { } matches) continue;
+            if (Matching(query, session.Title, session.Repository, here?.Folder) is not { } matches) continue;
             var place = session.InCloud ? SearchHit.Places.Cloud
                 : here is { FolderIsHere: true } ? SearchHit.Places.ThisPC : SearchHit.Places.OtherPC;
             hits.Add(new SearchHit
@@ -180,7 +224,7 @@ public static class SearchAPI
         {
             if (session.Owner != accountUuid || session.Organization != organization || session.LastActive >= listed
                 || session.CarriedOn || session.BridgeIds.Any(ids.Contains)) continue;
-            if (CodeMatch(query, session.Title, session.Folder) is not { } matches) continue;
+            if (Matching(query, session.Title, session.Folder) is not { } matches) continue;
             hits.Add(new SearchHit
             {
                 Id = "local:" + session.Transcript, Account = account, Kind = SearchHit.Kinds.Code, Title = session.Title,

@@ -123,6 +123,66 @@ public sealed class SharedUsage
             : PassLocked(claudes, limitsFor, running, relaySource ?? RelaySource);
     }
 
+    // An account with no profile here is polled by nobody else, and the relay alone
+    // only hears its figures when that account answers a request.
+    public sealed record AccountPoll(PoolLimits? Limits, DateTimeOffset Next, bool Fetching, UsageRefusal? Refusal, int Failures = 0)
+    {
+        public static readonly AccountPoll None = new(null, DateTimeOffset.MinValue, false, null);
+    }
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, AccountPoll> _polled = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _heard = new();
+
+    /// Raised off the UI thread whenever an account's read starts or ends.
+    public event Action? AccountPollChanged;
+
+    public AccountPoll PollOf(string key) => _polled.GetValueOrDefault(key) ?? AccountPoll.None;
+
+    private PoolLimits? PolledLimits(string key, string token, DateTimeOffset now)
+    {
+        var known = PollOf(key);
+        // An account in use is heard on every answer; asking the endpoint as well only earns a 429.
+        var heardLately = _heard.TryGetValue(key, out var heard) && now - heard < UsageMonitor.LiveTtl;
+        if (now < known.Next || known.Fetching || heardLately) return known.Limits;
+        _ = Task.Run(() => PollAsync(key, token, interactive: false));
+        return known.Limits;
+    }
+
+    private async Task PollAsync(string key, string token, bool interactive)
+    {
+        var known = PollOf(key);
+        // A press is held as well while the endpoint is refusing for rate.
+        if (known.Fetching || interactive && known.Refusal?.Kind == RefusalKind.RateLimited && DateTimeOffset.UtcNow < known.Next) return;
+        _polled[key] = known with { Fetching = true, Next = DateTimeOffset.UtcNow + UsageMonitor.LiveTtl };
+        AccountPollChanged?.Invoke();
+        try
+        {
+            var r = await UsageApi.FetchAsync(token).ConfigureAwait(false);
+            var at = DateTimeOffset.UtcNow;
+            _polled[key] = new(PoolLimits.FromPercent(r.FiveHour, r.FiveHourReset, r.Week, r.WeekReset, at), at + UsageMonitor.LiveTtl, false, null);
+        }
+        catch (Exception e) when (e is UsageApi.Failure or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            var failures = known.Failures + 1;
+            var wait = (e as UsageApi.Failure)?.RetryAfter ?? UsageMonitor.BackoffSteps[Math.Min(failures - 1, UsageMonitor.BackoffSteps.Length - 1)];
+            var next = DateTimeOffset.UtcNow + wait;
+            _polled[key] = PollOf(key) with
+            {
+                Fetching = false, Next = next, Failures = failures,
+                Refusal = new UsageRefusal { Kind = UsageRefusal.KindOf(e), Status = (e as UsageApi.Failure)?.StatusCode, RetryAt = next },
+            };
+        }
+        AccountPollChanged?.Invoke();
+    }
+
+    /// Refresh Usage reads every added account now, past its timer, as it does a profile.
+    public Task RefreshAccountsAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
+        return Task.WhenAll(PoolAccounts.Load()
+            .Where(a => a.Expires > now.AddSeconds(120) && PoolAccounts.Unseal(a.Sealed) is not null)
+            .Select(a => PollAsync(a.Id, PoolAccounts.Unseal(a.Sealed)!, interactive: true)));
+    }
+
     private Result PassLocked(IReadOnlyList<(string Key, string Name, string Profile)> claudes, Func<string, PoolLimits?> limitsFor,
         Func<string, bool> running, string relaySource)
     {
@@ -149,6 +209,7 @@ public sealed class SharedUsage
                 {
                     Id = key, Name = account.Name, Account = account.AccountUuid, Organization = account.OrganizationUuid,
                     Identify = token is null ? [] : [PoolRequest.Digest(token)], Token = current ? token : null,
+                    Limits = current ? PolledLimits(key, token!, now) : null,
                 });
                 continue;
             }
@@ -231,6 +292,8 @@ public sealed class SharedUsage
             : new CommandLineEnvironment.State(CommandLineEnvironment.Route.Off);
         var piRoute = pi || PiHarness.WasConfigured ? PiHarness.Settle(pi, status?.Pi == true) : PiHarness.Route.Off;
         ConversationHolders.Remember(configuration.Holders, status?.Sessions ?? [], members);
+        foreach (var m in status?.Members ?? [])
+            if (m.Limits is { } heard) _heard[m.Id] = heard.Observed;
         return new Result(status, environment, lending, problem) { CommandLine = commandLine, Pi = piRoute, Borrowers = borrowers };
     }
 

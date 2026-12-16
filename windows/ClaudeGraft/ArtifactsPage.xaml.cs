@@ -9,7 +9,7 @@ namespace ClaudeGraft;
 public sealed partial class ArtifactsPage : Page
 {
     public static string Note => L10n.Text(
-        "Graft signs in to claude.ai once for each account, in a window of its own, and keeps that sign-in in a browser store of its own for that account. One sign-in serves Artifacts, Projects and Search Chats alike. It is used only by claude.ai's own pages and is never read by Graft or sent anywhere else. Signing out deletes it.\n\nSign in with an emailed code: enter the account's address on claude.ai's page, choose Continue with email, and type the code claude.ai sends. That is the one way of signing in Graft supports.\n\nGroups are kept by Graft on this PC. Sharing with a group invites each person with the role the group gives them, and claude.ai emails each one, as it does when you invite them from the artifact's own Share panel. Where an artifact takes no commenters or editors, they are invited with the most it does take, never more.");
+        "Graft signs in to claude.ai once for each account, in a window of its own, and keeps that sign-in in a browser store of its own for that account. One sign-in serves Artifacts, Projects and Chats alike. It is used only by claude.ai's own pages and is never read by Graft or sent anywhere else. Signing out deletes it.\n\nSign in with an emailed code: enter the account's address on claude.ai's page, choose Continue with email, and type the code claude.ai sends. That is the one way of signing in Graft supports.\n\nGroups are kept by Graft on this PC. Sharing with a group invites each person with the role the group gives them, and claude.ai emails each one, as it does when you invite them from the artifact's own Share panel. Where an artifact takes no commenters or editors, they are invited with the most it does take, never more.");
 
     /// Under every Sign In button, since a sign-in that starts another way is
     /// one Graft does not support.
@@ -119,7 +119,7 @@ public sealed partial class ArtifactsPage : Page
     };
 
     /// One signed-in account, with its way to sign in again or out. The same chip
-    /// heads Artifacts, Projects and Search Chats, since the sign-in behind it is
+    /// heads Artifacts, Projects and Chats, since the sign-in behind it is
     /// one sign-in for all three.
     public static FrameworkElement AccountChip(ArtifactCenter center, ArtifactAccount account, string scope)
     {

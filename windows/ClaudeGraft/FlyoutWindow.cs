@@ -4,6 +4,7 @@ using ClaudeGraft.Core;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
 using Windows.System;
@@ -22,9 +23,18 @@ public sealed class FlyoutWindow : Window
     private readonly FlyoutView _view = new();
     private bool _shown;
     private bool _hiding;
-    private bool _animating, _stopping;
-    private int _slideId;
-    private Task _slide = Task.CompletedTask;
+    private bool _stopping, _dragging;
+    private bool _animating => _flight is not null || _dragging;
+    private int _motionId;
+    private Flight? _flight;
+    private CompositionScopedBatch? _batch;
+    private Windows.Foundation.TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _batchDone;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _fallback;
+    private float _opacity;   // the panel's opacity when nothing is fading it
+    private int _showId;
+    private double _toward;   // where the panel sits toward the taskbar when nothing is moving it, in DIPs
+    private (int Left, int Top, int Right, int Bottom) _bar;   // how far the window reaches past the taskbar's edge, in pixels
+    private static readonly Windows.UI.ViewManagement.UISettings UiSettings = new();
     private bool _refitPending;
     private PointInt32 _anchor;
     private FlyoutEdge _edge;
@@ -41,6 +51,11 @@ public sealed class FlyoutWindow : Window
         _view.QuitRequested += quit;
         _view.DonateRequested += donate;
         _view.DismissRequested += Hide;
+        // XAML rewrites a visual's Offset on every arrange; Translation rides on top of it and is left alone.
+        ElementCompositionPreview.SetIsTranslationEnabled(_view, true);
+        _view.SwipeStarted += SwipeStarted;
+        _view.SwipeMoved += toward => { if (_dragging) Place(FlyoutMotion.Follow(toward)); };
+        _view.SwipeEnded += SwipeEnded;
 
         // Borderless, always-on-top, out of the taskbar and the switcher. Not
         // the context-menu presenter it looks like it wants: that one shows
@@ -93,7 +108,19 @@ public sealed class FlyoutWindow : Window
         // Losing focus is the light-dismiss: a click anywhere else takes it away.
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated) Hide(clickedAway: true);
+            if (e.WindowActivationState != WindowActivationState.Deactivated) return;
+            // Focus goes on mouse-down, before the tray icon's click arrives; that click must not reopen it.
+            if (_shown && !_hiding)
+            {
+                // Focus may land on the tray icon's own hidden window, not the taskbar, so where the press
+                // was counts too.
+                GetCursorPos(out var cursor);
+                var focus = RootClass(GetForegroundWindow());
+                var under = RootClass(WindowFromPoint(cursor));
+                ClaudeGraft.Core.Diagnostics.Note("flyout.deactivated", new Dictionary<string, object?> { ["focus"] = focus, ["under"] = under });
+                if (IsTaskbar(focus) || IsTaskbar(under)) _taskbarDismissAt = Environment.TickCount64;
+            }
+            Hide(clickedAway: true);
         };
     }
 
@@ -107,10 +134,33 @@ public sealed class FlyoutWindow : Window
 
     private bool _conversations, _drawnConversations, _awaitingFrame;
     private (PointInt32 Anchor, nint Prior, bool Centred, bool Conversations)? _queued;
+    private long _taskbarDismissAt;
+
+    private static string RootClass(nint hwnd)
+    {
+        var name = new System.Text.StringBuilder(64);
+        GetClassName(GetAncestor(hwnd, GaRoot), name, name.Capacity);
+        return name.ToString();
+    }
+
+    /// The tray icons, the overflow and the strip all live in the taskbar's windows.
+    private static bool IsTaskbar(string rootClass) => rootClass is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+        or "TopLevelWindowForOverflowXamlIsland" or "NotifyIconOverflowWindow";
+    private const uint GaRoot = 2;
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 point);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(PointInt32 point);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder name, int max);
     public void Toggle(PointInt32 anchor, nint priorForeground, bool centred = false, bool conversations = false)
     {
         if (_stopping) return;
         if (_awaitingFrame) return;
+        // Long enough for a slow press on the icon to come up.
+        if (conversations == _conversations && Environment.TickCount64 - _taskbarDismissAt < 800)
+        {
+            _taskbarDismissAt = 0;
+            return;
+        }
         // Mid-dismiss, or the other popup's content on screen: the swap waits until the window is hidden.
         if (_hiding || (_shown && _conversations != conversations))
         {
@@ -165,23 +215,16 @@ public sealed class FlyoutWindow : Window
         Refit();   // sets _rect and puts the window at its resting corner
         _placed = true;
 
-        // The whole flyout slides in from behind the taskbar, the way
-        // EverythingToolbar does it: the window starts a full height below its
-        // rest, so it sits entirely behind the bar, and rises into place. It is
-        // not topmost, so the topmost taskbar hides the part still overlapping it
-        // and the flyout reads as emerging from the bar rather than sliding over
-        // it. The mica rides along because it is the window's own.
-        var full = FullOffset(extra: 0);
-        AppWindow.Move(new PointInt32(_rect.X + full.X, _rect.Y + full.Y));
+        // The window stays put; the panel waits past the region's edge, hidden by the cut, until it has drawn.
+        Place(Span, 1);
         // A hidden window keeps the last frame it drew; after a swap that frame is the other popup's.
         var stale = _drawnConversations != _conversations;
         _drawnConversations = _conversations;
         AppWindow.Show(activateWindow: true);
         _view.HoldAt(_rect.Height / _scale);
+        ApplyRegion();   // in place before the first frame, not queued behind it
         Activate();
         StyleFrame();
-        // Its dropdown is only templated once the window is up, which can change the list's height.
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (_shown && (_view.RemeasureDayList() | _view.MeasureGroupings())) Refit(); });
         // A tray click leaves the shell in the foreground, not this process, so
         // the window comes up without focus and would never hear it being lost.
         // Pulling it to the foreground is what arms the click-away dismiss.
@@ -190,24 +233,33 @@ public sealed class FlyoutWindow : Window
         // the flyout came up, and with focus, without a debugger on the machine.
         ClaudeGraft.Core.Diagnostics.Note("flyout.shown", new Dictionary<string, object?> { ["centred"] = _centred, ["focused"] = focused });
 
-        // The window is the whole motion; the content rides with it as one piece.
-        // Parallaxing the content within the window was tried and dropped: the
-        // view fills the window with the mica as its surface, so displacing it
-        // relative to the frame bares a strip of empty window on the edge it
-        // vacates — and pushing that strip behind the taskbar to hide it flips the
-        // content's apparent direction, so it read as the content sliding the
-        // opposite way to the flyout.
-        void Slide() => SlideWindow(full, PointZero, 250, easeIn: false, onDone: () =>
+        void Slide() => Move(0, 1, 0, null, FlyoutMotion.OpenMs, FlyoutMotion.OpenCurve, Settled);
+        // Its dropdown is only templated once the window is up, which can change the list's height.
+        void Remeasure()
         {
-            // A grow deferred while the slide ran — usage bars arriving — is
-            // applied now that the window is at rest.
-            if (_refitPending) { _refitPending = false; Refit(); }
-            _view.HoldScrollBar(false);
-        });
-        if (!stale) { Slide(); return; }
-        // Held behind the taskbar until the swapped content has drawn.
+            if (_shown && (_view.RemeasureDayList() | _view.MeasureGroupings())) { Refit(); ApplyRegion(); }
+        }
+        if (!UiSettings.AnimationsEnabled && !stale)
+        {
+            Slide();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Remeasure);
+            return;
+        }
+        // Started with the show, the clock runs out the curve's fastest frames before the first one is drawn.
+        var id = ++_showId;
         _awaitingFrame = true;
-        AfterFrames(() => { _awaitingFrame = false; if (_shown && !_hiding) Slide(); });
+        AfterFrames(() =>
+        {
+            if (id != _showId) return;
+            // Measured while the panel is still invisible; during the slide it costs its first frames.
+            Remeasure();
+            AfterFrames(() =>
+            {
+                if (id != _showId) return;
+                _awaitingFrame = false;
+                if (_shown && !_hiding) Slide();
+            });
+        });
     }
 
     /// Two composed frames, or a short wait where WinUI stops ticking a window behind the taskbar.
@@ -239,16 +291,21 @@ public sealed class FlyoutWindow : Window
     {
         if (!_shown || _hiding) return;
         _hiding = true;
+        _dragging = false;
+        // A hide in the wait for the first frame ends it, so the delayed slide cannot undo the hide.
+        _showId++;
+        _awaitingFrame = false;
+        _view.CancelSwipe();
         ClaudeGraft.Core.Diagnostics.Note("flyout.hidden", new Dictionary<string, object?> { ["clickedAway"] = clickedAway });
         var self = WinRT.Interop.WindowNative.GetWindowHandle(this);
         // The window clicked comes forward and would cover the slide; back on top of the
         // ordinary windows, still under the topmost taskbar, without taking focus back.
         if (clickedAway) SetWindowPos(self, 0, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
-        // Dismiss is the reverse: the whole window slides back down behind the
-        // taskbar and only then is put away. No fade — the bar swallows it.
-        var full = FullOffset(extra: 50);
-        SlideWindow(PointZero, full, 250, easeIn: true, onDone: () =>
+        // Never back up from a swipe already past the travel.
+        var travel = Math.Max(Span, CurrentToward());
+        Move(travel, 1, FlyoutMotion.CloseMs, FlyoutMotion.CloseCurve, FlyoutMotion.CloseMs, FlyoutMotion.CloseCurve, () =>
         {
+            Place(Span, 1);
             _shown = false;
             _view.OpenForUsage = false;
             if (_conversations) _view.SetConversationView(false);
@@ -285,22 +342,6 @@ public sealed class FlyoutWindow : Window
         AppWindow.Move(new PointInt32(work.X + work.Width - AppWindow.Size.Width, work.Y + work.Height - AppWindow.Size.Height));
     }
 
-    private static readonly PointInt32 PointZero = new(0, 0);
-
-    /// A full window dimension in the taskbar's direction, in physical pixels —
-    /// far enough that the window starts, or ends, entirely behind the bar. The
-    /// extra clears any last edge on the way out.
-    private PointInt32 FullOffset(int extra)
-    {
-        return _edge switch
-        {
-            FlyoutEdge.Top => new PointInt32(0, -(_rect.Height + extra)),
-            FlyoutEdge.Left => new PointInt32(-(_rect.Width + extra), 0),
-            FlyoutEdge.Right => new PointInt32(_rect.Width + extra, 0),
-            _ => new PointInt32(0, _rect.Height + extra),   // bottom
-        };
-    }
-
     /// Brings a window to the foreground even from a process that no longer owns
     /// the foreground, by briefly attaching to the current foreground thread's
     /// input queue — the standard way past the foreground lock. Ported from
@@ -331,48 +372,139 @@ public sealed class FlyoutWindow : Window
         }
     }
 
-    /// Walks the window from one offset of its resting corner to another over the
-    /// given span, a frame at a time, each move synced to the compositor so a
-    /// full-height slide does not tear.
-    // On its own thread rather than the XAML frame tick: with the desktop or taskbar in
-    // front, WinUI stops ticking this window and the slide ran as one frame.
-    private void SlideWindow(PointInt32 from, PointInt32 to, int ms, bool easeIn, Action onDone)
+    private sealed record Flight(Stopwatch Clock, double From, double To, double Ms, CubicBezier Curve,
+        double OpacityFrom, double OpacityTo, double OpacityMs, CubicBezier? OpacityCurve);
+
+    /// One window's size along the taskbar's axis, in DIPs: far enough that the panel and its shadow are
+    /// wholly past the edge the region cuts.
+    private double Span => (_edge is FlyoutEdge.Left or FlyoutEdge.Right ? _rect.Width : _rect.Height) / _scale;
+
+    private System.Numerics.Vector3 Along(double toward) => _edge switch
+    {
+        FlyoutEdge.Top => new(0, (float)-toward, 0),
+        FlyoutEdge.Left => new((float)-toward, 0, 0),
+        FlyoutEdge.Right => new((float)toward, 0, 0),
+        _ => new(0, (float)toward, 0),
+    };
+
+    private void Place(double toward) => Place(toward, _opacity);
+
+    private void Place(double toward, double opacity)
+    {
+        _toward = toward;
+        _opacity = (float)opacity;
+        var visual = ElementCompositionPreview.GetElementVisual(_view);
+        visual.Properties.InsertVector3("Translation", Along(toward));
+        // The composition visual's, not the element's: XAML owns the element's.
+        visual.Opacity = _opacity;
+    }
+
+    // A running animation's value is not readable from this thread, so the same curve is replayed here.
+    private double CurrentToward() =>
+        _flight is { } f ? f.From + (f.To - f.From) * f.Curve.At(f.Clock.Elapsed.TotalMilliseconds / f.Ms) : _toward;
+
+    private double CurrentOpacity() =>
+        _flight is { } f ? FlyoutMotion.Fade(f.OpacityFrom, f.OpacityTo, f.Clock.Elapsed.TotalMilliseconds, f.OpacityMs, f.OpacityCurve) : _opacity;
+
+    private void EndFlight()
+    {
+        if (_batch is not null && _batchDone is not null) _batch.Completed -= _batchDone;
+        _batch = null;
+        _batchDone = null;
+        _fallback?.Stop();
+        _flight = null;
+        var visual = ElementCompositionPreview.GetElementVisual(_view);
+        visual.StopAnimation("Translation");
+        visual.StopAnimation("Opacity");
+    }
+
+    /// Takes the panel over from wherever it is, the flight stopped and its place kept.
+    private void Hold()
+    {
+        _motionId++;
+        var at = CurrentToward();
+        var opacity = CurrentOpacity();
+        EndFlight();
+        Place(at, opacity);
+    }
+
+    /// Carries the panel to a place on the compositor, from wherever it is now, then calls <paramref name="done"/>.
+    private void Move(double to, double opacity, double opacityMs, CubicBezier? opacityCurve, double ms, CubicBezier curve, Action done)
     {
         if (_stopping) return;
-        _animating = true;
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var rest = _rect;
-        var ui = DispatcherQueue;
-        var id = Interlocked.Increment(ref _slideId);
-        var previous = _slide;
-        _slide = Task.Run(async () =>
+        Hold();
+        var id = _motionId;
+        var from = _toward;
+        var opacityFrom = _opacity;
+        if (!UiSettings.AnimationsEnabled || (from == to && opacityFrom == (float)opacity)) { Place(to, opacity); done(); return; }
+
+        var visual = ElementCompositionPreview.GetElementVisual(_view);
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(
+            new((float)curve.X1, (float)curve.Y1), new((float)curve.X2, (float)curve.Y2));
+        var slide = compositor.CreateVector3KeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms));
+        slide.InsertKeyFrame(1f, Along(to), easing);
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.Duration = TimeSpan.FromMilliseconds(Math.Max(1, Motion.Ms(opacityMs)));
+        fade.InsertKeyFrame(1f, (float)opacity, opacityCurve is { } c
+            ? compositor.CreateCubicBezierEasingFunction(new((float)c.X1, (float)c.Y1), new((float)c.X2, (float)c.Y2))
+            : compositor.CreateLinearEasingFunction());
+
+        void Finish()
         {
-            await previous.ConfigureAwait(false);
-            var clock = Stopwatch.StartNew();
-            double t;
-            do
-            {
-                if (id != Volatile.Read(ref _slideId)) return;
-                t = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / Motion.Ms(ms));
-                // Power-5 in or out, to match EverythingToolbar's feel.
-                var eased = easeIn ? Math.Pow(t, 5) : 1 - Math.Pow(1 - t, 5);
-                var dx = (int)Math.Round(from.X + (to.X - from.X) * eased);
-                var dy = (int)Math.Round(from.Y + (to.Y - from.Y) * eased);
-                SetWindowPos(hwnd, 0, rest.X + dx, rest.Y + dy, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
-                DwmFlush();
-            } while (t < 1.0);
-            ui.TryEnqueue(() =>
-            {
-                if (id != _slideId) return;
-                _animating = false;
-                onDone();
-            });
-        });
+            if (id != _motionId || _stopping) return;
+            EndFlight();
+            Place(to, opacity);
+            done();
+        }
+        _batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _batchDone = (_, _) => Finish();
+        _batch.Completed += _batchDone;
+        visual.StartAnimation("Translation", slide);
+        // The compositor refuses a zero-length animation.
+        if (opacityFrom != (float)opacity) visual.StartAnimation("Opacity", fade);
+        _batch.End();
+        _flight = new Flight(Stopwatch.StartNew(), from, to, Motion.Ms(ms), curve, opacityFrom, opacity, Motion.Ms(opacityMs), opacityCurve);
+
+        // With the window behind the taskbar WinUI may never raise the batch's completion.
+        _fallback ??= DispatcherQueue.CreateTimer();
+        _fallback.Interval = TimeSpan.FromMilliseconds(Motion.Ms(Math.Max(ms, opacityMs)) + 150);
+        _fallback.IsRepeating = false;
+        _fallback.Tick -= FallbackTick;
+        _fallback.Tick += FallbackTick;
+        _fallback.Start();
+        _finishFlight = Finish;
+    }
+
+    private Action? _finishFlight;
+    private void FallbackTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) => _finishFlight?.Invoke();
+
+    /// A grow deferred while the panel moved — usage bars arriving — is applied now that it is at rest.
+    private void Settled()
+    {
+        if (_refitPending) { _refitPending = false; Refit(); }
+        _view.HoldScrollBar(false);
+    }
+
+    private void SwipeStarted()
+    {
+        if (!_shown || _hiding || _stopping) { _view.CancelSwipe(); return; }
+        Hold();
+        _dragging = true;
+    }
+
+    private void SwipeEnded(double toward, double speed)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        if (FlyoutMotion.ClosesOnRelease(FlyoutMotion.Follow(toward), speed, Span)) Hide();
+        else Move(0, 1, 0, null, FlyoutMotion.OpenMs, FlyoutMotion.OpenCurve, Settled);
     }
 
     /// Sizes the window to the content and tucks it against the taskbar. Held off
-    /// while a slide is running, so a late grow does not snap the window out from
-    /// under the animation; it is applied when the slide settles instead.
+    /// while the panel is moving, so a late grow does not snap the window out from
+    /// under the animation; it is applied when the motion settles instead.
     private void Refit()
     {
         // The scale of the monitor it will open on, not of the window as it sits
@@ -394,6 +526,7 @@ public sealed class FlyoutWindow : Window
         var at = TrayAnchor.Place(new SizeInt32(size.Width - 2 * pad, size.Height - 2 * pad), _anchor, out _edge, _centred);
         at = new PointInt32(at.X - pad, at.Y - pad);
         _view.TopAnchored = _edge == FlyoutEdge.Top;
+        _view.Edge = _edge;
         _scale = scale;
         // On screen, a resize puts a frame of the old size up first. While the content itself still fits,
         // the window keeps its size and only the panel's edge moves; a new size waits for the next hide.
@@ -408,6 +541,15 @@ public sealed class FlyoutWindow : Window
             return;
         }
         _rect = new RectInt32(at.X, at.Y, size.Width, size.Height);
+        _bar = (Math.Max(0, workArea.X - _rect.X), Math.Max(0, workArea.Y - _rect.Y),
+            Math.Max(0, _rect.X + _rect.Width - (workArea.X + workArea.Width)), Math.Max(0, _rect.Y + _rect.Height - (workArea.Y + workArea.Height)));
+        _bar = _edge switch
+        {
+            FlyoutEdge.Top => _bar with { Left = 0, Right = 0, Bottom = 0 },
+            FlyoutEdge.Left => _bar with { Top = 0, Right = 0, Bottom = 0 },
+            FlyoutEdge.Right => _bar with { Left = 0, Top = 0, Bottom = 0 },
+            _ => _bar with { Left = 0, Top = 0, Right = 0 },
+        };
         // A move to where it already is still repaints the whole window, a visible blink mid-animation.
         if (AppWindow.Position.X != _rect.X || AppWindow.Position.Y != _rect.Y || AppWindow.Size.Width != _rect.Width || AppWindow.Size.Height != _rect.Height)
         {
@@ -447,14 +589,14 @@ public sealed class FlyoutWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var hidden = _view.IsMoving ? 0 : (int)Math.Round(_view.Hidden * _scale);
         if (hidden <= 0 || _rect.Height <= hidden) hidden = 0;
-        var key = (hidden, _edge, _rect.Width, _rect.Height);
+        var key = (hidden, _edge, _rect.Width, _rect.Height, _bar);
         if (key == _region) return;
         _region = key;        // No redraw: the cut lies in the clear margin, and repainting the window for it is what flickers.
-        if (hidden == 0) { SetWindowRgn(hwnd, 0, false); return; }
+        if (hidden == 0 && _bar == default) { SetWindowRgn(hwnd, 0, false); return; }
         var top = _edge != FlyoutEdge.Top;
-        SetWindowRgn(hwnd, CreateRectRgn(0, top ? hidden : 0, _rect.Width, top ? _rect.Height : _rect.Height - hidden), false);
+        SetWindowRgn(hwnd, CreateRectRgn(_bar.Left, _bar.Top + (top ? hidden : 0), _rect.Width - _bar.Right, _rect.Height - _bar.Bottom - (top ? 0 : hidden)), false);
     }
-    private (int, FlyoutEdge, int, int) _region;
+    private (int, FlyoutEdge, int, int, (int, int, int, int)) _region;
     private bool _regionQueued;
 
     [DllImport("user32.dll")] private static extern int SetWindowRgn(nint hwnd, nint region, [MarshalAs(UnmanagedType.Bool)] bool redraw);
@@ -503,16 +645,17 @@ public sealed class FlyoutWindow : Window
         _appliedBackdrop = App.Settings.Backdrop;
     }
 
-    internal async Task PrepareForExitAsync()
+    internal Task PrepareForExitAsync()
     {
         _stopping = true;
         _shown = false;
-        Interlocked.Increment(ref _slideId);
+        _dragging = false;
         App.SettingsChanged -= ApplyAppearance;
-        // A move already sent to this HWND must finish while its dispatcher can still answer.
+        // A hide still running must not finish against a window that is closing.
+        _motionId++;
+        EndFlight();
         try
         {
-            await _slide;
             AppWindow.Hide();
         }
         finally
@@ -520,6 +663,7 @@ public sealed class FlyoutWindow : Window
             AppWindow.Closing -= DismissOnClose;
             _view.ReleaseMaterial();
         }
+        return Task.CompletedTask;
     }
 
     private void StyleFrame()
@@ -557,7 +701,7 @@ public sealed class FlyoutWindow : Window
 
     private delegate nint SubclassProc(nint hwnd, uint msg, nint wParam, nint lParam, nuint id, nuint refData);
 
-    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010;
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
@@ -581,9 +725,6 @@ public sealed class FlyoutWindow : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmFlush();
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
