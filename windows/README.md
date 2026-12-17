@@ -95,6 +95,16 @@ version into a folder and set `GRAFT_UPDATE_FEED` to that folder (or to a web
 address serving it) for the installed Graft; it then reads that feed instead of
 the releases.
 
+`windows/winget/` holds the winget manifest for the current version, kept as
+the template for the next one: a release changes only `PackageVersion`, the
+installer URL and its SHA-256, then submits the folder to
+`microsoft/winget-pkgs` with `wingetcreate submit`. Its `ProductCode`,
+`PackageName` and `Publisher` match the uninstall entry Velopack writes under
+`HKCU\...\Uninstall\ClaudeGraftApp`, which is how winget recognises an installed
+copy. Until the package is in the community repository, `winget list` shows a
+copy installed from these files as `ARP\User\X64\ClaudeGraftApp`, since it can
+match only against configured sources.
+
 ## Still to do
 
 Nobody has checked whether Windows Claude, like the Mac's, refuses to write a
