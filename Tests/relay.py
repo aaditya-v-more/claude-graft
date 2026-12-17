@@ -83,6 +83,9 @@ class Service(http.server.BaseHTTPRequestHandler):
             self.end_headers(); self.wfile.write(payload); return
         if state.get("refuse"):
             payload = b'{"type":"error","error":{"type":"authentication_error"}}'
+            if "validation" in state:
+                payload = json.dumps({"type": "error", "error": {"type": "invalid_request_error",
+                                                                 "message": state["validation"]}}).encode()
             self.send_response(state["refuse"])
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers(); self.wfile.write(payload); return
@@ -880,6 +883,39 @@ control({"configure": {"enabled": True, "members": [
 response, payload, went = ask(conn, "tok-Q", session="s80", body=first_turn(b"claude-opus-5-5"))
 check(response.status == 200 and [w["token"] for w in went] == ["tok-P", "tok-R"],
       "a request one lender cannot serve goes on to the next when its sender has no room")
+
+# The sender is nearly full. Its final limit can hide why the lenders refused.
+tool_message = "Unsupported content type: server_tool_use"
+def validation_attempt(case, message=tool_message, second_accepts=False, busy=False):
+    sender, first, second = [case + suffix for suffix in ("A", "B", "C")]
+    members = []
+    for i, key in enumerate((sender, first, second)):
+        token = "tok-" + key
+        reset = now + (i + 1) * 86400
+        account = {"5h": 0.1, "7d": 0.1, "7d-reset": reset, "reject": i == 0}
+        limits = pushed(reset, 151)
+        if i == 0:
+            limits.update(fiveHour=0.99, fiveHourReset=now + 3600 - 978307200)
+            account["busy"] = int(busy)
+        elif i == 1 or not second_accepts:
+            account.update(refuse=400, validation=message)
+        accounts[token] = account
+        members.append(dict(member(key, token, borrows=[first, second] if i == 0 else []), limits=limits))
+    control({"configure": {"enabled": True, "members": members}})
+    return ask(conn, "tok-" + sender, session=case, body=first_turn(b"claude-opus-5-5"))
+
+response, payload, went = validation_attempt("validation")
+check([w["token"] for w in went] == ["tok-validationB", "tok-validationC", "tok-validationA"],
+      "both lenders are tried before the full sender")
+check(response.status == 400 and json.loads(payload)["error"] == {"type": "invalid_request_error", "message": tool_message},
+      "a full sender does not hide a tool validation error")
+response, payload, went = validation_attempt("accepted", second_accepts=True)
+check(response.status == 200 and len(went) == 2, "a later success wins over an earlier tool error")
+response, payload, went = validation_attempt("other", message="Unknown parameter")
+check(response.status == 429, "an unrelated bad request leaves the sender's limit alone")
+response, payload, went = validation_attempt("busy", busy=True)
+check(response.status == 429 and response.getheader("Retry-After") == "1",
+      "a busy service still tells the caller when to try again")
 
 # Twenty accounts in one pool, each drawing on all the others.
 crowd = ["tok-N%02d" % n for n in range(20)]
