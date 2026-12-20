@@ -1,78 +1,61 @@
 # Claude Graft handoff
 
-## Signed-out review, 13 December 2026
+## Prepare 2.3.3 for Mac and Windows · 20 December 2026
 
-Keep these fixes for the next release. The branch
-`agent/end-to-end-review` starts at `2024164` on main. Both platforms
-were checked at `bdb90c8`, with a Mac opening follow-up at `d897d0e`.
-There is no release, tag, feed, cask or website change.
-[Mac 2.3.2](docs/release-notes/2.3.2.html) and Windows 2.2.0 remain current.
+This is a candidate, not a release. Mac 2.3.2 and Windows 2.2.0 remain the
+downloads. The [Mac update notes](docs/release-notes/2.3.3.html) include the
+1.0.x backup warning. The [Windows notes](windows/release-notes/2.3.3.md)
+cover the changes since 2.2.0. The new version makes existing Mac shortcuts
+pick up the new launcher.
 
-## For the next release notes
+**Hold the tag.** Windows needs a trusted signature that works with Smart App
+Control. The development install is not evidence of that. A version tag
+starts the Windows build, so confirm signing and get approval to ship both
+systems before tagging. Do not move the Windows download links yet.
 
-Opening a shortcut checks the profile it belongs to, including after a
-rename. A Windows Open request queued before a profile move or removal
-can no longer recreate the old folder. A failed list save stops
-removal before the folder goes. A busy launcher leaves removal for a retry.
-On Mac a refused save restores the old app. On Windows Save can repair a
-link after a folder move. See [profiles](notes/opening-profiles.md)
-for recovery and the limits on linked folders.
+## Evidence and open checks
 
-Switching chat sources now hands changes back to the previous source first.
-An incomplete read or failed save postpones the change. Organizations that
-appear later keep the borrower's own chats. Sidebar sync restores
-earlier writes when a later one fails, even when a profile started without a
-pin record. Relay startup keeps edits made to desktop and command-line settings.
-Reinstalling a Pi add-on leaves linked and unrecognized files alone.
+At `16d1f87` the Mac passed 2,210 core checks on Apple silicon and under
+Rosetta, 5,069 layout checks per language in English and Russian, 39 opening,
+35 storage, 23 native sidebar, 181 relay and 22 Pi checks. The app, launcher
+and relay each contain arm64 and x86_64. The Mac notes and site fit at 320,
+390, 844 and 1,280 points. With the count fix at `6f8faaf` both architectures
+passed 2,213 core checks and both languages passed the same layout checks.
+Projects, Artifacts and Search Chats each showed the single-item label.
 
-Account renewal checks the account, organization and permission to make
-model requests before replacing the saved login. Shared usage
-keeps accounts and borrowers together across failed saves. Queued session
-starts recheck eligibility. The relay handles threaded Pi follow-ups on both
-platforms. Usage figures, the menu bar and the Windows flyout follow the
-current conversation more closely. A crowded dropdown leaves room for the
-full footer even when its first frame is short.
+Two free accounts loaded Projects and Artifacts on Mac in isolated storage.
+Both survived a restart and cancelling a sign-in. Removing one left the
+other able to refresh. Both were signed out afterwards. This does not test
+paid usage, borrowing or the contents of anyone's chats.
 
-Late dictation corrections cannot bring deleted entries back. Search and
-exports respect the selected account and visible results. Cancelled web
-sign-ins leave the existing account alone. Update recovery retries a busy
-launch lock. A failed cask checkout leaves the website's update feed alone.
+Windows `760749c` passed 912 tests each in Debug and Release and four
+[storage cases](Tests/windows-sidebar.cjs). Applying
+`2.3.3-dev.20261220053034` restarted the installed copy with matching files.
+The expanded sidebar and five Settings pages fit at minimum, default and
+maximised sizes in English and Russian, including the extra taskbar options.
+The embedded sign-in stopped at human verification. Repeat the
+[two-account case](Tests/manual/projects-and-search.md) on Windows before
+shipping. The local report is in `Tests/results/review-2.3.3-20261220/`.
 
-Carry forward the pending Windows notes from `70bfe3a` too. Case-only renames
-keep the data, refused removals keep the links, stopping sharing preserves
-the source history and failed exports preserve the destination.
+## Next release steps
 
-## Evidence and remaining checks
-
-The Mac mini passed 2,190 core checks on Apple silicon and under Rosetta,
-plus 181 relay, 39 opening, 31 storage and 23 native sidebar checks. Layout
-passed 5,069 checks per language in English and Russian. The app, launcher and relay
-each contain arm64 and x86_64.
-
-In the earlier pass Pi 1.3.0, 1.5.0, 1.5.1 and 1.7.0 each passed 15 checks
-against a local stand-in. Pi 1.7.0 passed seven combinations of compaction add-ons
-from 0.2.0 through 0.6.0. See [the Pi guide](notes/shared-usage-guide/pi.md).
-
-The Windows test PC passed all 859 tests in both Debug and Release and the
-[Chromium storage check](Tests/windows-sidebar.cjs). The self-contained x64
-build was packaged and inspected locally. The PC had no setup installation
-to update, so the installed interface and updater still need a run.
-The local report is `Tests/results/review-2026-12-13/report.md`. The earlier
-2.3.2 release report was kept on the Air in `Tests/results/release-2.3.2/`.
-
-The [manual cases](Tests/manual/README.md) still cover sign-in,
-[account renewal](Tests/manual/account-renewal.md), live usage, account
-switching, browser callbacks, microphone dictation and real chat sharing.
-Account flows received code review and isolated fixture checks only.
-Keep personal accounts out of the signed-out checks.
-
-## At the next approved release
-
-Bump `VERSION` so existing Mac shortcuts pick up their new launcher. Include
-the [1.0.x upgrade notice](docs/release-notes/2.3.2.html) in the Mac notes.
-Windows waits for signing. Decide which platforms ship before tagging, since
-a version tag runs the Windows workflow. Follow the
-[release guide](notes/updates-and-releases.md), including clean installs,
-updates and the everyday cases. Keep Windows links pinned until a Windows
-build ships. The owner still decides whether 2.4's What's New includes the
-features introduced in 2.3.1 and 2.3.2.
+1. Freeze one commit for both builds. Recheck the
+   [release guide](notes/updates-and-releases.md) and run the full suites
+   on it. Verify the signed Windows install and update without turning off
+   protections. Finish the [everyday cases](Tests/manual/README.md),
+   including [renewal](Tests/manual/account-renewal.md), usage, dictation
+   and sharing on approved scratch profiles.
+2. Once approved, stage **one draft**. Check the universal Mac archive,
+   disk image, staged update feed, signatures and matching cask checksum.
+   Check the Windows x64 setup, update packages and `releases.win.json`.
+   All files must be there before making a prerelease: it is immutable too.
+3. Run distribution checks on the prerelease. Follow the
+   [install and update case](Tests/manual/release-install.md) with clean
+   and previous installations on each system, including Mac 2.3.2 and
+   Windows 2.2.0. Use the downloads, not local builds. Check that settings,
+   shortcuts and sign-ins survive. Stop on a failure; an immutable build
+   needs a new number for a fix.
+4. After both systems pass and publication is approved, promote together.
+   Publish the Mac feed and cask, point Windows links at the shipped setup
+   and verify the live downloads and both updaters. The 2.4 What's New
+   decision remains separate.

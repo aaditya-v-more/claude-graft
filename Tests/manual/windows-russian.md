@@ -15,8 +15,10 @@ Setup: Graft installed from the build under test. Quit it with
    with the sidebar expanded. Take a picture at each size. If there is no
    real Update button, in Settings › About press the Graft version card's
    icon seven times to open the debug window. Set Claude Desktop to
-   “Update available”, inspect the sidebar, then put it back to “As it is”
-   and close that window. Label that picture staged; do not install anything.
+   “Update available” and inspect the sidebar. Stage “Check failed” too.
+   Expect: «Сбой проверки» and «Повторить» fit, and the tooltip gives the
+   version and full message. Put it back to “As it is” and close that window.
+   Label those pictures staged; do not install anything.
 2. Select Test A, then open its editor (name, folder, reads chats from), then
    press Delete without confirming.
    Expect: every label, the source list and the delete question are Russian.

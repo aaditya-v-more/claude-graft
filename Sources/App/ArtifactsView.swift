@@ -138,7 +138,7 @@ struct ArtifactsView: View {
                 .accessibilityLabel(L10n.text("Search Artifacts"))
                 .identified("artifacts.search")
             Spacer()
-            Text(L10n.format("%ld artifacts", shown.count))
+            Text(ClaudeListCount.artifacts(shown.count))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .identified("artifacts.count")

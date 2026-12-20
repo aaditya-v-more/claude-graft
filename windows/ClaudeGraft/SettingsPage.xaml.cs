@@ -25,11 +25,32 @@ public sealed partial class SettingsPage : Page
         foreach (var (card, panel) in Categories) card.Click += () => ShowCategory(card, panel);
         TaskbarStripCard.RegisterPropertyChangedCallback(SettingsCard.IsExpandedProperty,
             (_, _) => ExpanderReveal.Set(TaskbarOptions, TaskbarStripCard.IsExpanded, TaskbarPanel, TaskbarStripGroup));
+        SectionScroll.SizeChanged += (_, e) => FitTaskbarCards(e.NewSize.Height);
         Loaded += (_, _) => App.UpdateProgressChanged += ReflectDownload;
         Unloaded += (_, _) => App.UpdateProgressChanged -= ReflectDownload;
     }
 
     private UIElement? _shown;
+
+    // Leave room for the chime switch when both strip options are showing.
+    private void FitTaskbarCards(double height)
+    {
+        var compact = height < 560;
+        foreach (var card in TaskbarPanel.Children.OfType<SettingsCard>().Prepend(TaskbarStripCard))
+        {
+            if (compact)
+            {
+                card.Padding = new Thickness(16, 4, 16, 4);
+                card.MinHeight = 52;
+            }
+            else
+            {
+                card.ClearValue(Control.PaddingProperty);
+                card.ClearValue(FrameworkElement.MinHeightProperty);
+            }
+        }
+        foreach (var option in TaskbarOptions.Children.OfType<Grid>()) option.MinHeight = compact ? 32 : 48;
+    }
 
     private Dictionary<SettingsCard, StackPanel> Categories => _categories ??= new()
     {

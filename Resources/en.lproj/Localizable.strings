@@ -377,6 +377,7 @@
 "Show" = "Show";
 "Search" = "Search";
 "Search Artifacts" = "Search Artifacts";
+"%ld artifact" = "%ld artifact";
 "%ld artifacts" = "%ld artifacts";
 "Asking claude.ai…" = "Asking claude.ai…";
 "No artifacts" = "No artifacts";
@@ -428,6 +429,7 @@
 "Sign in to see projects" = "Sign in to see projects";
 "Filter" = "Filter";
 "Filter Projects" = "Filter Projects";
+"%ld project" = "%ld project";
 "%ld projects" = "%ld projects";
 "No projects" = "No projects";
 "Shared with your organization" = "Shared with your organization";
@@ -436,7 +438,9 @@
 "Search Chats" = "Search Chats";
 "Sign in to search chats" = "Sign in to search chats";
 "Search every account's chats" = "Search every account's chats";
+"%ld result" = "%ld result";
 "%ld results" = "%ld results";
+"%1$ld of %2$ld result" = "%1$ld of %2$ld result";
 "%1$ld of %2$ld results" = "%1$ld of %2$ld results";
 "Type and press Return" = "Type and press Return";
 "Nothing matches these filters" = "Nothing matches these filters";

@@ -31,18 +31,17 @@ public sealed partial class MainWindow : Window
         RootGrid.SizeChanged += (_, e) =>
         {
             if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
-            var compact = e.NewSize.Height < 650;
-            if (_compactRows == compact) return;
-            _compactRows = compact;
-            FitSidebarRows();
         };
+        ClaudeGroup.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => QueueSidebarFit());
         // Square over the rail's highlights, which sit 4 in from the edge; WinUI puts it at 2.
         // WinUI rules off the footer only while the items above it overflow; the footer draws
         // its own, always, and WinUI's would sit doubled on top of it.
         Sections.Loaded += (_, _) =>
         {
             if (Named<FrameworkElement>(Sections, "VisualItemsSeparator", _ => true) is { } rule) rule.Opacity = 0;
+            if (MenuScroller is { } list) list.SizeChanged += (_, _) => QueueSidebarFit();
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitSidebarHeight);
+            QueueSidebarFit();
         };
         AppTitleBar.Loaded += (_, _) =>
         {
@@ -139,7 +138,8 @@ public sealed partial class MainWindow : Window
     // Folded to WinUI's icon rail.
     private const double PaneWidth = 240;
     private const double RailWidth = 48;
-    private bool _paneMoving, _paneOpen = true, _compactRows;
+    private bool _paneMoving, _paneOpen = true, _fitQueued;
+    private SidebarRows _sidebar = SidebarRows.Normal;
     private double PaneExpansion => Math.Clamp((Sections.OpenPaneLength - RailWidth) / (PaneWidth - RailWidth), 0, 1);
     private FrameworkElement? _paneItems;
     private readonly Dictionary<NavigationViewItemHeader, double> _headerHeights = [];
@@ -188,6 +188,7 @@ public sealed partial class MainWindow : Window
             else SettleGraftGap();
             _paneOpen = opening;
             _paneMoving = false;
+            QueueSidebarFit();
         }
         CompositionTarget.Rendering += Step;
     }
@@ -288,6 +289,25 @@ public sealed partial class MainWindow : Window
         ShapePageEdge();
     }
 
+    private void QueueSidebarFit()
+    {
+        if (_paneMoving || _fitQueued) return;
+        _fitQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _fitQueued = false;
+            if (_paneMoving || MenuScroller is not { } list) return;
+            // Expanding the group creates its rows after the property changes.
+            Sections.UpdateLayout();
+            var rows = Sections.MenuItems.OfType<NavigationViewItem>().Count(i => i.Visibility == Visibility.Visible);
+            var children = ClaudeGroup.IsExpanded
+                ? ClaudeGroup.MenuItems.OfType<NavigationViewItem>().Where(i => i.Visibility == Visibility.Visible).ToArray()
+                : [];
+            _sidebar = SidebarRows.Fit(list.ViewportHeight, rows + children.Length, _paneOpen ? Headers.Count() : 0,
+                children.Count(i => i.Content is Grid));
+            FitSidebarRows();
+        });
+    }
+
     private void FitSidebarRows()
     {
         var shown = PaneExpansion;
@@ -295,7 +315,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_headerHeights.TryGetValue(header, out var natural) || natural == 0) _headerHeights[header] = natural = header.ActualHeight;
             // At minimum height, keep the shortcut names and their Open buttons above the footer.
-            header.Visibility = _compactRows || shown == 0 ? Visibility.Collapsed : Visibility.Visible;
+            header.Visibility = _sidebar.Compact || shown == 0 ? Visibility.Collapsed : Visibility.Visible;
             header.MaxHeight = shown == 1 ? double.PositiveInfinity : natural * shown;
             header.Opacity = shown;
         }
@@ -305,7 +325,16 @@ public sealed partial class MainWindow : Window
         {
             // WinUI's own fold drops the item's right-hand margin so the icon fills the highlight;
             // this fold never changes its state, so the margin goes with the width instead.
-            if (Named<Grid>(item, "ContentGrid", _ => true) is { } inner) inner.Margin = new Thickness(0, 0, 14 * shown, 0);
+            if (Named<Grid>(item, "ContentGrid", _ => true) is { } inner)
+            {
+                inner.Margin = new Thickness(0, 0, 14 * shown, 0);
+                inner.MinHeight = _sidebar.Height;
+            }
+            if (!_paneMoving && Named<Grid>(item, "LayoutRoot", _ => true) is { } row)
+            {
+                row.MinHeight = _sidebar.Height;
+                row.Margin = new Thickness(4, _sidebar.Inset, 4, _sidebar.Inset);
+            }
             // A Claude row's words sit in a strip beside its Open button, so the strip fades
             // too, and goes only at the rail, where its words would wrap the row tall.
             var words = item.Content as StackPanel;
@@ -314,10 +343,12 @@ public sealed partial class MainWindow : Window
                 strip.Opacity = shown;
                 strip.Visibility = shown > 0 ? Visibility.Visible : Visibility.Collapsed;
                 words = strip.Children.OfType<StackPanel>().FirstOrDefault();
+                if (strip.Children.OfType<Button>().FirstOrDefault() is { } open)
+                    open.Height = Math.Min(32, _sidebar.Height);
             }
             if (words is { Children.Count: > 1 })
             {
-                var inset = _compactRows ? 0 : 6 * shown;
+                var inset = _sidebar.Compact ? 0 : 6 * shown;
                 words.Margin = new Thickness(0, inset, 0, inset);
                 if (words.Children[0] is TextBlock name)
                 {
@@ -326,7 +357,7 @@ public sealed partial class MainWindow : Window
                 }
                 if (words.Children[1] is TextBlock caption)
                 {
-                    caption.Visibility = _compactRows ? Visibility.Collapsed : Visibility.Visible;
+                    caption.Visibility = _sidebar.Compact ? Visibility.Collapsed : Visibility.Visible;
                     caption.TextWrapping = shown == 1 ? TextWrapping.Wrap : TextWrapping.NoWrap;
                     caption.TextTrimming = TextTrimming.CharacterEllipsis;
                     caption.MaxLines = 2;
@@ -416,7 +447,7 @@ public sealed partial class MainWindow : Window
                 var open = new Button
                 {
                     Content = new FontIcon { Glyph = "", FontSize = 14 },
-                    Width = 32, Height = 32, Padding = new Thickness(0), Margin = new Thickness(4, 0, -10, 0),
+                    Width = 32, Height = 32, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(4, 0, -10, 0),
                     Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
                     VerticalAlignment = VerticalAlignment.Center,
                 };
@@ -448,6 +479,7 @@ public sealed partial class MainWindow : Window
                 if (showingClaude && row.Key == page.Focused) Sections.SelectedItem = item;
             }
             FitSidebarRows();
+            QueueSidebarFit();
         }
         finally { _rebuilding = false; }
     }
@@ -618,6 +650,7 @@ public sealed partial class MainWindow : Window
             || ReferenceEquals(Sections.SelectedItem, PiItem) ? Visibility.Visible : Visibility.Collapsed;
         if (PiItem.Visibility == visible) return;
         PiItem.Visibility = visible;
+        QueueSidebarFit();
         // At the rail the row moves where Settings and the guide are pushed to.
         if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
     }
