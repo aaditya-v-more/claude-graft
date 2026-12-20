@@ -99,6 +99,8 @@ public sealed partial class ClaudeUpdateLine : UserControl
             ? phase switch { ClaudeUpdateCenter.Phase.NeedsRestart => L10n.Text("Restart…"), ClaudeUpdateCenter.Phase.Failed => L10n.Text("Retry"), _ => action }
             : action;
         ActionButton.Visibility = action is null ? Visibility.Collapsed : Visibility.Visible;
+        // Even empty, the check button's column costs a gap and wraps the name above Update.
+        Grid.SetColumnSpan(Words, Stacked && action is not null ? 2 : 1);
         AutomationProperties.SetName(ActionButton, action is null ? "" : L10n.Format("{0} Claude Desktop", action.TrimEnd('…')));
         PlaceAction();
     }
