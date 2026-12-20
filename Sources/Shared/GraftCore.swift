@@ -44,6 +44,12 @@ struct GraftConfig: Codable, Equatable {
         guard let source = profile(sourceDir, canBeMain: true) else { return false }
         return !Graft.samePath(own, source)
     }
+
+    // The shortcut can be edited or removed while its launcher waits for another pass.
+    func isCurrent(at file: URL) -> Bool {
+        guard validForShortcut, let data = try? Data(contentsOf: file) else { return false }
+        return (try? JSONDecoder().decode(Self.self, from: data)) == self
+    }
 }
 
 enum Graft {
@@ -1539,7 +1545,9 @@ enum Graft {
             // so a record the sweep filed there was out of sight from the next
             // pass on, and kept the title and the last activity it was filed
             // with for as long as the graft lasted.
-            guard !answers(for: store).stashed || recorded.contains(session) else {
+            // A torn sibling hides absences, not a readable record that needs refreshing.
+            guard !recorded.contains(session) else { continue }
+            guard !answers(for: store).stashed else {
                 outOfSight.insert(session)
                 stashedStores.insert(store)
                 continue
@@ -1569,7 +1577,6 @@ enum Graft {
                 unreadStores.insert(store)
                 continue
             }
-            guard !recorded.contains(session) else { continue }
             if vanished.contains(session) {
                 withdrawn.insert(session)
                 state.authored.removeValue(forKey: session)
@@ -1966,9 +1973,14 @@ enum Graft {
             Diagnostics.note("mirror.save-failed", ["error": error.localizedDescription])
             return false
         }
-        SidebarSync.forgetPairs(except: Set(state.pairs.keys))
-        forgetRecordBaselines(except: Set(state.pairs.keys))
+        forgetUnusedBaselines(in: state)
         return true
+    }
+
+    private static func forgetUnusedBaselines(in state: MirrorState) {
+        let keys = Set(state.pairs.keys)
+        SidebarSync.forgetPairs(except: keys)
+        forgetRecordBaselines(except: keys)
     }
 
     // MARK: The state lock
@@ -2008,12 +2020,18 @@ enum Graft {
     enum StateLockError: LocalizedError {
         case unavailable
         case unreadableMirrors
+        case unwritableMirrors
+        case restoreMirrors(URL)
         var errorDescription: String? {
             switch self {
             case .unavailable:
                 return L10n.text("Graft could not lock the shared chat data. Try again in a moment.")
             case .unreadableMirrors:
                 return L10n.text("Graft could not read mirrored-chats.json. No changes were made.")
+            case .unwritableMirrors:
+                return L10n.format("Graft could not save %@. Check the folder and try again.", mirrorStateFile.lastPathComponent)
+            case .restoreMirrors(let backup):
+                return L10n.format("Restore %@ as mirrored-chats.json and reopen Graft before changing profiles.", backup.path)
             }
         }
     }
@@ -2090,7 +2108,20 @@ enum Graft {
     /// The two folders a key names, or nil for anything that is not one.
     static func pairFolders(_ key: String) -> (one: URL, other: URL)? {
         guard let halves = pairHalves(key) else { return nil }
-        return (URL(fileURLWithPath: halves.borrower), URL(fileURLWithPath: halves.source))
+        // Keys already contain resolved paths. A missing organization is allowed, but
+        // rebuilding it through a redirected account would write into another profile.
+        func unchanged(_ folder: URL) -> Bool {
+            var parent = folder
+            var info = stat()
+            while lstat(parent.path, &info) != 0 {
+                guard errno == ENOENT, parent.path != "/" else { return false }
+                parent.deleteLastPathComponent()
+            }
+            return !isSymlink(parent) && parent.resolvingSymlinksInPath().path == parent.path
+        }
+        let one = URL(fileURLWithPath: halves.borrower), other = URL(fileURLWithPath: halves.source)
+        guard unchanged(one), unchanged(other) else { return nil }
+        return (one, other)
     }
 
     /// Every pair with a half at or inside this folder, whichever half it is.
@@ -2125,9 +2156,12 @@ enum Graft {
         return mirrorPairs(matching: folder, borrowingHalfOnly: true)
     }
 
-    private static func mirrorPairs(matching folder: URL, borrowingHalfOnly: Bool) -> [String]? {
-        let path = folder.resolvingSymlinksInPath().path
-        guard let state = readableMirrorState() else { return nil }
+    private static func mirrorPairs(matching folder: URL, borrowingHalfOnly: Bool,
+                                    in state: MirrorState? = readableMirrorState()) -> [String]? {
+        guard let state else { return nil }
+        // Removing a shortcut whose folder became a link must not retire the target's pairs.
+        let path = folder.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appending(path: folder.lastPathComponent).path
         return state.pairs.keys.filter { key in
             guard let roles = pairHalves(key) else { return false }
             let sides = borrowingHalfOnly ? [roles.borrower] : [roles.borrower, roles.source]
@@ -3128,6 +3162,9 @@ enum Graft {
     /// it.
     static func mirrorChatStores(from source: URL, into profile: URL) {
         guard let sourceAccount = account(of: source) else { return }
+        // Do not mistake a redirected, already paired store for a legacy link to convert.
+        guard let existing = mirrorPairs(borrowedBy: profile),
+              existing.allSatisfy({ pairFolders($0) != nil }) else { return }
         // Unreadable is not the same as signed out. A config caught mid-rename
         // read as "no account, so the same account as the source" once linked
         // an entire store away; here the same mistake would copy one account's
@@ -3456,22 +3493,32 @@ enum Graft {
         }
     }
 
-    /// Stop mirroring anything belonging to a profile, without moving a file.
-    ///
-    /// The pairs outlive the graft that made them: they are the keys of a
-    /// state file every launcher reads, so a shortcut sent back to its own
-    /// chats would go on having its folder squared up against a source it no
-    /// longer borrows from — by whichever profile happened to open next, and
-    /// for as long as the file said so. A profile that has been deleted is
-    /// the other way in: there is nothing left to settle, only a pair to drop.
-    static func forgetMirrors(of profile: URL) {
-        guard enterStateLock() else { return }
-        defer { leaveStateLock() }
-        let stale = Set(mirrorPairs(under: profile))
-        guard !stale.isEmpty else { return }
+    // The deletion holds the state lock. Retire both roles before touching the profile,
+    // keeping the original file and its baselines intact until removal succeeds.
+    static func forgetMirrors(of profile: URL, removing remove: () throws -> Void = {}) throws {
+        guard var state = readableMirrorState(),
+              let stale = mirrorPairs(matching: profile, borrowingHalfOnly: false, in: state)
+        else { throw StateLockError.unreadableMirrors }
+        guard !stale.isEmpty else { return try remove() }
+        for key in stale { state.pairs.removeValue(forKey: key) }
+        let file = mirrorStateFile
+        let backup = file.deletingLastPathComponent().appending(path: ".mirrored-chats-\(UUID().uuidString).bak")
+        guard !isSymlink(file), let data = try? JSONEncoder().encode(state),
+              fm.createFile(atPath: backup.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              renamex_np(backup.path, file.path, UInt32(RENAME_SWAP)) == 0 else {
+            try? fm.removeItem(at: backup)
+            throw StateLockError.unwritableMirrors
+        }
+        do { try remove() }
+        catch {
+            guard !isSymlink(file), readableMirrorState() == state, rename(backup.path, file.path) == 0
+            else { throw StateLockError.restoreMirrors(backup) }
+            throw error
+        }
+        try? fm.removeItem(at: backup)
+        forgetUnusedBaselines(in: state)
         Diagnostics.note("mirror.forget",
                          ["profile": profile.lastPathComponent, "pairs": stale.count])
-        dropPairs(stale)
     }
 
     @discardableResult
@@ -3917,10 +3964,12 @@ enum Graft {
     /// directly in Application Support, must not be Claude's own profile, and
     /// must not be in use. Losing one means losing a login and its chats.
     static func deleteProfile(_ url: URL) throws {
-        try withDeletionLocks(includingProfile: true) { try deleteProfileUnderLocks(url) }
+        try withDeletionLocks(includingProfile: true) {
+            try deleteProfileUnderLocks(url, removing: fm.removeItem(at:))
+        }
     }
 
-    static func deleteProfileUnderLocks(_ profile: URL) throws {
+    static func deleteProfileUnderLocks(_ profile: URL, removing remove: (URL) throws -> Void) throws {
         guard samePath(profile.deletingLastPathComponent(), applicationSupport),
               !profile.lastPathComponent.isEmpty
         else { throw ProfileError.outsideApplicationSupport }
@@ -3933,10 +3982,9 @@ enum Graft {
         guard !isSymlink(profile), validateFolder(profile.lastPathComponent) == nil
         else { throw ProfileError.outsideApplicationSupport }
         guard !isRunning(profile: profile) else { throw ProfileError.running }
-        guard isDirectory(profile) else { return }
-        guard readableMirrorState() != nil else { throw StateLockError.unreadableMirrors }
-        try fm.removeItem(at: profile)
-        forgetMirrors(of: profile)
+        try forgetMirrors(of: profile) {
+            if isDirectory(profile) { try remove(profile) }
+        }
     }
 
     // MARK: - Launching
@@ -4164,8 +4212,10 @@ enum Graft {
     }
 
     @discardableResult
-    private static func launch(profile: URL, inBackground: Bool = false, synchronizeSidebar: Bool) -> Bool {
+    private static func launch(profile: URL, inBackground: Bool = false, synchronizeSidebar: Bool,
+                               stillCurrent: () -> Bool = { true }) -> Bool {
         SidebarSync.withLaunchLock {
+            guard stillCurrent() else { return false }
             if isRunning(profile: profile) {
                 if inBackground { return true }
                 return processIdentifier(of: profile).map { reveal(pid: $0) } ?? false
@@ -4179,7 +4229,7 @@ enum Graft {
             }
             do {
                 return try ClaudeUpdateGate.withLaunchPermission {
-                    runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
+                    stillCurrent() && runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
                 }
             } catch {
                 Diagnostics.note("updates.launch-blocked", ["profile": profile.lastPathComponent,
@@ -4246,8 +4296,9 @@ enum Graft {
     }
 
     /// What a generated shortcut does when clicked.
-    static func run(_ config: GraftConfig) {
-        guard config.validForShortcut else {
+    static func run(_ config: GraftConfig, from file: URL) {
+        func stillCurrent() -> Bool { config.isCurrent(at: file) }
+        guard stillCurrent() else {
             Diagnostics.note("launcher.invalid-profile", [:])
             return
         }
@@ -4273,7 +4324,10 @@ enum Graft {
         // session waited on a launch that had already happened.
         guard !isRunning(profile: profile) else {
             if let pid = processIdentifier(of: profile) { reveal(pid: pid) }
-            squareUp(filingInto: filing, checkingRunning: false)
+            withStateLock {
+                guard stillCurrent() else { return }
+                squareUp(filingInto: filing, checkingRunning: false)
+            }
             return
         }
         guard prepareUpdatePolicy(for: profile) else { return }
@@ -4287,11 +4341,14 @@ enum Graft {
         // links changing and the mirror catching up with them; and let go
         // before `launch`, which takes the launch lock, so the two locks are
         // never held in both orders.
-        let prepared: Void? = withStateLock {
+        let prepared: Bool? = withStateLock {
+            guard stillCurrent() else { return false }
             apply(config)
             squareUp(filingInto: filing, checkingRunning: false)
+            return true
         }
-        launch(profile: profile, synchronizeSidebar: prepared != nil)
+        guard prepared != false else { return }
+        launch(profile: profile, synchronizeSidebar: prepared != nil, stillCurrent: stillCurrent)
     }
 
     private static func prepareUpdatePolicy(for profile: URL) -> Bool {

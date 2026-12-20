@@ -1254,6 +1254,21 @@ do {
     let redirected = Shortcut(name: "Redirected", folder: link.lastPathComponent, source: .own)
     check((try? Installer.install(redirected, sourceDir: nil)) == nil,
           "installing a shortcut onto a folder link would open another profile and is refused")
+
+    let source = support.appending(path: "Claude-Launch-Source")
+    let file = root.appending(path: "launch-check.json")
+    let config = GraftConfig(profileDir: profile.path, sourceDir: source.path)
+    try! JSONEncoder().encode(config).write(to: file)
+    check(config.isCurrent(at: file), "a launcher can use the same description after waiting for a lock")
+    for path in [profile, source] {
+        try! fm.createSymbolicLink(at: path, withDestinationURL: outside)
+        check(!config.isCurrent(at: file), "redirecting \(path.lastPathComponent) invalidates a waiting launcher")
+        try! fm.removeItem(at: path)
+    }
+    try! JSONEncoder().encode(GraftConfig(profileDir: profile.path)).write(to: file)
+    check(!config.isCurrent(at: file), "changing the source cancels a launch with the old description")
+    try! fm.removeItem(at: file)
+    check(!config.isCurrent(at: file), "a deleted shortcut cannot recreate its profile after a wait")
 }
 
 do {
@@ -4604,14 +4619,17 @@ do {
                                "{\"parentUuid\":\"u-3\",\"isSidechain\":false,\"cwd\":\"/Users/Shared/work\","
                                + "\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5\"},"
                                + "\"uuid\":\"a-2\",\"timestamp\":\"2026-08-29T17:05:00.000Z\"}"])
+    let torn = homeOrg.appending(path: "local_unfinished.json")
+    try! Data("{".utf8).write(to: torn)
     check(Graft.fileMissingSessionRecords(filingInto: filing,
                                           now: Date().addingTimeInterval(120)).isEmpty,
           "a transcript moving on is not a recovery, so nothing is reported as filed")
+    try! fm.removeItem(at: torn)
     let carried = (try? Data(contentsOf: lostRecord))
         .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     check(carried?["title"] as? String == "Lost work, continued"
           && carried?["completedTurns"] as? Int == 2,
-          "but the record follows its session: the new name and the second turn are in it")
+          "a readable record gets its new name and second turn even beside a half-written record")
 
     // Claude takes the session back: the owner's window opened it, and its
     // own record went down over the one this app filed. What a transcript
@@ -6091,6 +6109,48 @@ do {
           "going back keeps the only remaining copy of the missing lender's chat")
 }
 
+do {
+    try? fm.removeItem(at: Graft.mirrorStateFile)
+    let lender = makeProfile("Claude-Pair-Source", account: "TEAM", org: "HOME", chats: ["first"])
+    let borrower = makeProfile("Claude-Pair-Borrower", account: "TEAM", org: "HOME", chats: ["own"])
+    let stranger = makeProfile("Claude-Pair-Other", account: "TEAM", org: "HOME", chats: ["private"])
+    let empty = root.appending(path: "empty-account")
+    try! fm.createDirectory(at: empty, withIntermediateDirectories: true)
+    defer {
+        for file in [lender, borrower, stranger, empty, Graft.mirrorStateFile] { try? fm.removeItem(at: file) }
+    }
+    let store = "claude-code-sessions"
+    let mine = borrower.appending(path: "\(store)/TEAM/HOME")
+    let theirs = lender.appending(path: "\(store)/TEAM/HOME")
+    let other = stranger.appending(path: "\(store)/TEAM/HOME")
+    Graft.graft(from: lender, into: borrower)
+    let key = Graft.pairKey(mine, theirs)
+    let keys = Set(Graft.loadMirrorState().pairs.keys)
+    let shared = ["local_first.json", "local_own.json"]
+    check(keys.contains(key) && records(in: mine) == shared, "the borrowing folder starts with a real pair")
+    for (folder, target) in [(mine, other),
+                             (theirs.deletingLastPathComponent(), other.deletingLastPathComponent()),
+                             (borrower.appending(path: store), stranger.appending(path: store)),
+                             (mine.deletingLastPathComponent(), empty)] {
+        let held = root.appending(path: "original-pair-folder")
+        try! fm.moveItem(at: folder, to: held)
+        try! fm.createSymbolicLink(at: folder, withDestinationURL: target)
+        Graft.mirrorKnownPairs()
+        Graft.graft(from: lender, into: borrower)
+        check(Graft.pairFolders(key) == nil && Graft.isSymlink(folder)
+                && Set(Graft.loadMirrorState().pairs.keys) == keys && records(in: other) == ["local_private.json"]
+                && !Graft.exists(empty.appending(path: "HOME")),
+              "a link at \(folder.lastPathComponent) cannot redirect a sweep or a repeat graft")
+        try! fm.removeItem(at: folder)
+        try! fm.moveItem(at: held, to: folder)
+        check(records(in: mine) == shared && records(in: theirs) == shared,
+              "neither half imported the other profile's records")
+    }
+    try! Data("{}".utf8).write(to: theirs.appending(path: "local_after.json"))
+    Graft.mirrorKnownPairs()
+    check(records(in: mine).contains("local_after.json"), "the original pair resumes once its paths are restored")
+}
+
 for (wholeStore, account) in [(true, "TEAM"), (false, "TEAM"), (false, "OTHER")] {
     try? fm.removeItem(at: Graft.mirrorStateFile)
     let source = makeProfile("Claude-Chain", account: "TEAM", org: "HOME", chats: ["shared"])
@@ -6336,14 +6396,42 @@ do {
     let src = makeProfile("Claude-Bye-Src", account: "BYSRC", org: "BYORG", chats: ["one"])
     _ = makeProfile("Claude-Bye", account: "BYOWN", org: "BYOWNORG")
     let shortcut = Shortcut(name: "Bye", folder: "Claude-Bye", source: .own)
-    _ = try! Installer.install(shortcut, sourceDir: src)
+    let bundle = try! Installer.install(shortcut, sourceDir: src)
     check(!Graft.loadMirrorState().pairs.isEmpty, "an installed mirrored shortcut leaves a pair")
 
     let store = ShortcutStore()
     store.shortcuts = [shortcut]
-    store.delete(shortcut.id)
-    check(Graft.loadMirrorState().pairs.isEmpty,
-          "deleting the shortcut stops the two folders being squared up")
+    let file = Graft.mirrorStateFile
+    let before = try! Data(contentsOf: file)
+    let list = try! Data(contentsOf: Graft.shortcutsFile)
+    let key = Graft.pairKey(shortcut.profileDir.appending(path: "claude-code-sessions/BYOWN/BYOWNORG"),
+                            src.appending(path: "claude-code-sessions/BYSRC/BYORG"))
+    Graft.saveRecordBaselines(["local_one.json": .init(digest: "kept", fields: nil)], for: key)
+    let baseline = Graft.mirrorFieldsFile(for: key)
+    let interrupted = ShortcutStore { _ in
+        check(Graft.loadMirrorState().pairs.isEmpty, "the pairs are retired before any profile files are removed")
+        throw Graft.ProfileError.running
+    }
+    check(interrupted.delete(shortcut.id, deletingProfile: true) != nil
+            && (try? Data(contentsOf: file)) == before && (try? Data(contentsOf: Graft.shortcutsFile)) == list
+            && Graft.exists(baseline) && Graft.exists(bundle),
+          "a failed profile removal restores the exact pair and shortcut files without losing their baselines")
+
+    let held = root.appending(path: "protected-pairs.json")
+    try! fm.moveItem(at: file, to: held)
+    try! fm.createSymbolicLink(at: file, withDestinationURL: held)
+    for deleting in [false, true] {
+        check(store.delete(shortcut.id, deletingProfile: deleting) != nil
+                && store.shortcuts == [shortcut] && (try? Data(contentsOf: Graft.shortcutsFile)) == list
+                && Graft.isSymlink(file) && (try? Data(contentsOf: held)) == before && Graft.exists(baseline)
+                && Graft.isDirectory(shortcut.profileDir) && Graft.exists(bundle),
+              "a pair file that can be read but not replaced stops removal with deletingProfile=\(deleting)")
+    }
+    try! fm.removeItem(at: file)
+    try! fm.moveItem(at: held, to: file)
+    check(store.delete(shortcut.id) == nil && Graft.loadMirrorState().pairs.isEmpty && !Graft.exists(baseline)
+            && !Graft.exists(bundle),
+          "a retry stops the two folders being squared up and removes the shortcut and its baseline")
     check(chatsVisible(to: support.appending(path: "Claude-Bye")) == ["local_one.json"],
           "and the chats it had are left exactly where they are, since the folder was kept")
 }
@@ -7158,8 +7246,12 @@ do {
     let core = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "Sources/Shared/GraftCore.swift"), encoding: .utf8)) ?? ""
     let compact = core.filter { !$0.isWhitespace }
-    check(compact.contains("withStateLock{apply(config)squareUp(filingInto:filing,checkingRunning:false)}launch(profile:profile,synchronizeSidebar:prepared!=nil)"),
-          "a launcher links and squares up under one hold of the state lock, and lets it go before launching")
+    check(compact.contains("withStateLock{guardstillCurrent()else{returnfalse}apply(config)squareUp(filingInto:filing,checkingRunning:false)returntrue}"
+                           + "guardprepared!=falseelse{return}launch(profile:profile,synchronizeSidebar:prepared!=nil,stillCurrent:stillCurrent)"),
+          "a launcher rechecks its shortcut under the state lock and releases it before taking the launch lock")
+    check(compact.contains("SidebarSync.withLaunchLock{guardstillCurrent()else{returnfalse}")
+            && compact.contains("ClaudeUpdateGate.withLaunchPermission{stillCurrent()&&runTool("),
+          "the shortcut is checked again after the launch lock and before opening Claude")
     for dir in [one, other] { try? fm.removeItem(at: dir) }
     try? fm.removeItem(at: Graft.mirrorStateFile)
 }

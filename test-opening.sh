@@ -8,12 +8,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BUILD/launcher"
 
 # The launcher uses the normal entry point, with its storage redirected before
 # it runs. No real histories, credentials or shortcut registrations are used.
-sed '/^Graft.run(config)$/i\
+sed '/^Graft\.run(config, from: configURL)$/i\
 Graft.applicationSupportOverride = URL(fileURLWithPath: config.profileDir).deletingLastPathComponent()\
 Graft.stateLockPatience = 0.2\
 Graft.claudeProjectsOverride = Graft.applicationSupport.appending(path: "empty-projects")\
 Graft.claudeConfigFileOverride = Graft.applicationSupport.appending(path: "empty-login.json")\
 ' "$ROOT/Sources/Launcher/main.swift" > "$BUILD/launcher/main.swift"
+grep -q '^Graft\.applicationSupportOverride = ' "$BUILD/launcher/main.swift"
 swiftc -swift-version 5 \
     -target "$(uname -m)-apple-macos${MACOS_DEPLOYMENT_TARGET:-13.0}" \
     "$ROOT"/Sources/Shared/*.swift "$BUILD/launcher/main.swift" \

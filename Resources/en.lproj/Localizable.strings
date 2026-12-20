@@ -298,6 +298,7 @@
 "Graft could not undo the shortcut update. Check %@ and %@ before opening it." = "Graft could not undo the shortcut update. Check %@ and %@ before opening it.";
 "This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft." = "This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft.";
 "Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Restore %@ as shortcuts.json and reopen Graft before changing profiles.";
+"Restore %@ as mirrored-chats.json and reopen Graft before changing profiles." = "Restore %@ as mirrored-chats.json and reopen Graft before changing profiles.";
 "Choose a profile and source directly inside Application Support, without symbolic links." = "Choose a profile and source directly inside Application Support, without symbolic links.";
 "Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft could not read %@. Restore the file and reopen Graft to edit this list.";
 "Graft could not save %@. Check the folder and try again." = "Graft could not save %@. Check the folder and try again.";

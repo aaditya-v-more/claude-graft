@@ -188,7 +188,7 @@ final class ShortcutStore: ObservableObject {
     private let file: URL = Graft.shortcutsFile
     private let removeProfile: (URL) throws -> Void
 
-    init(removeProfile: @escaping (URL) throws -> Void = Graft.deleteProfileUnderLocks) {
+    init(removeProfile: @escaping (URL) throws -> Void = Graft.fm.removeItem(at:)) {
         self.removeProfile = removeProfile
         guard let decoded = Graft.readState(at: file, empty: [Shortcut]()),
               Set(decoded.map(\.id)).count == decoded.count else {
@@ -313,23 +313,30 @@ final class ShortcutStore: ObservableObject {
         let invalidFolder = Graft.validateFolder(shortcut.folder)
         let removingFolder = deletingProfile && !sharedWithAnother
         if removingFolder, let invalidFolder { return invalidFolder }
+        let retiringMirrors = !sharedWithAnother && invalidFolder == nil
         var next = shortcuts.filter { $0.id != id }
         for index in next.indices where next[index].source == .shortcut(id) {
             next[index].source = .own
         }
         // A failed list write must stop before deletion. A refused deletion needs the exact old list back.
         let backup = file.deletingLastPathComponent().appending(path: ".shortcuts-\(UUID().uuidString).bak")
-        if removingFolder {
+        if retiringMirrors {
             do { try Graft.fm.copyItem(at: file, to: backup) }
             catch { return saveProblem }
         }
         guard write(next) else {
-            if removingFolder { try? Graft.fm.removeItem(at: backup) }
+            if retiringMirrors { try? Graft.fm.removeItem(at: backup) }
             return saveProblem
         }
-        if removingFolder {
-            do { try removeProfile(shortcut.profileDir) }
-            catch {
+        if retiringMirrors {
+            do {
+                if removingFolder {
+                    try Graft.deleteProfileUnderLocks(shortcut.profileDir, removing: removeProfile)
+                } else {
+                    // The person kept the copies, not permission to keep syncing them.
+                    try Graft.forgetMirrors(of: shortcut.profileDir)
+                }
+            } catch {
                 guard !Graft.isSymlink(file), Graft.exists(file),
                       Graft.readState(at: file, empty: [Shortcut]()) == next else {
                     loadProblem = L10n.format("The shortcut list changed during removal. Review the current list and its backup at %@ before reopening Graft.", backup.path)
@@ -339,20 +346,13 @@ final class ShortcutStore: ObservableObject {
                     loadProblem = L10n.format("Restore %@ as shortcuts.json and reopen Graft before changing profiles.", backup.path)
                     return loadProblem
                 }
+                if case Graft.StateLockError.restoreMirrors = error { loadProblem = error.localizedDescription }
                 return error.localizedDescription
             }
             try? Graft.fm.removeItem(at: backup)
         }
 
         Installer.uninstall(shortcut, among: shortcuts)
-        // Nothing runs this shortcut's launcher again, so nothing is left to
-        // undo its mirroring for it, and a pair outliving the shortcut that
-        // made it goes on syncing whenever any other profile opens. The copies
-        // stay — they are chats, and the person kept the folder — but the two
-        // folders stop being squared up against each other.
-        if !sharedWithAnother, invalidFolder == nil {
-            Graft.forgetMirrors(of: shortcut.profileDir)
-        }
         savedShortcuts = next
         return deletingProfile && sharedWithAnother
             ? L10n.text("The profile folder was kept: another shortcut still uses it.") : nil
