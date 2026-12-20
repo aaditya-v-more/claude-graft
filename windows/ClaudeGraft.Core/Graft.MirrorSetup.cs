@@ -150,6 +150,9 @@ public static partial class Graft
             var src = Path.Combine(source, store);
             var dst = Path.Combine(profile, store);
             if (!Fs.IsDirectory(src) || !Unredirected(src)) continue;
+            // A legacy link has no pairs of its own. Rebuilding an established store from
+            // just its stash would look like deletions to its lender on the next pass.
+            if (Junction.IsLink(dst) && MirrorPairsBorrowedBy(dst).Count > 0) continue;
 
             if (ownAccount is not null && ownAccount != sourceAccount)
                 MirrorAcrossAccounts(src, sourceAccount, dst, ownAccount);

@@ -401,7 +401,8 @@ public sealed class GraftRoundTripTests : IDisposable
         var source = MakeProfile("Claude", "TEAM", "HOME", "shared");
         var borrower = MakeProfile("Claude-Work", "TEAM", "HOME", "mine");
         var third = MakeProfile("Claude-Other", "TEAM", "HOME", "private", "shared");
-        Graft.MirrorChatFolders(OrgDir(borrower, "TEAM", "HOME"), OrgDir(source, "TEAM", "HOME"));
+        Directory.Delete(Path.Combine(source, "local-agent-mode-sessions"), recursive: true);
+        Graft.GraftInto(source, borrower);
         var peer = replaceBorrower ? source : borrower;
         var redirect = OrgDir(replaceBorrower ? borrower : source, "TEAM", "HOME");
         var target = OrgDir(third, "TEAM", "HOME");
@@ -418,6 +419,8 @@ public sealed class GraftRoundTripTests : IDisposable
         try
         {
             Assert.Equal(0, Graft.MirrorKnownPairs());
+            Graft.GraftInto(source, borrower);
+            Assert.True(Junction.IsLink(redirect));
             SidebarSync.Synchronize(peer);
             Assert.Equal(0, calls);
             Assert.Single(Graft.LoadMirrorState().Pairs);
