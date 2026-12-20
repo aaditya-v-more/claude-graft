@@ -62,6 +62,7 @@ public sealed partial class ClaudeUpdateLine : UserControl
             {
                 ClaudeUpdateCenter.Phase.Available => L10n.Format("{0} available", ClaudeUpdateCenter.Latest),
                 ClaudeUpdateCenter.Phase.NeedsRestart => L10n.Format("{0} waits on a restart", ClaudeUpdateCenter.Installed),
+                ClaudeUpdateCenter.Phase.Failed => ClaudeUpdateCenter.SidebarProblem,
                 _ => rest,
             };
             var held = ClaudeUpdateCenter.Held is { Length: > 0 } words ? rest.IndexOf(words, StringComparison.Ordinal) : -1;
@@ -72,6 +73,7 @@ public sealed partial class ClaudeUpdateLine : UserControl
         }
         else Words.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = line });
         ToolTipService.SetToolTip(Words, line);
+        AutomationProperties.SetName(Words, line);
         Words.Foreground = Themed.Brush(ClaudeUpdateCenter.Alarming
             ? "SystemFillColorCriticalBrush" : "TextFillColorPrimaryBrush");
         var busy = phase is ClaudeUpdateCenter.Phase.Installing or ClaudeUpdateCenter.Phase.Restarting or ClaudeUpdateCenter.Phase.Checking;

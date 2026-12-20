@@ -67,6 +67,10 @@ public static class ClaudeUpdateCenter
 
     public static bool Alarming => Now is Phase.Available or Phase.Failed;
 
+    // The debug window stages a failed check, even after a real install failed.
+    public static string SidebarProblem => _installFailed && !Staged
+        ? L10n.Text("Install failed") : L10n.Text("Check failed");
+
     /// After something the line shows changed outside it, such as manual mode.
     public static void Redraw() => _ui?.TryEnqueue(() => Changed?.Invoke());
 

@@ -608,6 +608,8 @@
   "Try Again": "Повторить",
   "could not check for updates": "не удалось проверить обновления",
   "the update could not be installed": "не удалось установить обновление",
+  "Check failed": "Сбой проверки",
+  "Install failed": "Сбой установки",
   "That update was staged from the debug window; nothing was restarted.": "Это обновление подставлено из окна отладки; ничего не перезапущено.",
   "Claude is already being updated.": "Claude уже обновляется.",
   "Did not close, and stayed on the old version: {0}. Quit it from its own menu, then open it again.": "Не закрылись и остались на старой версии: {0}. Завершите их через собственное меню, затем откройте снова.",
