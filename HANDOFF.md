@@ -19,18 +19,21 @@ At `16d1f87` the Mac passed 2,210 core checks on Apple silicon and under
 Rosetta, 5,069 layout checks per language in English and Russian, 39 opening,
 35 storage, 23 native sidebar, 181 relay and 22 Pi checks. The app, launcher
 and relay each contain arm64 and x86_64. The Mac notes and site fit at 320,
-390, 844 and 1,280 points. The count fix at `6f8faaf` passed 2,213 core
-checks. All three panes showed the single-item label in both languages.
+390, 844 and 1,280 points. With the count fix at `6f8faaf` both architectures
+passed 2,213 core checks and both languages passed the same layout checks.
+Projects, Artifacts and Search Chats each showed the single-item label.
 
 Two free accounts loaded Projects and Artifacts on Mac in isolated storage.
 Both survived a restart and cancelling a sign-in. Removing one left the
 other able to refresh. Both were signed out afterwards. This does not test
 paid usage, borrowing or the contents of anyone's chats.
 
-On Windows the same candidate passed 907 Release tests and four
-[storage cases](Tests/windows-sidebar.cjs). Updating the installed copy to
-`2.3.3-dev.20261220043145` restarted it on the desktop with matching files.
-The embedded sign-in reached a human verification step. Repeat the
+Windows `760749c` passed 912 tests each in Debug and Release and four
+[storage cases](Tests/windows-sidebar.cjs). Applying
+`2.3.3-dev.20261220053034` restarted the installed copy with matching files.
+The expanded sidebar and five Settings pages fit at minimum, default and
+maximised sizes in English and Russian, including the extra taskbar options.
+The embedded sign-in stopped at human verification. Repeat the
 [two-account case](Tests/manual/projects-and-search.md) on Windows before
 shipping. The local report is in `Tests/results/review-2.3.3-20261220/`.
 
