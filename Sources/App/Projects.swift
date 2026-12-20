@@ -1,5 +1,22 @@
 import Foundation
 
+enum ClaudeListCount {
+    static func projects(_ count: Int) -> String {
+        L10n.format(count == 1 ? "%ld project" : "%ld projects", count)
+    }
+
+    static func artifacts(_ count: Int) -> String {
+        L10n.format(count == 1 ? "%ld artifact" : "%ld artifacts", count)
+    }
+
+    static func results(_ shown: Int, of total: Int) -> String {
+        if shown == total {
+            return L10n.format(total == 1 ? "%ld result" : "%ld results", total)
+        }
+        return L10n.format(total == 1 ? "%1$ld of %2$ld result" : "%1$ld of %2$ld results", shown, total)
+    }
+}
+
 /// A project on claude.ai, as its own Projects page lists it.
 struct ClaudeProject: Equatable, Identifiable {
     var id: String

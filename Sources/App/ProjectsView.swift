@@ -40,7 +40,7 @@ struct ProjectsView: View {
                         .accessibilityLabel(L10n.text("Filter Projects"))
                         .identified("projects.filter")
                     Spacer()
-                    Text(L10n.format("%ld projects", shown.count))
+                    Text(ClaudeListCount.projects(shown.count))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .identified("projects.count")
@@ -199,9 +199,7 @@ struct ChatSearchView: View {
 
     private var summary: String? {
         guard center.searched != nil, !center.searching else { return nil }
-        let shown = center.shown.count
-        return shown == center.results.count ? L10n.format("%ld results", shown)
-            : L10n.format("%1$ld of %2$ld results", shown, center.results.count)
+        return ClaudeListCount.results(center.shown.count, of: center.results.count)
     }
 
     @ViewBuilder

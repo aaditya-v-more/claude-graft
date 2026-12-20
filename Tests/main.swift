@@ -10781,6 +10781,15 @@ do {
         } ?? [:]
     }
     let russianNotes = strings("ru")
+    check(ClaudeListCount.projects(1) == "1 project" && ClaudeListCount.projects(0) == "0 projects"
+            && ClaudeListCount.artifacts(1) == "1 artifact" && ClaudeListCount.artifacts(2) == "2 artifacts",
+          "the filtered list uses the singular for one project or artifact only")
+    check(ClaudeListCount.results(1, of: 1) == "1 result" && ClaudeListCount.results(0, of: 0) == "0 results"
+            && ClaudeListCount.results(0, of: 1) == "0 of 1 result" && ClaudeListCount.results(1, of: 2) == "1 of 2 results",
+          "a filtered search names the total number of results, not the number still visible")
+    check(["%ld project", "%ld artifact", "%ld result", "%1$ld of %2$ld result"].allSatisfy {
+        russianNotes[$0] != nil && russianNotes[$0] == russianNotes[$0 + "s"]
+    }, "Russian keeps its count labels when just one item is listed")
     check(pageNotes.count == 3 && !source("ArtifactsView.swift").contains("static let note = \"\"\"")
             && !views.contains("static let note = \"\"\""),
           "the Artifacts, Projects and Search Chats notes are each looked up in the catalog")

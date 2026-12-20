@@ -377,6 +377,7 @@
 "Show" = "Показать";
 "Search" = "Поиск";
 "Search Artifacts" = "Поиск артефактов";
+"%ld artifact" = "Артефактов: %ld";
 "%ld artifacts" = "Артефактов: %ld";
 "Asking claude.ai…" = "Запрос к claude.ai…";
 "No artifacts" = "Артефактов нет";
@@ -428,6 +429,7 @@
 "Sign in to see projects" = "Войдите, чтобы увидеть проекты";
 "Filter" = "Фильтр";
 "Filter Projects" = "Фильтр проектов";
+"%ld project" = "Проектов: %ld";
 "%ld projects" = "Проектов: %ld";
 "No projects" = "Нет проектов";
 "Shared with your organization" = "Доступен вашей организации";
@@ -436,7 +438,9 @@
 "Search Chats" = "Поиск по чатам";
 "Sign in to search chats" = "Войдите, чтобы искать по чатам";
 "Search every account's chats" = "Искать в чатах всех аккаунтов";
+"%ld result" = "Найдено: %ld";
 "%ld results" = "Найдено: %ld";
+"%1$ld of %2$ld result" = "Показано %1$ld из %2$ld";
 "%1$ld of %2$ld results" = "Показано %1$ld из %2$ld";
 "Type and press Return" = "Введите запрос и нажмите Return";
 "Nothing matches these filters" = "Под эти фильтры ничего не подходит";
