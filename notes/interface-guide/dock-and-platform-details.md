@@ -174,7 +174,11 @@ The Russian Help links used up the card's trailing Auto column, leaving its
 title and description in a nearly zero-width column. They now follow the
 description instead of competing with it. The usage heading likewise gives
 its freshness line a row when the words would otherwise be cut off. At short
-heights the sidebar gives the space from its captions back to the shortcuts.
+heights the sidebar gives up captions and space between rows. Opening the
+Claudes group adds rows without resizing the window, so the fit follows the
+group and the space above the footer, not just the window height. Below 24
+points per target the list scrolls instead. The taskbar cards give up padding
+so their expanded options leave room for the chime switch.
 [The manager fit check](../../Tests/Layout/windows-manager.ps1) reads bounds
 and scroll ranges without bringing an off-screen item into view.
 

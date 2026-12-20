@@ -21,9 +21,12 @@ Desktop installed and signed in. No other Graft running.
    maximised. On Windows, open all five Settings categories from the hub at both sizes. With
    the usual two test shortcuts, run the read-only
    [manager fit check](../Layout/windows-manager.ps1) in the signed-in session
-   with the sidebar expanded. Use `-Page Sidebar` on Claude's page and
+   with both the sidebar and the Claudes group expanded. Use
+   `-Page Sidebar` on Claude's page and
    `-Page Appearance`, `Startup`, `Taskbar`, `Updates` or `About` on the
-   matching Settings section. Supply `-ShortcutFolders` if the fixture folders
+   matching Settings section. For Taskbar, expand Show usage on the taskbar
+   without changing the switch. The chime setting should still fit below
+   the two options. Supply `-ShortcutFolders` if the fixture folders
    differ. Keep pictures too: control bounds do not prove the words were drawn.
 4. Open the menu-bar dropdown (Mac) or the taskbar strip's flyout (Windows;
    temporarily enable the strip if needed, and restore it afterwards).

@@ -50,9 +50,11 @@ function Require-NoScroll($control) {
     }
 }
 
-$items = @('main', 'artifacts', 'projects', 'search') + $ShortcutFolders + @('newShortcut', 'settings')
+$items = @('claudes', 'main') + $ShortcutFolders + @('newShortcut', 'command-line', 'accounts', 'search',
+    'projects', 'artifacts', 'analytics', 'dictation', 'guide', 'settings')
 foreach ($item in $items) {
     $row = Read-Visible "sidebar.$item"
+    if ($row.Current.BoundingRectangle.Height -lt 24) { throw "sidebar.$item is shorter than 24 pixels." }
     if ($item -eq 'newShortcut') { Require-NoScroll $row }
 }
 
@@ -61,7 +63,7 @@ if ($Page -ne 'Sidebar') {
     $controls = @{
         Appearance = @('theme', 'mode', 'backdrop')
         Startup = @('startWithWindows', 'startHidden')
-        Taskbar = @('taskbarStrip', 'frontIcon', 'frontName', 'chime')
+        Taskbar = @('taskbarStrip', 'frontIcon', 'frontName', 'conversations', 'flyoutLayout', 'taskbarBadges', 'chime')
         Updates = @('holdUpdates')   # Manual Claude updates are not offered for Store installs.
         About = @('checkUpdates', 'helpHeading', 'helpDescription', 'help', 'whatsNew', 'reportProblem', 'email', 'windowsPort')
     }
