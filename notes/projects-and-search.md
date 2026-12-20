@@ -163,8 +163,10 @@ session.
 
 ## What has been seen working
 
-The request shapes above were read and replayed read-only from claude.ai in a
-browser signed in to one account. The transcript reader was run read-only over
-the development Mac's own transcripts. Nothing has yet been run inside Graft
-against a real account; `Tests/manual/projects-and-search.md` is the case for
-that.
+The requests above were checked read-only in a browser and the transcript
+reader against local transcripts. With two free accounts in isolated storage
+on Mac, Projects and Artifacts loaded both lists again after a restart.
+Cancelling Sign In Again left both accounts in place. Signing out of one
+left the other able to refresh. The [full case](../Tests/manual/projects-and-search.md)
+also compares search results and opens a chat and a Code session; loading
+the lists alone does not cover those steps.
