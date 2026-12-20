@@ -181,6 +181,20 @@ async function checkPinRollback(helper, platform) {
             assert.equal(fs.readFileSync(first.prefsPath, 'utf8'), original);
             assert.equal(fs.existsSync(last.prefsPath), false);
         });
+        for (const [place, later] of [
+            ['pin', {...raw, pin: null}],
+            ['sort', {...raw, local: {...raw.local, 'dframe-store': changed.local['dframe-store']}}],
+        ]) {
+            const start = profile('start', original), end = profile('end', null);
+            start.ses.flushStorageData = () => { if (start.current === changed) end.current = later; };
+            await assert.rejects(helper.writePins([start, end]), /changed-during-sync/);
+            check(platform + ' preserves a ' + place + ' edit made while the preceding profile saves', () => {
+                assert.deepEqual(start.current, raw);
+                assert.deepEqual(end.current, later);
+                assert.equal(fs.readFileSync(start.prefsPath, 'utf8'), original);
+                assert.equal(fs.existsSync(end.prefsPath), false);
+            });
+        }
         const edited = profile('edited', original);
         edited.evaluate = async function(action, value) {
             if (action === 'write') this.current = value;

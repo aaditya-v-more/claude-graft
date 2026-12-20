@@ -367,7 +367,9 @@ async function writePins(opened) {
     const touched = [];
     try {
         for (const item of opened) {
-            if (currentPreferences(item.prefsPath) !== item.prefsText) throw Error('changed-during-sync');
+            const current = await item.evaluate('read', null);
+            if (JSON.stringify(current) !== JSON.stringify(item.raw)
+                || currentPreferences(item.prefsPath) !== item.prefsText) throw Error('changed-during-sync');
             touched.push(item);
             await item.evaluate('write', item.next);
             if (currentPreferences(item.prefsPath) !== item.prefsText) throw Error('changed-during-sync');
