@@ -47,6 +47,17 @@ public class SearchTests
         Assert.Equal(1, hits[1].Rank);
     }
 
+    [Fact(DisplayName = "an unreadable session or cursor cannot end a complete list and make a transcript look gone")]
+    public void IncompleteSessionPage()
+    {
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[{"id":"cse_here"},{}]}"""));
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[{"id":""}]}"""));
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[null]}"""));
+        Assert.Null(SearchAPI.CodeSessions("""{"data":[],"next_cursor":17}"""));
+        Assert.Empty(SearchAPI.CodeSessions("""{"data":[],"next_cursor":null}""")!.Value.Sessions);
+        Assert.Equal("next", SearchAPI.CodeSessions("""{"data":[{"id":"cse_here"}],"next_cursor":"next"}""")!.Value.Next);
+    }
+
     [Fact(DisplayName = "a Code session is placed by its transcript here, in the cloud by its environment, and elsewhere otherwise")]
     public void PlacesSessions()
     {
@@ -106,6 +117,37 @@ public class SearchTests
         Assert.Equal(["a1", "b1", "a2", "new", "old"], merged.Select(h => h.Id));
     }
 
+    [Fact(DisplayName = "a project filter expires when an organization or account change takes it out of the menu")]
+    public void ProjectChoice()
+    {
+        var project = new ClaudeProject { Id = "p", Name = "Work", Account = Account };
+        var chosen = new SearchFilters { Project = "p", StarredOnly = true };
+        Assert.Equal(chosen, chosen.WithAvailableProjects([project]));
+        Assert.Equal(chosen with { Project = null }, chosen.WithAvailableProjects([]));
+        Assert.Null((chosen with { Account = Guid.NewGuid() }).WithAvailableProjects([project]).Project);
+        Assert.Null(chosen.WithAvailableProjects([project with { IsBeta = true }]).Project);
+        Assert.Equal("", (chosen with { Project = "" }).WithAvailableProjects([]).Project);
+    }
+
+    [Fact(DisplayName = "a renewed account keeps the selected project until its replacement list arrives")]
+    public void ProjectAfterSignIn()
+    {
+        var old = new ArtifactAccount(Account, "a@example.com", "a", "org");
+        var renewed = old with { Id = Guid.NewGuid() };
+        var project = new ClaudeProject { Id = "p", Account = Account, Name = "Work" };
+        var lists = new Dictionary<Guid, List<ClaudeProject>> { [Account] = [project] };
+        var selected = new SearchFilters { Account = Account, Project = "p", StarredOnly = true };
+        var refreshed = ClaudeAPI.RefreshProjectAccount(lists, selected, renewed.Id, renewed.PreviousStore([old]));
+        Assert.False(lists.ContainsKey(Account));
+        Assert.Equal(project with { Account = renewed.Id }, Assert.Single(lists[renewed.Id]));
+        Assert.Equal(selected with { Account = renewed.Id }, refreshed.WithAvailableProjects(ClaudeAPI.Merge(lists.Values)));
+        Assert.Null(refreshed.WithAvailableProjects([]).Project);
+        var moved = renewed with { Org = "other" };
+        var changed = ClaudeAPI.RefreshProjectAccount(lists, refreshed, moved.Id, moved.PreviousStore([renewed]));
+        Assert.Empty(lists);
+        Assert.Null(changed.WithAvailableProjects(ClaudeAPI.Merge(lists.Values)).Project);
+    }
+
     [Fact(DisplayName = "the filters start at active, and a place, project or star leaves the other kind out")]
     public void Filters()
     {
@@ -147,6 +189,20 @@ public class SearchTests
             { Id = id, Account = Account, Kind = SearchHit.Kinds.Chat, Title = id, Updated = Listed.AddDays(day), IsStarred = star };
         var merged = SearchAPI.RecentMerged([[Hit("old", -9, star: true), Hit("a", -1)], [Hit("b", 0), Hit("a", -1)]]);
         Assert.Equal(["old", "b", "a"], merged.Select(h => h.Id));
+    }
+
+    [Fact(DisplayName = "an older starred chat stays pinned without displacing one of the thirty recent chats")]
+    public void OlderStarredChat()
+    {
+        var hits = Enumerable.Range(0, SearchAPI.RecentLimit + 2).Select(i => new SearchHit
+        {
+            Account = Account, Kind = SearchHit.Kinds.Chat, Id = $"chat-{i}", Title = $"Chat {i}",
+            Updated = Listed.AddDays(-i), IsStarred = i == SearchAPI.RecentLimit + 1,
+        });
+        var merged = SearchAPI.RecentMerged([SearchAPI.RecentOf(hits.Reverse())]);
+        Assert.Equal(SearchAPI.RecentLimit + 1, merged.Count);
+        Assert.True(merged[0].IsStarred);
+        Assert.Equal($"chat-{SearchAPI.RecentLimit - 1}", merged[^1].Id);
     }
 
     [Fact(DisplayName = "with no query every Code session is listed")]

@@ -11,7 +11,11 @@ namespace ClaudeGraft.Core;
 /// through Graft; this is what the account said about itself, so the list can
 /// name it before it is asked.
 /// </summary>
-public sealed record ArtifactAccount(Guid Id, string? Email, string? AccountUuid, string? Org, IReadOnlyList<ArtifactOrganization>? Organizations = null);
+public sealed record ArtifactAccount(Guid Id, string? Email, string? AccountUuid, string? Org, IReadOnlyList<ArtifactOrganization>? Organizations = null)
+{
+    public Guid? PreviousStore(IEnumerable<ArtifactAccount> accounts) =>
+        AccountUuid is null || Org is null ? null : accounts.FirstOrDefault(a => a.AccountUuid == AccountUuid && a.Org == Org)?.Id;
+}
 
 public sealed record ArtifactOrganization(string Id, string Name);
 
@@ -40,15 +44,15 @@ public static class ArtifactAccounts
     /// the record moves to the new store, keeping its place, and the stores it
     /// was under come back as Retired to be removed.
     public static (List<ArtifactAccount> Accounts, List<Guid> Retired) SignedIn(
-        IReadOnlyList<ArtifactAccount> accounts, Guid store, ArtifactAPI.Identity identity)
+        IReadOnlyList<ArtifactAccount> accounts, Guid store, ArtifactAPI.Identity identity, Guid? replacing = null)
     {
         var earlier = accounts.FirstOrDefault(a => a.AccountUuid == identity.AccountUuid);
         var record = new ArtifactAccount(store, identity.Email, identity.AccountUuid, identity.Selected(earlier?.Org), identity.Organizations);
-        var retired = accounts.Where(a => a.AccountUuid == identity.AccountUuid && a.Id != store).Select(a => a.Id).ToList();
+        var retired = accounts.Where(a => (a.AccountUuid == identity.AccountUuid || a.Id == replacing) && a.Id != store)
+            .Select(a => a.Id).ToList();
         var replaced = retired.Append(store).ToHashSet();
         var list = accounts.Where(a => !replaced.Contains(a.Id)).ToList();
-        var place = accounts.ToList().FindIndex(a => retired.Contains(a.Id));
-        if (place < 0) place = accounts.ToList().FindIndex(a => a.Id == store);
+        var place = accounts.ToList().FindIndex(a => a.Id == (earlier?.Id ?? replacing ?? store));
         if (place >= 0) list.Insert(accounts.Take(place).Count(a => !replaced.Contains(a.Id)), record);
         else list.Add(record);
         return (list, retired);
@@ -307,7 +311,7 @@ public static class ArtifactAPI
 
     /// Null for anything that is not a list, such as a challenge page, which
     /// must not read as an empty one.
-    public static (List<Artifact> Artifacts, string? Next)? Page(string json, Guid account, string org)
+    public static (List<Artifact> Artifacts, string? Next)? Page(string json, Guid account, string org, string rel = "shared")
     {
         if (Parse(json) is not JsonObject o || o["artifacts"] is not JsonArray rows) return null;
         var artifacts = new List<Artifact>();
@@ -321,7 +325,7 @@ public static class ArtifactAPI
                 Kind = Str(row, "kind") ?? "page",
                 OpenUrl = Str(row, "open_url"),
                 Audience = Str(row, "audience") ?? "owner",
-                Rel = Str(row, "rel") ?? "mine",
+                Rel = Str(row, "rel") ?? rel,
                 SortTime = Date(Str(row, "sort_time")) ?? Date(Str(row, "updated_at")),
                 OwnerAccount = Str(row, "owner_account"),
                 Renamable = Bool(row, "renamable") ?? false,

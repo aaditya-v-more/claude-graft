@@ -82,12 +82,13 @@ enum DictationTyping {
     }
 
     /// Blocking; call it off the main thread.
-    static func type(_ text: String, into app: pid_t?) -> Bool {
-        guard let app, isTrusted,
+    static func type(_ text: String, into app: pid_t?, progress: Progress) -> Bool {
+        guard !progress.isCancelled, let app, isTrusted,
               let source = CGEventSource(stateID: .combinedSessionState)
         else { return false }
         for stroke in DictationText.strokes(text) {
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app, !keyboardIsGuarded else {
+            guard !progress.isCancelled,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == app, !keyboardIsGuarded else {
                 return false
             }
             for down in [true, false] {

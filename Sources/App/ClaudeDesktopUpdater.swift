@@ -64,6 +64,7 @@ final class ClaudeDesktopUpdater: ObservableObject {
     private let queue = DispatchQueue(label: "graft.claude-update", qos: .utility)
     private let session: URLSession
     private let version: () -> String?
+    private let readSnapshot: () throws -> ClaudeUpdateFlow.Sample
     private var timer: Timer?
     private var checkTimer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -77,9 +78,7 @@ final class ClaudeDesktopUpdater: ObservableObject {
     private var lastQuit: Date?
     /// Read on the main thread only, beside `concealed`.
     private var showingUpdater = false
-    /// A journal found at start whose fate waits on a snapshot that could be
-    /// read. Its lock is already held.
-    private var pendingResume: Run?
+    private var pendingResume = false
     private var confirming = false
 
     static var directory: URL { Graft.applicationSupport.appending(path: "ClaudeGraft/DesktopUpdate.noindex") }
@@ -87,12 +86,14 @@ final class ClaudeDesktopUpdater: ObservableObject {
     private static var journal: URL { directory.appending(path: "run.json") }
     private static var log: URL { Graft.fm.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Claude/main.log") }
 
-    init(session: URLSession? = nil, version: @escaping () -> String? = { ClaudeUpdateFeed.installedVersion() }) {
+    init(session: URLSession? = nil, version: @escaping () -> String? = { ClaudeUpdateFeed.installedVersion() },
+         snapshot: (() throws -> ClaudeUpdateFlow.Sample)? = nil) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForResource = 30
         self.session = session ?? URLSession(configuration: configuration)
         self.version = version
+        self.readSnapshot = snapshot ?? Self.snapshot
     }
 
     func start() {
@@ -119,6 +120,7 @@ final class ClaudeDesktopUpdater: ObservableObject {
                 if app == self.concealed { Self.keepHidden(app); return }
                 let pid = app.processIdentifier
                 self.queue.async {
+                    guard self.lease != nil else { self.poll(); return }
                     if Graft.processes().contains(where: { $0.id == pid && Graft.carriesDataDir($0.command, Self.profile) }) {
                         DispatchQueue.main.async { self.conceal(app) }
                     }
@@ -179,7 +181,7 @@ final class ClaudeDesktopUpdater: ObservableObject {
         do {
             lease = try ClaudeUpdateGate.acquire()
             try ManualUpdates.checkManagedPolicy()
-            let sample = try Self.snapshot()
+            let sample = try readSnapshot()
             guard sample.instances.isSubset(of: approved) else {
                 throw NSError(domain: "ClaudeUpdate", code: 5, userInfo: [NSLocalizedDescriptionKey: L10n.text("Another Claude opened after you confirmed. Review the running instances and try again.")])
             }
@@ -212,7 +214,7 @@ final class ClaudeDesktopUpdater: ObservableObject {
         confirming = true
         queue.async {
             do {
-                let approved = try Self.snapshot().instances
+                let approved = try self.readSnapshot().instances
                 DispatchQueue.main.async {
                     defer { self.confirming = false }
                     if ClaudeUpdateConfirmation.show(runningCount: approved.count) {
@@ -254,32 +256,42 @@ final class ClaudeDesktopUpdater: ObservableObject {
         if let run { try JSONEncoder().encode(run).write(to: Self.journal, options: .atomic) }
     }
 
-    /// The lock comes first and a snapshot that cannot be read decides nothing.
-    /// A snapshot fails while any Claude has no launch date, which is exactly
-    /// the updater starting or a Claude closing, and the old order sent that
-    /// failure to `finish`: the journal deleted, the lock let go, shortcuts
-    /// allowed to open, and Claude's installer left to swap the app under one
-    /// of them once the updater nobody was watching any more quit.
-    private func resume() {
+    func resume() {
         guard Graft.exists(Self.journal) else { return }
-        do {
-            let saved = try JSONDecoder().decode(Run.self, from: Data(contentsOf: Self.journal))
-            lease = try ClaudeUpdateGate.acquire()
-            pendingResume = saved
-            publish(saved.flow.phase)
-            settleResume()
-        } catch { finish(error.localizedDescription) }
+        pendingResume = true
+        settleResume()
     }
 
     private func settleResume() {
-        guard let saved = pendingResume else { return }
+        if lease == nil {
+            do {
+                lease = try ClaudeUpdateGate.acquire()
+                // Another owner may have finished or replaced the run while we waited.
+                guard Graft.exists(Self.journal) else {
+                    pendingResume = false
+                    lease = nil
+                    DispatchQueue.main.async { self.isUpdating = false; self.status = nil }
+                    return
+                }
+                run = try JSONDecoder().decode(Run.self, from: Data(contentsOf: Self.journal))
+                publish()
+            } catch ClaudeUpdateGate.Failure.busy {
+                DispatchQueue.main.async {
+                    guard !self.isUpdating else { return }
+                    self.isUpdating = true
+                    self.status = L10n.text("Claude is still opening or closing. The update will wait.")
+                }
+                return
+            } catch { finish(error.localizedDescription); return }
+        }
+        guard let saved = run else { return }
+        // Claude can lack a launch date while opening. Keep the lock until a snapshot succeeds.
         let sample: ClaudeUpdateFlow.Sample
-        do { sample = try Self.snapshot() } catch {
+        do { sample = try readSnapshot() } catch {
             DispatchQueue.main.async { self.problem = error.localizedDescription }
             return
         }
-        pendingResume = nil
-        run = saved
+        pendingResume = false
         switch ClaudeUpdateResume.decide(sample, target: saved.flow.target) {
         case .follow(let phase):
             run?.flow.phase = phase
@@ -294,11 +306,11 @@ final class ClaudeDesktopUpdater: ObservableObject {
         }
     }
 
-    private func poll() {
-        if pendingResume != nil { settleResume(); return }
+    func poll() {
+        if pendingResume { settleResume(); return }
         guard var current = run else { return }
         do {
-            let sample = try Self.snapshot()
+            let sample = try readSnapshot()
             if let stopping {
                 if sample.helper == nil && !sample.installerRunning { finish(stopping); return }
                 let now = Date()
@@ -387,7 +399,7 @@ final class ClaudeDesktopUpdater: ObservableObject {
         let target = run?.flow.target
         if run != nil { try? Graft.fm.removeItem(at: Self.journal) }
         run = nil
-        pendingResume = nil
+        pendingResume = false
         stopping = nil
         stoppingSince = nil
         lastQuit = nil
@@ -407,8 +419,8 @@ final class ClaudeDesktopUpdater: ObservableObject {
         Diagnostics.note("claude-update.finished", ["version": installed ?? "", "error": failure ?? ""])
     }
 
-    private func publish(_ shown: ClaudeUpdateFlow.Phase? = nil) {
-        guard let phase = shown ?? run?.flow.phase else { return }
+    private func publish() {
+        guard let phase = run?.flow.phase else { return }
         let message: String
         switch phase {
         case .quitting: message = L10n.text("Closing all Claude instances…")

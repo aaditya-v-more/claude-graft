@@ -58,6 +58,7 @@ public sealed class ManualUpdatesTests : IDisposable
 {
     private readonly TempDir _t = new();
     private readonly string _folder;
+    private readonly Func<bool> _managed = ManualUpdates.Managed;
 
     public ManualUpdatesTests()
     {
@@ -70,6 +71,7 @@ public sealed class ManualUpdatesTests : IDisposable
     public void Dispose()
     {
         GraftPaths.ProfilesRootOverride = null;
+        ManualUpdates.Managed = _managed;
         ManualUpdates.Folder = () => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-3p");
         _t.Dispose();
@@ -84,6 +86,7 @@ public sealed class ManualUpdatesTests : IDisposable
     {
         ManualUpdates.SetEnabled(true);
         Assert.True(Json(AppliedId + ".json")["disableAutoUpdates"]!.GetValue<bool>());
+        Assert.True(ManualUpdates.IsHeld);
     }
 
     [Fact(DisplayName = "turning it off again leaves no trace where there was nothing before")]
@@ -118,6 +121,7 @@ public sealed class ManualUpdatesTests : IDisposable
         ManualUpdates.SetEnabled(true);
         var file = Path.Combine(Library, AppliedId + ".json");
         File.WriteAllText(file, """{"disableAutoUpdates":false,"theirs":true}""");
+        Assert.False(ManualUpdates.IsHeld);
         ManualUpdates.SetEnabled(false);
         Assert.True(File.Exists(file));
         Assert.False(Json(Path.GetFileName(file))["disableAutoUpdates"]!.GetValue<bool>());
@@ -138,6 +142,102 @@ public sealed class ManualUpdatesTests : IDisposable
         File.WriteAllText(Path.Combine(Library, "_meta.json"), "{ not json");
         Assert.Throws<ManualUpdates.Refusal>(() => ManualUpdates.SetEnabled(true));
         Assert.Equal("{ not json", File.ReadAllText(Path.Combine(Library, "_meta.json")));
+        Assert.False(ManualUpdates.Enabled);
+    }
+
+    [Theory(DisplayName = "an unreadable configuration entry stops the hold before anything is written")]
+    [InlineData("42")]
+    [InlineData("null")]
+    [InlineData("""{"id":false}""")]
+    public void UnreadableEntry(string entry)
+    {
+        Directory.CreateDirectory(Library);
+        var file = Path.Combine(Library, "_meta.json");
+        var contents = $$"""{"entries":[{{entry}}]}""";
+        File.WriteAllText(file, contents);
+        Assert.Throws<ManualUpdates.Refusal>(() => ManualUpdates.SetEnabled(true));
+        Assert.Equal(contents, File.ReadAllText(file));
+        Assert.Equal(file, Assert.Single(Directory.GetFiles(Library)));
+        Assert.False(ManualUpdates.Enabled);
+        Assert.Null(ManualUpdates.Read().Change);
+    }
+
+    [Fact(DisplayName = "repairing the configuration list lets a postponed restore finish")]
+    public void RestoreAfterRepair()
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, "_meta.json");
+        var original = File.ReadAllText(file);
+        var applied = AppliedId + ".json";
+        const string broken = """{"entries":[{"id":42}]}""";
+        File.WriteAllText(file, broken);
+        Assert.Throws<ManualUpdates.Refusal>(() => ManualUpdates.SetEnabled(false));
+        Assert.Equal(broken, File.ReadAllText(file));
+        Assert.True(Json(applied)["disableAutoUpdates"]!.GetValue<bool>());
+        Assert.NotNull(ManualUpdates.Read().Change);
+        File.WriteAllText(file, original);
+        ManualUpdates.Synchronize();
+        Assert.False(Directory.Exists(_folder));
+        Assert.Null(ManualUpdates.Read().Change);
+    }
+
+    [Theory(DisplayName = "a policy value that stopped being a boolean is kept, even after a previous write")]
+    [InlineData("null")]
+    [InlineData("\"unknown\"")]
+    public void UnreadablePolicyKept(string value)
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, AppliedId + ".json");
+        var contents = $$"""{"disableAutoUpdates":{{value}}}""";
+        File.WriteAllText(file, contents);
+        Assert.Throws<ManualUpdates.Refusal>(ManualUpdates.Synchronize);
+        Assert.False(ManualUpdates.IsHeld);
+        Assert.Equal(contents, File.ReadAllText(file));
+    }
+
+    [Fact(DisplayName = "a hold belongs to the selected configuration and ends when an administrator takes over")]
+    public void SelectedLocalPolicyOnly()
+    {
+        ManualUpdates.SetEnabled(true);
+        var metadata = Path.Combine(Library, "_meta.json");
+        var original = File.ReadAllText(metadata);
+        var id = Guid.NewGuid().ToString();
+        File.WriteAllText(Path.Combine(Library, id + ".json"), """{"disableAutoUpdates":true}""");
+        File.WriteAllText(metadata, $$"""{"appliedId":"{{id}}"}""");
+        Assert.False(ManualUpdates.IsHeld);
+        File.WriteAllText(metadata, original);
+        Assert.True(ManualUpdates.IsHeld);
+        ManualUpdates.Managed = () => true;
+        ManualUpdates.Synchronize();
+        Assert.False(ManualUpdates.IsHeld);
+    }
+
+    [Theory(DisplayName = "an unreadable, remote or conflicting policy cannot promise manual updates")]
+    [InlineData("{")]
+    [InlineData("""{"disableAutoUpdates":true,"bootstrap.url":"remote"}""")]
+    [InlineData("""{"disableAutoUpdates":true,"autoUpdate.disabled":false}""")]
+    public void PolicyNotConfirmed(string contents)
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, AppliedId + ".json");
+        File.WriteAllText(file, contents);
+        Assert.False(ManualUpdates.IsHeld);
+        Assert.Equal(contents, File.ReadAllText(file));
+    }
+
+    [Fact(DisplayName = "a damaged undo record cannot overwrite an unrelated setting or claim updates are held")]
+    public void InvalidUndoKept()
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, AppliedId + ".json");
+        File.WriteAllText(file, """{"disableAutoUpdates":true,"other":"keep"}""");
+        var journal = Path.Combine(GraftPaths.OwnData, "manual-updates.json");
+        var damaged = File.ReadAllText(journal).Replace("disableAutoUpdates", "other");
+        File.WriteAllText(journal, damaged);
+        Assert.False(ManualUpdates.IsHeld);
+        Assert.Throws<ManualUpdates.Refusal>(ManualUpdates.Synchronize);
+        Assert.Equal("keep", Json(Path.GetFileName(file))["other"]!.GetValue<string>());
+        Assert.Equal(damaged, File.ReadAllText(journal));
     }
 
     [Fact(DisplayName = "a configuration Claude's settings rewrote is protected again at the next start")]
@@ -146,7 +246,9 @@ public sealed class ManualUpdatesTests : IDisposable
         ManualUpdates.SetEnabled(true);
         var file = Path.Combine(Library, AppliedId + ".json");
         File.WriteAllText(file, "{}");
+        Assert.False(ManualUpdates.IsHeld);
         ManualUpdates.Synchronize();
+        Assert.True(ManualUpdates.IsHeld);
         Assert.True(Json(Path.GetFileName(file))["disableAutoUpdates"]!.GetValue<bool>());
     }
 }

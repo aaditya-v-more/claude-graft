@@ -8,14 +8,17 @@ enum ProfileOpener {
         case shortcut(URL)
     }
 
-    enum Failure: LocalizedError {
+    enum Failure: LocalizedError, Equatable {
         case missingShortcut
+        case invalidSource(String)
         case couldNotOpen
 
         var errorDescription: String? {
             switch self {
             case .missingShortcut:
                 return L10n.text("This profile's shortcut could not be found. Open Claude Graft and update the shortcut, then try again.")
+            case .invalidSource(let path):
+                return L10n.format("This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft.", path)
             case .couldNotOpen:
                 return L10n.text("The selected profile could not be opened. Try again after any Claude update finishes.")
             }
@@ -34,8 +37,18 @@ enum ProfileOpener {
 
     static func destination(profile: URL, shortcut: Shortcut?,
                             among shortcuts: [Shortcut] = []) throws -> Destination {
-        if let shortcut, Graft.samePath(shortcut.profileDir, profile),
-           let bundle = bundle(for: shortcut, among: shortcuts) {
+        if let shortcut, GraftConfig(profileDir: shortcut.profileDir.path).validForShortcut,
+           Graft.samePath(shortcut.profileDir, profile),
+           let bundle = bundle(for: shortcut, among: shortcuts),
+           let config = Installer.configuration(of: bundle),
+           Graft.samePath(URL(fileURLWithPath: config.profileDir), profile) {
+            guard config.validForShortcut else {
+                if let source = config.sourceDir, !source.isEmpty,
+                   GraftConfig(profileDir: config.profileDir).validForShortcut {
+                    throw Failure.invalidSource(source)
+                }
+                throw Failure.missingShortcut
+            }
             return .shortcut(bundle)
         }
         guard shortcut == nil, Graft.samePath(profile, Graft.mainProfile) else {

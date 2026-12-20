@@ -47,7 +47,7 @@ public static class Launcher
     /// source" would ungraft it, and an unreadable list makes every folder unknown.
     public static void OpenByFolder(string folder)
     {
-        if (Graft.ValidateFolder(folder) is not null) return;
+        if (Graft.ValidateFolder(folder) is not null || Fs.IsReparsePoint(GraftPaths.Profile(folder))) return;
         var store = new ShortcutStore();
         var shortcut = store.Shortcuts.FirstOrDefault(s => string.Equals(s.Folder, folder, StringComparison.OrdinalIgnoreCase));
         if (shortcut is not null) { Open(store.ConfigFor(shortcut)); return; }
@@ -57,7 +57,7 @@ public static class Launcher
         });
         var profile = GraftPaths.Profile(folder);
         if (!Directory.Exists(profile)) return;
-        Open(new GraftConfig { ProfileDir = profile, SourceDir = null }, applyGraft: false);
+        Open(new GraftConfig { ProfileDir = profile, RequireExistingFolder = true }, applyGraft: false);
     }
 
     /// Bring the storage in line and open Claude. If one is already on the
@@ -66,6 +66,7 @@ public static class Launcher
     /// A <paramref name="link"/> goes to the Claude this starts; one already open is handed it by <see cref="ClaudeLinks"/> instead.
     public static void Open(GraftConfig config, bool applyGraft = true, string? link = null)
     {
+        if (!config.StillCurrent()) return;
         var filing = FilingProfiles(config);
         if (ClaudeProcesses.IsRunning(config.ProfileDir))
         {
@@ -85,6 +86,7 @@ public static class Launcher
             // One pass, let go before the launch lock below is taken.
             StateLock.Run(() =>
             {
+                if (!config.StillCurrent()) return;
                 if (applyGraft) Graft.Apply(config);
                 SquareUp(filing);
             });
@@ -108,6 +110,7 @@ public static class Launcher
                     new Dictionary<string, object?> { ["profile"] = Path.GetFileName(config.ProfileDir) });
                 return;
             }
+            if (!config.StillCurrent()) return;
             if (ClaudeProcesses.IsRunning(config.ProfileDir))
             {
                 if (ClaudeProcesses.ProcessIdentifier(config.ProfileDir) is int pid) Reveal(pid);

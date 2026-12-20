@@ -35,6 +35,9 @@ the cask — 2.0.1's uninstall step, which takes the sharing lines out of each
 closed Claude — is committed on top after the run and pushed with it, or the
 next run quietly drops it.
 
+If the tap cannot be cloned, the run stops before replacing the appcast in
+`docs/`. Retry with the tap reachable so the cask and feed stay together.
+
 **A release carries both architectures.** `build.sh` compiles one slice per
 architecture and `lipo`s them; a plain `./build.sh` stays single-slice because a
 development build only has to run here. `release.sh` sets `GRAFT_UNIVERSAL=1`

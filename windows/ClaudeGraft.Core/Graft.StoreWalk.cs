@@ -30,7 +30,7 @@ public sealed class StoreContents
     public HashSet<string> Deleted { get; } = new();
     /// Every organisation directory this walk actually managed to read. Missing
     /// from here means not looked in, which is a different thing from empty.
-    public HashSet<string> Stores { get; } = new();
+    public HashSet<string> Stores { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// Every session a record says it has carried on from. Its earlier
     /// transcript sits on disk with no record naming it, which is what a session
     /// that closed without a record looks like from here.
@@ -95,6 +95,7 @@ public static partial class Graft
             var root = doc.RootElement;
             string? cli = root.TryGetProperty("cliSessionId", out var c) && c.ValueKind == JsonValueKind.String
                 ? c.GetString() : null;
+            if (string.IsNullOrWhiteSpace(cli)) cli = null;
             var prior = new List<string>();
             if (root.TryGetProperty("priorCliSessionIds", out var p) && p.ValueKind == JsonValueKind.Array)
                 foreach (var e in p.EnumerateArray())
@@ -156,7 +157,7 @@ public static partial class Graft
         var seen = new HashSet<string>();
         var result = new List<string>();
         foreach (var profile in named.Append(GraftPaths.DefaultProfile).Concat(ShortcutProfiles()))
-            if (seen.Add(Fs.Resolve(profile))) result.Add(profile);
+            if (Unredirected(profile) && seen.Add(Fs.Resolve(profile))) result.Add(profile);
         return result;
     }
 
@@ -180,6 +181,7 @@ public static partial class Graft
     public static StoreContents SessionStoreContents()
     {
         var contents = new StoreContents();
+        var visitedStores = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var walked = new HashSet<string>();
 
         foreach (var profile in SessionStoreProfiles())
@@ -195,21 +197,27 @@ public static partial class Graft
                     if (org.StartsWith('.') || org.EndsWith(StashSuffix)) continue;
                     var orgDir = Path.Combine(accountDir, org);
                     if (!Fs.IsDirectory(orgDir)) continue;
+                    string resolved;
                     List<string> names;
-                    try { names = Directory.EnumerateFileSystemEntries(orgDir).Select(Path.GetFileName).ToList()!; }
-                    catch
+                    try
+                    {
+                        // A second alias must not turn a partial read into an apparently empty, complete one.
+                        resolved = WindowsPaths.Resolve(orgDir);
+                        if (!visitedStores.Add(resolved)) continue;
+                        names = Directory.EnumerateFileSystemEntries(resolved).Select(Path.GetFileName).ToList()!;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
                         Diagnostics.Note("sweep.store-unread", new Dictionary<string, object?> { ["store"] = orgDir });
                         continue;
                     }
-                    var resolved = Fs.Resolve(orgDir);
                     // A store counts as read only once every record in it has
                     // read: one that will not leaves its session looking deleted.
                     var wholeRead = true;
                     foreach (var name in names.OrderBy(n => n, StringComparer.Ordinal))
                     {
-                        var file = Fs.Resolve(Path.Combine(orgDir, name));
-                        if (!walked.Add(file)) continue;
+                        var file = Fs.Resolve(Path.Combine(resolved, name));
+                        walked.Add(file);
                         if (name.StartsWith("local_") && name.EndsWith(".json"))
                         {
                             var sessions = SessionsOfRecord(file);

@@ -156,7 +156,7 @@ public sealed class ClaudeWebSession
     public async Task<ArtifactAPI.Identity> Identity()
     {
         var (status, body) = await Send("GET", ArtifactAPI.AccountPath);
-        if (status != 200) throw new WebFailure(Failure.SignedOut);
+        if (status != 200) throw new WebFailure(Failure.Unreachable);
         return ArtifactAPI.IdentityFrom(body) ?? throw new WebFailure(Failure.Unreadable);
     }
 

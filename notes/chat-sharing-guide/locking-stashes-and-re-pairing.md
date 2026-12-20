@@ -126,13 +126,21 @@ signing into a second account, and two profiles on one account turning into two
 on different accounts, where a second, organization-level stash appeared beside
 the store's.
 
-So `firstPass` is asked of the borrowing folder before any pair is dropped, and
-a pair borrowed by the same folder from somewhere else is settled by `repair`
-first: the handover `unmirrorChatStores` does, one last pass and then out with
-every copy the old source holds byte for byte that the stash does not name.
-The new pairing then starts from what the borrower really has. That includes
-handing back a chat the borrower started while it borrowed the old source, for
-the same reason going back does — after the handover nothing tells it from a
-borrowed one — and it stays in the folder it was started against. An old source
-that is no longer there gets nothing handed back, and its copies are kept,
-being the only ones left.
+Read all the previous borrowing pairs before deciding which folders are
+new. Settle every outgoing pair, even for an organization absent from the
+incoming account. An incomplete read defers that store's handover. If the
+old source has disappeared, keep its copies local. They may be the only
+ones left. A returning organization keeps private chats made during the gap
+without reseeding chats deleted in the meantime.
+
+Record a new pair before its first copy. When switching, save the outgoing
+keys under `retiring` outside the active pairs before pruning verified
+borrowed copies. A failed save leaves the old copies in place. If pruning
+stops halfway, the next reader restores those keys with empty baselines so
+missing copies cannot carry deletions back to the source. Once pruning
+finishes, clear the markers before starting the new pairs.
+
+When returning to a profile's own chats, the visible organization folder may
+already be gone. In that case its hidden sibling is the only record of the
+folder's name. Both builds restore a stashed directory only where the live
+name is free. They skip links, files, nested stash names and `skills-plugin`.

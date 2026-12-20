@@ -112,6 +112,20 @@ public static class ClaudeAPI
         return projects;
     }
 
+    // A renewed sign-in keeps the selected project until the replacement list arrives.
+    public static SearchFilters RefreshProjectAccount(Dictionary<Guid, List<ClaudeProject>> lists,
+        SearchFilters filters, Guid account, Guid? previous)
+    {
+        if (previous is not { } old)
+        {
+            lists.Remove(account);
+            return filters;
+        }
+        if (lists.Remove(old, out var projects))
+            lists[account] = projects.Select(p => p with { Account = account }).ToList();
+        return filters.Account == old ? filters with { Account = account } : filters;
+    }
+
     /// Every account's projects in one list: starred first, as on claude.ai,
     /// then the most recently changed.
     public static List<ClaudeProject> Merge(IEnumerable<IEnumerable<ClaudeProject>> lists) =>

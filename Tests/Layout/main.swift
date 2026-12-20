@@ -90,6 +90,44 @@ func descendants(_ view: NSView) -> [NSView] {
 }
 func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
 
+do {
+    Graft.applicationSupportOverride = temporary.appending(path: "update-policy")
+    defer { Graft.applicationSupportOverride = temporary }
+    var kept = Shortcut(name: "Protected")
+    kept.installedName = kept.name
+    let duplicate = Shortcut(name: "Repeated")
+    check(Graft.writePrivateJSON([duplicate, duplicate, kept], to: Graft.shortcutsFile),
+          "the shortcut list includes an unrelated protected profile beside two repeated IDs")
+    let damaged = ShortcutStore()
+    try ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile, kept.profileDir])
+    let before = try Data(contentsOf: ManualUpdates.stateFile)
+    let library = try ManualUpdates.library(for: kept.profileDir)
+    let mainLibrary = try ManualUpdates.library(for: Graft.mainProfile)
+    let mainID = try ManualUpdates.readState().changes.values.first { $0.folder == mainLibrary.deletingLastPathComponent().lastPathComponent }!.configID
+    let mainConfig = mainLibrary.appending(path: mainID + ".json")
+    try Data("{}".utf8).write(to: mainConfig)
+    let policy = ManualUpdateSettings()
+    func loadPolicy(_ store: ShortcutStore) {
+        policy.start(watching: store)
+        let deadline = Date().addingTimeInterval(5)
+        while policy.changing && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    loadPolicy(damaged)
+    check(!policy.changing && policy.enabled && !policy.canChange
+            && damaged.loadProblem != nil && policy.problem == damaged.loadProblem
+            && (try? Data(contentsOf: ManualUpdates.stateFile)) == before
+            && Graft.exists(library.appending(path: "_meta.json")),
+          "an unreadable list explains the disabled switch and keeps update protection on every profile")
+    let repairedPolicy = try JSONSerialization.jsonObject(with: Data(contentsOf: mainConfig)) as? [String: Bool]
+    check(repairedPolicy?["disableAutoUpdates"] == true,
+          "the main profile still receives its missing update protection with a damaged list")
+    check(Graft.writePrivateJSON([duplicate, kept], to: Graft.shortcutsFile), "the repeated ID is removed")
+    let repaired = ShortcutStore()
+    loadPolicy(repaired)
+    check(policy.enabled && policy.canChange && policy.problem == nil && Graft.exists(library.appending(path: "_meta.json")),
+          "after repair the protected profile remains and the switch works again")
+}
+
 /// Each identified element's name as a reader in another process gets it:
 /// its description, or its title when it has none. The run loop keeps turning
 /// while the reader works, because every question it asks is answered here, on
@@ -945,6 +983,28 @@ let fewHeight = few.contentView?.fittingSize.height ?? 0
 check(fewHeight > 100 && fewHeight < 400,
       "a dropdown with a few accounts keeps the height it asks for (\(Int(fewHeight)))")
 few.orderOut(nil)
+do {
+    let constrained = NSHostingView(rootView: DropdownColumn(maxHeight: 400) {
+        Text(verbatim: "Head").padding(.vertical, 8)
+    } list: {
+        ForEach(0..<30, id: \.self) { Text("Account \($0)").padding(14) }
+    } foot: {
+        Text(verbatim: "First\nSecond\nThird\nFourth").padding(.vertical, 6)
+        Button("Quit") {}
+    })
+    // A popover can propose a smaller height before it receives the menu's fitting size.
+    constrained.sizingOptions = [.intrinsicContentSize]
+    let window = LayoutWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 340),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = constrained
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    window.orderBack(nil)
+    settle()
+    let height = constrained.fittingSize.height
+    check(height > 399 && height <= 400,
+          "the dropdown leaves room for every line below the list even in a short first frame (\(height))")
+    window.orderOut(nil)
+}
 check(DropdownColumn<EmptyView, EmptyView, EmptyView>.listHeight(list: 900, head: 600, foot: 300, limit: 800)
         == DropdownColumn<EmptyView, EmptyView, EmptyView>.leastList,
       "however crowded the rest, some of the account list stays in view")
@@ -1554,8 +1614,14 @@ MainActor.assumeIsolated {
         <p>Ship <strong>roles</strong>, <em>exports</em> and <code>a_b</code>. See <a href="https://example.com/x">the notes</a>.</p>
         <ul><li><input type="checkbox" checked> done</li><li><input type="checkbox"> next
           <ol><li>first</li><li>second</li></ol></li></ul>
-        <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td></tr></table>
-        <pre>let x = 1</pre>
+        <table><tr><th>Name</th><th>Role</th></tr><tr><td>Ana</td><td>Editor</td><td hidden>hidden cell</td></tr>
+          <tr class="gone"><td>hidden row</td></tr><tfoot hidden><tr><td>hidden footer</td></tr></tfoot></table>
+        <table><tr><th>Name</th><th>Cost</th><th>Quantity</th></tr>
+          <tr><td>Ana</td><td style="visibility:hidden">hidden cost</td><td>8</td></tr>
+          <tr><td>Bo</td><td class="gone">hidden cell</td><td>5</td><td>9</td></tr></table>
+        <ul><li>Visible<ul hidden><li>hidden list</li></ul></li></ul>
+        <pre>let x = 1<span hidden>hidden pre</span></pre>
+        <p><code>visible<span hidden>hidden code</span></code></p>
         <p class="gone">hidden words</p>
         <button>Press</button>
         <div id="later"></div>
@@ -1603,13 +1669,14 @@ MainActor.assumeIsolated {
         "Ship **roles**, *exports* and `a_b`. See [the notes](https://example.com/x).",
         "- [x] done\n- [ ] next\n  1. first\n  2. second",
         "| Name | Role |\n| --- | --- |\n| Ana | Editor |",
+        "| Name | Cost | Quantity |\n| --- | --- | --- |\n| Ana |  | 8 |\n| Bo | 5 | 9 |",
         "```\nlet x = 1\n```",
         "Drawn by script",
     ]
     let missing = expected.filter { !markdown.contains($0) }
     check(failed[.markdown] == nil && missing.isEmpty,
           "export: Markdown keeps headings, emphasis, links, checkboxes, nested lists, tables and code \(failed[.markdown] ?? "") missing \(missing) in \(markdown.debugDescription)")
-    check(!markdown.contains("hidden words") && !markdown.contains("Press") && !markdown.contains("getElementById"),
+    check(!markdown.contains("hidden") && !markdown.contains("Press") && !markdown.contains("getElementById"),
           "export: Markdown leaves out what is hidden, controls and scripts, as claude.ai's own does")
     let pdf = results[.pdf].flatMap { PDFDocument(data: $0) }
     check(failed[.pdf] == nil && pdf?.string?.contains("Quarterly plan") == true

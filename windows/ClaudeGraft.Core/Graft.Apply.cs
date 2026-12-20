@@ -43,6 +43,9 @@ public static partial class Graft
 
     private static void ApplyUnlocked(GraftConfig config)
     {
+        // The editor can reach Apply without going through the launcher.
+        if (!config.StillCurrent())
+            throw new UnreadableStateException(Path.Combine(GraftPaths.OwnData, "shortcuts.json"), null);
         var profile = config.ProfileDir;
         Directory.CreateDirectory(profile);
         if (!string.IsNullOrEmpty(config.SourceDir)) GraftInto(config.SourceDir!, profile);
@@ -77,6 +80,11 @@ public static partial class Graft
             throw new ProfileException(ProfileError.InvalidFolder, L10n.Text("That folder belongs to Claude Graft itself. Pick another name."));
         if ((isRunning ?? ClaudeProcesses.IsRunning)(profile))
             throw new ProfileException(ProfileError.Running);
+        ForgetMirrors(profile, () => DeleteProfileFolder(profile));
+    }
+
+    private static void DeleteProfileFolder(string profile)
+    {
         if (!Fs.IsDirectory(profile)) return;
         try { Directory.Delete(profile, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -95,7 +103,6 @@ public static partial class Graft
                 throw new ProfileException(ProfileError.InUse);
             }
         }
-        ForgetMirrors(profile);
     }
 
     private static void ClearReadOnly(string profile)

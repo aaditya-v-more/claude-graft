@@ -77,6 +77,17 @@ struct PoolLimits: Codable, Equatable {
         var reset: Date?
     }
 
+    static func reset(_ seconds: Double?) -> Date? {
+        // Epoch seconds up to the end of year 9999, as on Windows.
+        guard let seconds, (0..<253_402_300_800).contains(seconds) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    static func retryDelay(_ value: String?) -> TimeInterval? {
+        guard let seconds = value.flatMap(Double.init), (0...Double(Int32.max)).contains(seconds) else { return nil }
+        return seconds
+    }
+
     /// Every answer from `/v1/messages` carries the account's unified limits,
     /// so the relay learns an account's state from the very requests it sends
     /// there. Nil when the answer carried none, which is any request that
@@ -86,11 +97,16 @@ struct PoolLimits: Codable, Equatable {
             headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
         }
         func date(_ name: String) -> Date? {
-            value(name).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+            reset(value(name).flatMap(Double.init))
+        }
+        func fraction(_ name: String) -> Double? {
+            guard let used = value(name).flatMap(Double.init), used >= 0, Int(exactly: (used * 100).rounded()) != nil
+            else { return nil }
+            return used
         }
         let prefix = "anthropic-ratelimit-unified-"
-        let five = value(prefix + "5h-utilization").flatMap(Double.init)
-        let week = value(prefix + "7d-utilization").flatMap(Double.init)
+        let five = fraction(prefix + "5h-utilization")
+        let week = fraction(prefix + "7d-utilization")
         let status = value(prefix + "status")
         guard five != nil || week != nil || status != nil else { return nil }
         var limits = PoolLimits(fiveHour: five ?? 0,
@@ -167,9 +183,12 @@ enum PoolPolicy {
     /// A window that reset since the reading was taken starts again from
     /// nothing, and the week after it resets on the same weekday.
     static func nextWeekReset(_ reset: Date?, now: Date) -> Date? {
-        guard var reset else { return nil }
-        while reset <= now { reset += 7 * 24 * 60 * 60 }
-        return reset
+        guard let reset else { return nil }
+        let elapsed = now.timeIntervalSince(reset)
+        guard elapsed.isFinite else { return nil }
+        guard elapsed >= 0 else { return reset }
+        let week: TimeInterval = 7 * 24 * 60 * 60
+        return now.addingTimeInterval(week - elapsed.truncatingRemainder(dividingBy: week))
     }
 
     static func hasRoom(_ limits: PoolLimits?, family: String? = nil, now: Date) -> Bool {
@@ -266,10 +285,10 @@ enum PoolPolicy {
                 headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
             }
             let prefix = "anthropic-ratelimit-unified-"
-            let named = value(prefix + "reset").flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+            let named = PoolLimits.reset(value(prefix + "reset").flatMap(Double.init))
             let until = value(prefix + "status") == "rejected"
                 ? named ?? now.addingTimeInterval(60)
-                : now.addingTimeInterval(value("retry-after").flatMap(Double.init) ?? 60)
+                : now.addingTimeInterval(PoolLimits.retryDelay(value("retry-after")) ?? 60)
             return countsOneModel(value(prefix + "representative-claim"))
                 ? .modelExhausted(until: until) : .exhausted(until: until)
         case 401:
@@ -293,88 +312,81 @@ enum PoolRequest {
         method == "POST" && target.split(separator: "?", maxSplits: 1).first == "/v1/messages"
     }
 
-    /// File and server-side MCP references belong to their original account.
-    /// Containers are checked at the API envelope: artifact tools use the same
-    /// argument name inside conversation history without binding inference.
-    static let accountBoundMarks = [
-        "\"file_id\":\"",
-        "\"mcp_servers\":[{",
-    ]
-
-    static func mustStayWithSender(body: Data, contentEncoding: String?) -> Bool {
-        if let contentEncoding, !contentEncoding.isEmpty,
-           contentEncoding.lowercased() != "identity" { return true }
-        guard let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return true }
-        // Artifact tools also call their argument "container"; only the API's
-        // top-level container belongs to the account handling inference.
-        if let container = request["container"] as? String, !container.isEmpty { return true }
-        if let container = request["container"] as? [String: Any], container["id"] is String { return true }
-        return accountBoundMarks.contains { body.range(of: Data($0.utf8)) != nil }
-    }
-
-    /// Reasoning the model wrote earlier in a conversation is carried back in
-    /// every later request, and for some models the service honours it only
-    /// from the account that wrote it: from any other it is dropped without a
-    /// word, the answer still a 200. A request with none of it loses nothing
-    /// anywhere — a new conversation, or one just compacted — so only one that
-    /// carries some is held. Matched with quotes and colon like the keys above,
-    /// so the same words quoted in a prompt do not count.
-    static let reasoningKeys = ["\"type\":\"thinking\"", "\"type\":\"redacted_thinking\""]
-
-    /// The models whose reasoning was measured surviving a move between
-    /// accounts in different organizations. Any other is taken to be bound,
-    /// since holding one that was not costs a little sharing and moving one
-    /// that was costs its reasoning on every move.
+    /// Only these models have been measured keeping reasoning across accounts.
     static let reasoningTravels = ["claude-opus-5-5"]
 
-    static func carriesBoundReasoning(body: Data) -> Bool {
-        guard reasoningKeys.contains(where: { body.range(of: Data($0.utf8)) != nil }) else { return false }
-        guard let model = model(in: body) else { return true }
-        return !reasoningTravels.contains { model.hasPrefix($0) }
+    struct Routing {
+        var mustStayWithSender = true
+        var model: String?
+        var carriesBoundReasoning = false
+        var carriesThread = false
+        var continuesThread = false
+        var startsConversation = false
+        var startsTurn = false
     }
 
-    /// Claude Code keeps a conversation as a thread on the service and, once
-    /// one exists, sends only the turns since the message it names: the rest
-    /// is stored with the account that answered it. Any other account answers
-    /// `thread_not_found`, and Claude Code then sends the whole conversation
-    /// again as a new thread. Seen on this machine with Claude Code 2.1.317,
-    /// where every moved continuation came back 404 from the account it was
-    /// moved to. `JSON.stringify` writes `type` first, as the object is built.
-    static let threadContinuation = "\"thread\":{\"type\":\"continue\""
-    static let threadKey = "\"thread\":{"
-
-    static func continuesThread(body: Data) -> Bool {
-        body.range(of: Data(threadContinuation.utf8)) != nil
+    // A tool schema can include examples of uploads without referring to a file.
+    private static func namesFile(_ value: Any) -> Bool {
+        if let object = value as? [String: Any] {
+            if object["file_id"] is String { return true }
+            return object.contains { $0.key != "input_schema" && namesFile($0.value) }
+        }
+        return (value as? [Any])?.contains(where: namesFile) == true
     }
 
-    /// A conversation's first message carries no answer yet. Every later
-    /// request, and every short one Claude Code asks beside an existing
-    /// conversation, carries the turns so far.
-    static func startsConversation(body: Data) -> Bool {
-        body.range(of: Data("\"role\":\"assistant\"".utf8)) == nil
+    private static func hasBillingBlock(_ system: Any?) -> Bool {
+        let marker = "x-anthropic-billing-header:"
+        if let text = system as? String { return text.hasPrefix(marker) }
+        return (system as? [[String: Any]])?.contains {
+            $0["type"] as? String == "text" && ($0["text"] as? String)?.hasPrefix(marker) == true
+        } == true
     }
 
-    /// A turn a person typed: one on the conversation's thread whose last user
-    /// message holds no tool's answer. Claude Code carries on after every tool
-    /// with a user message that is nothing but `tool_result`s, and the short
-    /// requests it makes beside a conversation carry no thread; a lone message
-    /// with no thread is as likely a title asked for as a first message, and a
-    /// first message is marked as begun anyway. A message typed while a tool
-    /// was running rides along with that tool's answer and is missed; the next
-    /// one typed is not.
-    static func startsTurn(body: Data) -> Bool {
-        guard carriesThread(body: body),
-              let last = body.range(of: Data("\"role\":\"user\"".utf8), options: .backwards)
-        else { return false }
-        return body[last.upperBound...].range(of: Data("\"type\":\"tool_result\"".utf8)) == nil
+    // A large request needs only one parse. Only the envelope names the model,
+    // thread and container, even when a tool in the history used the same keys.
+    static func routing(_ body: Data, contentEncoding: String? = nil, atPiDoor: Bool = false) -> Routing {
+        if let contentEncoding, !contentEncoding.isEmpty,
+           contentEncoding.lowercased() != "identity" { return Routing() }
+        guard let request = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return Routing() }
+        let container = request["container"]
+        let thread = request["thread"] as? [String: Any]
+        var result = Routing()
+        result.mustStayWithSender = (atPiDoor && !hasBillingBlock(request["system"]))
+            || (container as? String)?.isEmpty == false
+            || (container as? [String: Any])?["id"] is String
+            || (request["mcp_servers"] as? [Any])?.first is [String: Any]
+            || namesFile(request)
+        result.model = request["model"] as? String
+        result.carriesThread = thread != nil
+        result.continuesThread = thread?["type"] as? String == "continue"
+        result.startsConversation = true
+        let travels = reasoningTravels.contains { result.model?.hasPrefix($0) == true }
+        for case let message as [String: Any] in request["messages"] as? [Any] ?? [] {
+            let role = message["role"] as? String
+            if role == "assistant" { result.startsConversation = false }
+            var toolResult = false
+            for case let block as [String: Any] in message["content"] as? [Any] ?? [] {
+                switch block["type"] as? String {
+                case "thinking", "redacted_thinking": result.carriesBoundReasoning = !travels
+                case "tool_result": toolResult = true
+                default: break
+                }
+            }
+            if role == "user" { result.startsTurn = result.carriesThread && !toolResult }
+        }
+        return result
     }
 
-    /// The conversation's own turns carry a thread; the short requests Claude
-    /// Code makes beside them — a title, a summary — share its session id and
-    /// carry none.
-    static func carriesThread(body: Data) -> Bool {
-        body.range(of: Data(threadKey.utf8)) != nil
+    static func mustStayWithSender(body: Data, contentEncoding: String?) -> Bool {
+        routing(body, contentEncoding: contentEncoding).mustStayWithSender
     }
+
+    static func carriesBoundReasoning(body: Data) -> Bool { routing(body).carriesBoundReasoning }
+    static func continuesThread(body: Data) -> Bool { routing(body).continuesThread }
+    static func startsConversation(body: Data) -> Bool { routing(body).startsConversation }
+    static func startsTurn(body: Data) -> Bool { routing(body).startsTurn }
+    static func carriesThread(body: Data) -> Bool { routing(body).carriesThread }
+    static func model(in body: Data) -> String? { routing(body).model }
 
     /// The service's word for a thread it does not hold, which Claude Code
     /// answers by starting the thread again with everything in it.
@@ -388,17 +400,6 @@ enum PoolRequest {
         if (error["details"] as? [String: Any])?["error_code"] as? String == "credits_required" { return true }
         let message = (error["message"] as? String)?.lowercased() ?? ""
         return message.contains("usage credits are required") || message.contains("extra usage is required")
-    }
-
-    /// For the record of what went where. The first `"model":` is the request's
-    /// own, Claude Code writing it ahead of the messages; a wrong guess here
-    /// mislabels one line on screen and decides nothing.
-    static func model(in body: Data) -> String? {
-        let key = Data("\"model\":\"".utf8)
-        guard let start = body.range(of: key)?.upperBound else { return nil }
-        let window = body[start..<min(start + 120, body.endIndex)]
-        guard let end = window.firstIndex(of: UInt8(ascii: "\"")) else { return nil }
-        return String(decoding: body[start..<end], as: UTF8.self)
     }
 
     /// What a weekly window of its own counts: `claude-opus-5-5` is `opus`,

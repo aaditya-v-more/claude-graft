@@ -144,7 +144,12 @@ public static class ClaudeCodeEnvironment
         var readings = new Dictionary<string, (Reading Reading, byte[] Key)>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, profile) in profiles)
         {
-            if (keyFor(profile.Path) is not { } k || Read(profile.Path, profile.Wants, k) is not { } reading) continue;
+            if (keyFor(profile.Path) is not { } k || Read(profile.Path, profile.Wants, k) is not { } reading)
+            {
+                // The launcher still needs the old pair for removal, but must not put the lines back.
+                if (!profile.Wants && entries.TryGetValue(key, out var old)) entries[key] = old with { Wanted = false };
+                continue;
+            }
             readings[key] = (reading, k);
             entries[key] = reading.Entry;
         }
@@ -168,10 +173,10 @@ public static class ClaudeCodeEnvironment
                     // value matches, so no swap could take them out. Graft read
                     // this very value and holds the key, so it fixes it first.
                     var entry = r.Reading.Entry;
-                    if (r.Reading.Holding && r.Reading.Current != entry.Plain && r.Reading.Current != entry.Pooled
-                        && PoolEnvironment.Read(profile.Path) == PoolEnvironment.FieldValue.Of(r.Reading.Current))
+                    if (r.Reading.Holding && r.Reading.Current != entry.Plain && r.Reading.Current != entry.Pooled)
                     {
-                        var written = PoolEnvironment.Write(entry.Plain, profile.Path);
+                        var written = PoolEnvironment.Write(entry.Plain, profile.Path,
+                            expected: PoolEnvironment.FieldValue.Of(r.Reading.Current));
                         Diagnostics.Note("pool.environment-partial-lines-removed", new Dictionary<string, object?> { ["profile"] = Path.GetFileName(profile.Path), ["ok"] = written });
                     }
                     PoolEnvironment.SettleBeforeOpening(profile.Path, () => relayReady);
@@ -217,10 +222,12 @@ public static class ClaudeCodeEnvironment
 
     public static bool RemoveScopedCopies(string profile, byte[] key)
     {
-        if (ScopedObject(profile, key) is not { } obj) return false;
+        var original = PoolEnvironment.Read(profile, PoolEnvironment.ScopedField);
+        if (original.Text is not string scoped || Unseal(scoped, key) is not { } obj) return false;
         var (kept, found) = WithoutLines(obj);
         if (!found) return false;
-        var written = PoolEnvironment.Write(SealNode(Encoding.UTF8.GetBytes(kept.ToJsonString(Compact)), key), profile, PoolEnvironment.ScopedField);
+        var written = PoolEnvironment.Write(SealNode(Encoding.UTF8.GetBytes(kept.ToJsonString(Compact)), key),
+            profile, PoolEnvironment.ScopedField, original);
         Diagnostics.Note("pool.environment-scoped-copies-removed", new Dictionary<string, object?> { ["profile"] = Path.GetFileName(profile), ["ok"] = written });
         return written;
     }

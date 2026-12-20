@@ -207,7 +207,7 @@ final class ClaudeWebSession: NSObject, WKNavigationDelegate {
 
     func identity() async throws -> ArtifactAPI.Identity {
         let answer = try await send("GET", ArtifactAPI.accountPath)
-        guard answer.status == 200 else { throw Failure.signedOut }
+        guard answer.status == 200 else { throw Failure.unreachable }
         guard let identity = ArtifactAPI.identity(from: answer.data) else { throw Failure.unreadable }
         return identity
     }
@@ -354,6 +354,8 @@ final class ArtifactCenter: ObservableObject {
     }
     /// One line saying how the last thing done went.
     @Published private(set) var status: String?
+    /// A failed sign-in can also have started in Projects or Search.
+    @Published private(set) var signInProblem: String?
     @Published private(set) var busy: Set<String> = []
     /// The Claudes on this Mac, which an account is named after.
     @Published private(set) var claudes: [ClaudeHere] = []
@@ -426,7 +428,7 @@ final class ArtifactCenter: ObservableObject {
     private func removeStrayStores() async {
         for id in await ClaudeWebSession.storeIdentifiers() {
             // A sign-in started since launch is writing into its store.
-            guard account(id) == nil, sessions[id] == nil, signIn?.account != id else { continue }
+            guard account(id) == nil, sessions[id] == nil, signIn?.store != id else { continue }
             Diagnostics.note("artifacts.store stray", ["store": String(id.uuidString.prefix(8))])
             await ClaudeWebSession.forget(id)
         }
@@ -448,9 +450,10 @@ final class ArtifactCenter: ObservableObject {
         return moved != nil
     }
 
-    private func saveAccounts() {
-        guard mayWriteAccounts else { return }
-        ArtifactFiles.save(accounts, to: ArtifactFiles.accounts)
+    @discardableResult
+    private func saveAccounts(_ list: [ArtifactAccount]? = nil) -> Bool {
+        guard mayWriteAccounts else { return false }
+        return ArtifactFiles.save(list ?? accounts, to: ArtifactFiles.accounts)
     }
 
     func state(of account: UUID) -> AccountState { states[account] ?? .unknown }
@@ -480,35 +483,44 @@ final class ArtifactCenter: ObservableObject {
     // MARK: - Signing in
 
     func signInNewAccount() {
-        signIn(ArtifactAccount(id: UUID()))
+        signIn(replacing: nil)
     }
 
     func signInAgain(_ id: UUID) {
-        guard let account = account(id) else { return }
-        signIn(account)
+        guard account(id) != nil else { return }
+        signIn(replacing: id)
     }
 
-    private func signIn(_ account: ArtifactAccount) {
+    private func signIn(replacing target: UUID?) {
         signIn?.close()
-        let window = ArtifactSignInWindow(account: account.id) { [weak self] identity in
-            self?.signedIn(account.id, identity)
+        let window = ArtifactSignInWindow(replacing: target) { [weak self] window, identity in
+            guard let self, self.signIn === window else { return }
+            self.signIn = nil
+            if let identity {
+                self.signedIn(window.store, identity, replacing: window.replacing)
+            } else {
+                self.retire(window.store)
+            }
         }
         signIn = window
         window.show()
     }
 
-    private func signedIn(_ id: UUID, _ identity: ArtifactAPI.Identity) {
-        signIn = nil
+    private func signedIn(_ id: UUID, _ identity: ArtifactAPI.Identity, replacing target: UUID?) {
         let identity = ArtifactAccounts.starting(identity, among: claudes)
-        let change = ArtifactAccounts.signedIn(accounts, store: id, as: identity)
+        let change = ArtifactAccounts.signedIn(accounts, store: id, as: identity, replacing: target)
+        guard saveAccounts(change.accounts) else {
+            retire(id)
+            signInProblem = L10n.format("Graft could not save %@. Check the folder and try again.", ArtifactFiles.accounts.lastPathComponent)
+            status = signInProblem
+            return
+        }
+        signInProblem = nil
+        let renewed = accounts.contains { $0.accountUuid == identity.accountUuid }
         accounts = change.accounts
-        saveAccounts()
         for earlier in change.retired { retire(earlier) }
-        if change.moved { lists[id] = nil }
         artifacts = ArtifactAPI.merge(accounts.compactMap { lists[$0.id] })
-        if !change.retired.isEmpty { status = L10n.format("Signed in to %@ again", identity.email) }
-        sessions[id]?.reset()
-        loadGenerations[id, default: 0] += 1
+        status = renewed ? L10n.format("Signed in to %@ again", identity.email) : nil
         Task { await load(id, again: true) }
         lastSignIn = SignIn(account: id, at: Date(), moved: change.moved)
     }
@@ -528,7 +540,7 @@ final class ArtifactCenter: ObservableObject {
     }
 
     func signOut(_ id: UUID) {
-        if signIn?.account == id {
+        if signIn?.replacing == id {
             signIn?.close()
             signIn = nil
         }
@@ -631,7 +643,7 @@ final class ArtifactCenter: ObservableObject {
                 for _ in 0..<ArtifactAPI.maximumPages {
                     let answer = try await session.send("GET", ArtifactAPI.listPath(rel: rel, org: org, after: token))
                     guard answer.status == 200,
-                          let page = ArtifactAPI.page(from: answer.data, account: id, org: org)
+                          let page = ArtifactAPI.page(from: answer.data, account: id, org: org, rel: rel)
                     else { throw ClaudeWebSession.Failure.unreadable }
                     found += page.artifacts
                     token = page.next
@@ -663,6 +675,7 @@ final class ArtifactCenter: ObservableObject {
     // MARK: - Sharing
 
     func setPublic(_ artifact: Artifact, _ isPublic: Bool) {
+        guard artifact.isOwn else { return }
         let key = "access-\(artifact.id)"
         guard artifact.access.changes(toPublic: isPublic), !busy.contains(key) else { return }
         busy.insert(key)
@@ -705,7 +718,7 @@ final class ArtifactCenter: ObservableObject {
     /// more, and the result says how many were given less.
     func share(_ artifact: Artifact, with group: ArtifactGroup) {
         let key = "share-\(artifact.id)"
-        guard !busy.contains(key), !group.emails.isEmpty else { return }
+        guard artifact.isOwn, !busy.contains(key), !group.emails.isEmpty else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
@@ -767,7 +780,7 @@ final class ArtifactCenter: ObservableObject {
     func rename(_ artifact: Artifact, to title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = "rename-\(artifact.id)"
-        guard artifact.isOwn, !title.isEmpty, title != artifact.title, !busy.contains(key) else { return }
+        guard artifact.isOwn, artifact.renamable, !title.isEmpty, title != artifact.title, !busy.contains(key) else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
@@ -792,7 +805,7 @@ final class ArtifactCenter: ObservableObject {
     /// for it rather than guessed.
     func duplicate(_ artifact: Artifact) {
         let key = "duplicate-\(artifact.id)"
-        guard artifact.duplicable, !busy.contains(key) else { return }
+        guard artifact.duplicable, artifact.duplicateAvailable, !busy.contains(key) else { return }
         busy.insert(key)
         Task {
             defer { busy.remove(key) }
@@ -915,7 +928,10 @@ final class ArtifactCenter: ObservableObject {
             : L10n.text("Link copied")
     }
 
-    func clearStatus() { status = nil }
+    func clearStatus() {
+        signInProblem = nil
+        status = nil
+    }
 
     private func replace(_ id: String, _ change: (inout Artifact) -> Void) {
         for index in artifacts.indices where artifacts[index].id == id { change(&artifacts[index]) }
@@ -965,8 +981,10 @@ final class ArtifactCenter: ObservableObject {
 /// who is signed in.
 @MainActor
 final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
-    let account: UUID
-    private let done: (ArtifactAPI.Identity) -> Void
+    // The site can change its login before the window learns who signed in.
+    let store = UUID()
+    let replacing: UUID?
+    private let done: (ArtifactSignInWindow, ArtifactAPI.Identity?) -> Void
     private var window: NSWindow?
     private var webView: WKWebView?
     private var popups: [NSWindow] = []
@@ -975,14 +993,14 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
     private var checking = false
     private var askAgain = false
 
-    init(account: UUID, done: @escaping (ArtifactAPI.Identity) -> Void) {
-        self.account = account
+    init(replacing: UUID?, done: @escaping (ArtifactSignInWindow, ArtifactAPI.Identity?) -> Void) {
+        self.replacing = replacing
         self.done = done
     }
 
     func show() {
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 680),
-                             configuration: ClaudeWebSession.configuration(for: account))
+                             configuration: ClaudeWebSession.configuration(for: store))
         view.customUserAgent = ClaudeWebSession.userAgent
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -1009,7 +1027,9 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
     }
 
     func close() {
+        finished = true
         release()
+        done(self, nil)
     }
 
     /// Lets go of every web view this window made, at once rather than when
@@ -1055,12 +1075,13 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
 
     nonisolated func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             if let closing, closing !== self.window {
                 self.popups.removeAll { $0 === closing }
                 return
             }
-            self.release()
+            self.window = nil
+            self.close()
         }
     }
 
@@ -1139,7 +1160,8 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
         }
         // Until the sign-in is through, the page is answered 401 or 403 on
         // every move, and that is not worth writing down.
-        guard (answer["status"] as? NSNumber)?.intValue == 200, let body = answer["body"] as? String else { return }
+        guard !finished, webView === self.webView,
+              (answer["status"] as? NSNumber)?.intValue == 200, let body = answer["body"] as? String else { return }
         // Signed in and still not read is the one failure nothing on screen
         // shows, so it is the one written down. The shape, never the body.
         guard let identity = ArtifactAPI.identity(from: Data(body.utf8)) else {
@@ -1154,6 +1176,6 @@ final class ArtifactSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, 
         // first, a store removed because of it was still in use, and stayed.
         release()
         let done = self.done
-        Task { done(identity) }
+        Task { done(self, identity) }
     }
 }

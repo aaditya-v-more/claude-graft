@@ -54,7 +54,7 @@ public static class ClaudeUpdateCenter
     };
 
     /// What the line carries after the version while Claude updates only when asked; the window's line leaves it to the tooltip.
-    public static string Held => ManualUpdates.Enabled ? " · " + L10n.Text("updates when you ask") : "";
+    public static string Held => ManualUpdates.IsHeld ? " · " + L10n.Text("updates when you ask") : "";
 
     /// The one button the line offers, or null for none.
     public static string? Action => Now switch

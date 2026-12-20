@@ -14,6 +14,9 @@ public sealed class MirrorState
     [JsonPropertyName("pairs")]
     public Dictionary<string, Dictionary<string, string>> Pairs { get; set; } = new();
 
+    [JsonPropertyName("retiring"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Retiring { get; set; }
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = false };
 
     public static MirrorState Load(string path)
@@ -21,18 +24,29 @@ public sealed class MirrorState
         var state = StateFile.Read<MirrorState>(path, Options);
         if (state.Pairs is null || state.Pairs.Values.Any(v => v is null))
             throw new UnreadableStateException(path, null);
+        if (state.Retiring is { } interrupted)
+        {
+            // Pruning may have stopped halfway. Refill missing copies instead of forwarding deletions.
+            foreach (var key in interrupted)
+            {
+                if (key is null || Graft.PairHalves(key) is null || !state.Pairs.TryAdd(key, new()))
+                    throw new UnreadableStateException(path, null);
+            }
+            state.Retiring = null;
+        }
         return state;
     }
 
     public bool Save(string path)
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            AtomicWrite.Bytes(path, JsonSerializer.SerializeToUtf8Bytes(this, Options));
-            return true;
-        }
+        try { Replace(path, null); return true; }
         catch { return false; }
+    }
+
+    internal void Replace(string path, string? backup)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        AtomicWrite.Replace(path, tmp => File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(this, Options)), backup);
     }
 }
 
@@ -42,18 +56,19 @@ public static partial class Graft
 
     public static MirrorState LoadMirrorState() => MirrorState.Load(MirrorStateFile);
 
-    public static void SaveMirrorState(MirrorState state) => SidebarSync.WithLaunchLock(held =>
+    public static bool SaveMirrorState(MirrorState state)
     {
-        // The mirror-state save must happen regardless of the sidebar launch lock
-        // — persisting a graft's pairs never depended on it, and skipping it would
-        // lose graft state. Only the sidebar-baseline prune needs serialization,
-        // so it runs only with the lock held and after a successful save; it reads
-        // the live pairs back from disk, so it can never drop a baseline for a
-        // pair still recorded there.
-        if (!state.Save(MirrorStateFile)) return;
-        ForgetRecordBaselines(state.Pairs.Keys);
-        if (held) SidebarSync.ForgetPairsLocked();
-    });
+        var saved = false;
+        SidebarSync.WithLaunchLock(held =>
+        {
+            // Only sidebar cleanup needs the launch lock. Both cleanups depend on the saved pairs.
+            saved = state.Save(MirrorStateFile);
+            if (!saved) return;
+            ForgetRecordBaselines(state.Pairs.Keys);
+            if (held) SidebarSync.ForgetPairsLocked();
+        });
+        return saved;
+    }
 
     /// A byte no path can contain, so the two halves of a key always come back
     /// apart the way they went together.
@@ -61,6 +76,18 @@ public static partial class Graft
 
     public static string PairKey(string one, string other) =>
         Fs.Resolve(one) + PairSeparator + Fs.Resolve(other);
+
+    // Roaming itself may be redirected. Nothing underneath it may silently change owners.
+    internal static bool Unredirected(string path)
+    {
+        try
+        {
+            var root = GraftPaths.ProfilesRoot;
+            var expected = Path.GetFullPath(Path.GetRelativePath(root, path), WindowsPaths.Resolve(root));
+            return !Fs.IsReparsePoint(path) && Fs.SamePath(WindowsPaths.Resolve(path), expected);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
 
     /// <summary>
     /// The two halves of a key, in the roles they were written in — the
@@ -93,11 +120,12 @@ public static partial class Graft
     public static List<string> MirrorPairsBorrowedBy(string folder) =>
         MirrorPairsMatching(folder, borrowingHalfOnly: true);
 
-    private static List<string> MirrorPairsMatching(string folder, bool borrowingHalfOnly)
+    private static List<string> MirrorPairsMatching(string folder, bool borrowingHalfOnly, MirrorState? state = null)
     {
-        var path = Fs.Resolve(folder);
+        // A replaced folder must not retire the pairs of its junction's target.
+        var path = Path.GetFullPath(folder);
         var childPrefix = path + Path.DirectorySeparatorChar;
-        return LoadMirrorState().Pairs.Keys.Where(key =>
+        return (state ?? LoadMirrorState()).Pairs.Keys.Where(key =>
         {
             if (PairHalves(key) is not (string borrower, string source)) return false;
             var sides = borrowingHalfOnly ? new[] { borrower } : new[] { borrower, source };

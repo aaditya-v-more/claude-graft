@@ -22,7 +22,10 @@ public static class SessionStarter
     public const string Endpoint = "https://api.anthropic.com/v1/messages";
     public const string Model = "claude-haiku-4-5-20251001";
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        UseCookies = false, AllowAutoRedirect = false,
+    }) { Timeout = TimeSpan.FromSeconds(30) };
 
     /// Null means the window is open. Anything else is a line to show the person
     /// who pressed the button, in the words the Mac dropdown uses.

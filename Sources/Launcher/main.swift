@@ -36,4 +36,4 @@ else {
     exit(1)
 }
 
-Graft.run(config)
+Graft.run(config, from: configURL)

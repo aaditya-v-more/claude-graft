@@ -199,7 +199,7 @@ public static class WindowIdentity
         {
             SetWindowDetails(hwnd,
                 "ClaudeGraft.Profile." + shortcut.Folder,
-                $"\"{launcher}\" {shortcut.Folder}",
+                $"\"{launcher}\" {shortcut.LinkArguments()}",
                 shortcut.Name,
                 iconFile.Length > 0 ? $"{iconFile},{index}" : null);
         }

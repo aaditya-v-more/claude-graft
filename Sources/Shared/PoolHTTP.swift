@@ -195,10 +195,6 @@ struct ChunkedFraming {
 /// conversation on one account; the rest is the path the service is asked for.
 enum PiDoor {
     static let prefix = "/pi/"
-    /// pi-anthropic-auth's billing block. A request without it is not shaped
-    /// the way the service takes one from a subscription login, so it goes out
-    /// under Pi's own login and no other.
-    static let shaped = Data("x-anthropic-billing-header:".utf8)
     /// May follow the session: Pi keeps a conversation on the service as a
     /// thread only at an address that names it.
     static let named = "/" + UsagePool.host
