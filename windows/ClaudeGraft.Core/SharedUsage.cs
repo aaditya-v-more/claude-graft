@@ -136,6 +136,7 @@ public sealed class SharedUsage
     public sealed record AccountPoll(PoolLimits? Limits, DateTimeOffset Next, bool Fetching, UsageRefusal? Refusal, int Failures = 0)
     {
         public static readonly AccountPoll None = new(null, DateTimeOffset.MinValue, false, null);
+        internal bool HoldRefresh { get; init; }
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, AccountPoll> _polled = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _heard = new();
@@ -151,44 +152,56 @@ public sealed class SharedUsage
         // An account in use is heard on every answer; asking the endpoint as well only earns a 429.
         var heardLately = _heard.TryGetValue(key, out var heard) && now - heard < UsageMonitor.LiveTtl;
         if (now < known.Next || known.Fetching || heardLately) return known.Limits;
-        _ = Task.Run(() => PollAsync(key, token, interactive: false));
+        _ = Task.Run(() => PollAsync(key, interactive: false, () => UsageApi.FetchAsync(token)));
         return known.Limits;
     }
 
-    private async Task PollAsync(string key, string token, bool interactive)
+    private async Task PollAsync(string key, bool interactive, Func<Task<UsageApi.Reading>> fetch)
     {
-        var known = PollOf(key);
-        // A press is held as well while the endpoint is refusing for rate.
-        if (known.Fetching || interactive && known.Refusal?.Kind == RefusalKind.RateLimited && DateTimeOffset.UtcNow < known.Next) return;
-        _polled[key] = known with { Fetching = true, Next = DateTimeOffset.UtcNow + UsageMonitor.LiveTtl };
+        var known = _polled.GetOrAdd(key, AccountPoll.None);
+        var now = DateTimeOffset.UtcNow;
+        var waiting = now < known.Next;
+        if (known.Fetching || !UsageMonitor.ShouldFetch(interactive, invalidated: false,
+            justFetched: known.Limits is { } last && now - last.Observed < UsageMonitor.PressInterval,
+            haveFresh: waiting && known.Refusal is null, inBackoff: waiting && known.Refusal is not null,
+            inRetry: waiting && known.HoldRefresh)) return;
+        // A press and the relay pass can both see the same idle account.
+        if (!_polled.TryUpdate(key, known with { Fetching = true }, known)) return;
         AccountPollChanged?.Invoke();
         try
         {
-            var r = await UsageApi.FetchAsync(token).ConfigureAwait(false);
+            var r = await fetch().ConfigureAwait(false);
             var at = DateTimeOffset.UtcNow;
-            _polled[key] = new(PoolLimits.FromPercent(r.FiveHour, r.FiveHourReset, r.Week, r.WeekReset, at), at + UsageMonitor.LiveTtl, false, null);
+            var limits = PoolLimits.FromUsage(UsageMonitor.LiveUsage(r, at), at);
+            _polled[key] = new(limits, at + UsageMonitor.LiveTtl, false, null);
         }
         catch (Exception e) when (e is UsageApi.Failure or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
         {
-            var failures = known.Failures + 1;
-            var wait = (e as UsageApi.Failure)?.RetryAfter ?? UsageMonitor.BackoffSteps[Math.Min(failures - 1, UsageMonitor.BackoffSteps.Length - 1)];
+            var retry = UsageMonitor.ServiceWait((e as UsageApi.Failure)?.RetryAfter);
+            var failures = retry is null ? known.Failures + 1 : known.Failures;
+            var wait = retry ?? UsageMonitor.BackoffSteps[Math.Min(failures - 1, UsageMonitor.BackoffSteps.Length - 1)];
             var next = DateTimeOffset.UtcNow + wait;
-            _polled[key] = PollOf(key) with
+            var kind = UsageRefusal.KindOf(e);
+            _polled[key] = known with
             {
-                Fetching = false, Next = next, Failures = failures,
-                Refusal = new UsageRefusal { Kind = UsageRefusal.KindOf(e), Status = (e as UsageApi.Failure)?.StatusCode, RetryAt = next },
+                Next = next, Failures = failures, HoldRefresh = retry is not null || kind == RefusalKind.RateLimited,
+                Refusal = new UsageRefusal { Kind = kind, Status = (e as UsageApi.Failure)?.StatusCode, RetryAt = next },
             };
         }
         AccountPollChanged?.Invoke();
     }
 
     /// Refresh Usage reads every added account now, past its timer, as it does a profile.
-    public Task RefreshAccountsAsync()
+    public Task RefreshAccountsAsync() => RefreshAccountsAsync(token => UsageApi.FetchAsync(token));
+
+    internal Task RefreshAccountsAsync(Func<string, Task<UsageApi.Reading>> fetch)
     {
         var now = DateTimeOffset.UtcNow;
-        return Task.WhenAll(PoolAccounts.Load()
-            .Where(a => a.Expires > now.AddSeconds(120) && PoolAccounts.Unseal(a.Sealed) is not null)
-            .Select(a => PollAsync(a.Id, PoolAccounts.Unseal(a.Sealed)!, interactive: true)));
+        var reads = new List<Task>();
+        foreach (var account in PoolAccounts.Load())
+            if (account.CanLendAt(now) && PoolAccounts.Unseal(account.Sealed) is { Length: > 0 } token)
+                reads.Add(PollAsync(account.Id, interactive: true, () => fetch(token)));
+        return Task.WhenAll(reads);
     }
 
     private Result PassLocked(IReadOnlyList<(string Key, string Name, string Profile)> claudes, Func<string, PoolLimits?> limitsFor,
@@ -211,7 +224,7 @@ public sealed class SharedUsage
             if (accounts.TryGetValue(key, out var account))
             {
                 var token = PoolAccounts.Unseal(account.Sealed);
-                var current = token is not null && account.CanLendAt(now);
+                var current = token is { Length: > 0 } && account.CanLendAt(now);
                 lending[key] = token is null ? Lending.Unreadable : current ? Lending.Ready : Lending.Expired;
                 members.Add(new PoolMember
                 {

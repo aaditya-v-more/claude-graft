@@ -209,19 +209,21 @@ public static class UsageMonitor
         }
     }
 
+    internal static Usage LiveUsage(UsageApi.Reading reading, DateTimeOffset liveAt, string? org = null) => new()
+    {
+        FiveHour = reading.FiveHour,
+        Week = reading.Week,
+        Organization = org,
+        Sampled = liveAt,
+        FiveHourReset = reading.FiveHourReset,
+        WeekReset = reading.WeekReset,
+        Fable = reading.Fable,
+        FableReset = reading.FableReset,
+    };
+
     private static UsageEntry LiveEntry(UsageApi.Reading reading, DateTimeOffset liveAt, UsageRefusal? refusal, string? org) => new()
     {
-        Usage = new Usage
-        {
-            FiveHour = reading.FiveHour,
-            Week = reading.Week,
-            Organization = org,
-            Sampled = liveAt,
-            FiveHourReset = reading.FiveHourReset,
-            WeekReset = reading.WeekReset,
-            Fable = reading.Fable,
-            FableReset = reading.FableReset,
-        },
+        Usage = LiveUsage(reading, liveAt, org),
         IsLive = true,
         Plan = reading.Plan,
         UpdatedAt = liveAt,
@@ -252,7 +254,7 @@ public static class UsageMonitor
     /// backoff. The endpoint answers 429 with Retry-After: 0, which honoured as
     /// written set no wait and no backoff, so every 30s tick asked again.
     public static TimeSpan? ServiceWait(TimeSpan? retryAfter) =>
-        retryAfter is { } wait && wait > TimeSpan.Zero ? wait : null;
+        retryAfter is { } wait && wait > TimeSpan.Zero && wait.TotalSeconds <= int.MaxValue ? wait : null;
 
     private static ProfileState State(string profile)
     {

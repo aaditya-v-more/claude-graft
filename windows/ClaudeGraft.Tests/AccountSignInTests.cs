@@ -32,8 +32,9 @@ public class AccountSignInTests
         var now = DateTimeOffset.UnixEpoch;
         foreach (var scope in new object?[] { "", "user:profile", "user:inference-extra", null, new[] { "user:inference" } })
             Assert.Null(AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { scope }), now));
-        foreach (var expires_in in new object?[] { -30, 0, 1e100, null, true, "3600" })
+        foreach (var expires_in in new object?[] { -30, 0, 60, 120, 1e100, null, true, "3600" })
             Assert.Null(AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { expires_in }), now));
+        Assert.NotNull(AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { expires_in = 121 }), now));
         var profile = new PoolAccount { Id = "account:test", Sealed = "fixture", Scopes = ["user:profile"], Expires = now.AddDays(1) };
         Assert.False(profile.CanLendAt(now));
         var usable = profile with { Scopes = [AccountSignIn.Scope] };

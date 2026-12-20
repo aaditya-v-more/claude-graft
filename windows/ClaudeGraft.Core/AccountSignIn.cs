@@ -196,9 +196,11 @@ public static class AccountSignIn
         }
         double lifetime = Lifetime;
         if (answer.TryGetProperty("expires_in", out var seconds) &&
-            (seconds.ValueKind != JsonValueKind.Number || !seconds.TryGetDouble(out lifetime) || !double.IsFinite(lifetime)
-             || lifetime <= 0 || lifetime >= (DateTimeOffset.MaxValue - now).TotalSeconds)) return null;
-        return (scopes, now.AddSeconds(lifetime));
+            (seconds.ValueKind != JsonValueKind.Number || !seconds.TryGetDouble(out lifetime))) return null;
+        if (!double.IsFinite(lifetime) || lifetime <= 0 || lifetime >= (DateTimeOffset.MaxValue - now).TotalSeconds) return null;
+        var expires = now.AddSeconds(lifetime);
+        // A renewal must not replace a working login with one the relay already considers expired.
+        return expires - now > PoolAccount.ExpiryMargin ? (scopes, expires) : null;
     }
 
     private static string? Str(JsonElement? e, string name) =>

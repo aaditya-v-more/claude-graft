@@ -38,8 +38,10 @@ public sealed record PoolAccount
             string.Equals(AccountUuid, account, StringComparison.OrdinalIgnoreCase) &&
             (OrganizationUuid is null || string.Equals(OrganizationUuid, organization, StringComparison.OrdinalIgnoreCase));
 
+    internal static readonly TimeSpan ExpiryMargin = TimeSpan.FromMinutes(2);
+
     public bool CanLendAt(DateTimeOffset now) =>
-        Expires > now.AddMinutes(2) && Scopes.Contains(ClaudeCredentials.InferenceScope);
+        Expires - now > ExpiryMargin && Scopes.Contains(ClaudeCredentials.InferenceScope);
 
     public static bool IsAccount(string key) => key.StartsWith(Prefix, StringComparison.Ordinal);
 }
