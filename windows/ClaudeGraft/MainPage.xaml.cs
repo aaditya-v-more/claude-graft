@@ -66,7 +66,12 @@ public sealed partial class MainPage : Page
     }
 
     /// Coming back from another section opens the page as that section's pages open.
-    public void Replay() => SlideIn();
+    public void Replay()
+    {
+        // Accounts can change Auto-start while these rows are hidden.
+        foreach (var row in Rows) row.RefreshKeepWarm();
+        SlideIn();
+    }
 
     /// Choosing a Claude puts away a draft not yet created, as leaving it does on the Mac.
     public void Focus(string key)
@@ -405,7 +410,7 @@ public sealed partial class MainPage : Page
             if (PoolAccounts.Colour(accounts, App.Store.Shortcuts.Select(s => s.IconPreset).ToList(), ClaudeColour))
                 PoolAccounts.Save(accounts);
         }
-        catch (IOException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var result = App.SharingResult;
         foreach (var row in Rows.ToList())
         {
@@ -466,11 +471,10 @@ public sealed partial class MainPage : Page
         if (sender is not FrameworkElement { Tag: LenderLine line } || line.Staged) return;
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), line.Claude.SharingKey, line.Key, false);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            var next = SharedChats.SetLender(UsageSharing.Read(), line.Claude.SharingKey, line.Key, false);
+            PoolAccounts.SaveSharing(next);
         }
-        catch (IOException ex) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
     }
@@ -546,11 +550,10 @@ public sealed partial class MainPage : Page
         }
         try
         {
-            var next = SharedChats.SetLender(UsageSharing.Load(), borrower, lender, on);
-            next.Save();
-            PoolAccounts.ForgetUnused(next);
+            var next = SharedChats.SetLender(UsageSharing.Read(), borrower, lender, on);
+            PoolAccounts.SaveSharing(next);
         }
-        catch (IOException ex) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
     }
@@ -565,7 +568,6 @@ public sealed partial class MainPage : Page
             App.Settings.SharingExplained = true;
             App.Settings.Save();
         }
-        using var cancel = new CancellationTokenSource();
         var waiting = new ContentDialog
         {
             Title = L10n.Text("Sign in to another account"),
@@ -577,26 +579,15 @@ public sealed partial class MainPage : Page
             },
             CloseButtonText = L10n.Text("Cancel"),
         };
-        PrepareDialog(waiting);
-        waiting.Closed += (_, _) => cancel.Cancel();
-        var signIn = AccountSignIn.Run(own, url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(), cancel.Token, organization);
-        var shown = waiting.ShowAsync().AsTask();
-        PoolAccount? account = null;
-        string? failure = null;
-        try { account = await signIn; }
-        catch (OperationCanceledException) { }
-        catch (AccountSignIn.Failure f) { failure = f.Message; }
-        // Only one dialog may be open at a time, so the warning waits for it to go.
-        waiting.Hide();
-        await shown;
-        if (failure is not null) await Warn(L10n.Text("The account was not added"), failure);
+        PoolAccount? account;
+        try { account = await Dialogs.SignIn(waiting, XamlRoot, own, organization); }
+        catch (AccountSignIn.Failure f) { await Warn(L10n.Text("The account was not added"), f.Message); return; }
         if (account is null) return;
         try
         {
-            var stored = PoolAccounts.Add(account);
-            SharedChats.SetLender(UsageSharing.Load(), borrower, stored.Id, true).Save();
+            PoolAccounts.Add(account, borrower);
         }
-        catch (IOException ex) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("The account was not added"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
     }
@@ -677,8 +668,12 @@ public sealed partial class MainPage : Page
         if (row.Shortcut is Shortcut shortcut)
         {
             if (App.Store.LoadError is not null) { box.IsOn = !on; _ = WarnListUnreadable(); return; }
-            shortcut.KeepWarm = on;
-            App.Store.Update(shortcut);
+            try { row.Shortcut = App.Store.SetKeepWarm(shortcut.Id, on); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                box.IsOn = !on;
+                _ = Warn(L10n.Text("The profile list could not be saved"), ex.Message);
+            }
         }
         else
         {
@@ -793,8 +788,11 @@ public sealed partial class MainPage : Page
 
         if (dontAsk.IsChecked == true && App.Store.LoadError is null && Staging.For(s.ProfileDir)?.ChatsElsewhere is null)
         {
-            s.StopAskingChatsFor = found.Account;
-            App.Store.Update(s);
+            try { row.Shortcut = App.Store.StopAskingChats(s.Id, found.Account); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
+            }
         }
 
         if (result == ContentDialogResult.Secondary)   // Open Without Them
@@ -910,6 +908,10 @@ public sealed partial class MainPage : Page
         {
             if (await ApplyEdit(isNew ? null : original, edited, isNew)) { Drafting = false; _editing = null; }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
+        }
         finally { Editor.Busy = false; }
         Reload();
     }
@@ -919,8 +921,16 @@ public sealed partial class MainPage : Page
     private async Task<bool> ApplyEdit(Shortcut? existing, Shortcut shortcut, bool isNew)
     {
         {
-            var previousName = existing?.Name;
+            var previousLink = App.Store.LastInstallation(existing);
             var previousFolder = existing?.Folder;
+            var savedMove = false;
+
+            try { Installer.CheckInstall(shortcut, previousLink); }
+            catch (Installer.InstallException ex)
+            {
+                await Warn(L10n.Text("Could not create the shortcut"), ex.Message);
+                return false;
+            }
 
             // A changed folder moves the profile's chats and login to the new
             // name rather than abandoning them at the old one. Its Claude must be
@@ -939,10 +949,19 @@ public sealed partial class MainPage : Page
                     return false;
                 }
                 Graft.ProfileMove moved;
-                try { moved = await Task.Run(() => Graft.MoveProfileFolder(previousFolder, shortcut.Folder)); }
+                try
+                {
+                    moved = await Task.Run(() => Graft.MoveProfileFolder(previousFolder, shortcut.Folder,
+                        () => App.Store.UpdateProfile(shortcut)));
+                }
                 catch (StateBusyException e)
                 {
                     await Warn(L10n.Text("The profile was not moved"), e.Message);
+                    return false;
+                }
+                catch (UnreadableStateException e)
+                {
+                    await Warn(L10n.Text("The profile was not moved"), RetryAfterReading(e));
                     return false;
                 }
                 if (moved == Graft.ProfileMove.TargetExists)
@@ -951,16 +970,23 @@ public sealed partial class MainPage : Page
                         L10n.Format("A folder named “{0}” already exists. Pick a name that is not in use, so nothing there is overwritten.", shortcut.Folder));
                     return false;
                 }
+                if (moved == Graft.ProfileMove.RollbackFailed)
+                {
+                    await Warn(L10n.Text("Could not move the profile"),
+                        L10n.Format("The move could not be undone completely. Check the folders “{0}” and “{1}” before opening this profile again.", previousFolder, shortcut.Folder));
+                    return false;
+                }
                 if (moved == Graft.ProfileMove.Failed)
                 {
                     await Warn(L10n.Text("Could not move the profile"),
-                        L10n.Text("Its files could not be moved, so nothing was changed. Make sure its Claude is closed and try again."));
+                        L10n.Text("The profile and shortcut were kept. Close Claude and check that Graft can save its files before trying again."));
                     return false;
                 }
+                savedMove = moved == Graft.ProfileMove.Moved;
             }
 
             if (isNew) App.Store.Add(shortcut);
-            else App.Store.Update(shortcut);
+            else if (!savedMove) App.Store.UpdateProfile(shortcut);
             _focus = shortcut.Folder;
 
             var config = App.Store.ConfigFor(shortcut);
@@ -978,12 +1004,11 @@ public sealed partial class MainPage : Page
 
             try
             {
-                Installer.Install(shortcut);
+                Installer.Install(shortcut, previousLink);
                 // A rename leaves the old-named .lnk behind; clear it.
-                if (previousName is not null && !string.Equals(previousName, shortcut.Name, StringComparison.OrdinalIgnoreCase))
-                    Installer.RemoveLink(previousName);
-                shortcut.InstalledName = shortcut.Name;
-                App.Store.Update(shortcut);
+                if (previousLink is not null && !string.Equals(previousLink.Name, shortcut.Name, StringComparison.OrdinalIgnoreCase))
+                    Installer.Uninstall(previousLink);
+                App.Store.RecordInstallation(shortcut);
                 WindowIdentity.IconsChanged();
                 WindowIdentity.Refresh();
                 App.ShortcutsChanged();
@@ -991,6 +1016,10 @@ public sealed partial class MainPage : Page
             catch (Installer.InstallException ex)
             {
                 await Warn(L10n.Text("Could not create the shortcut"), ex.Message);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Warn(L10n.Text("The profile list could not be saved"), ex.Message);
             }
             return true;
         }
@@ -1042,10 +1071,16 @@ public sealed partial class MainPage : Page
             await Warn(L10n.Text("Nothing was removed"), refusal);
             return;
         }
+        var previousLink = App.Store.LastInstallation(shortcut);
         try { problem = App.Store.Delete(shortcut.Id, deletingProfile: deletingData); }
         catch (StateBusyException e)
         {
             await Warn(L10n.Text("Nothing was removed"), e.Message);
+            return;
+        }
+        catch (UnreadableStateException e)
+        {
+            await Warn(L10n.Text("Nothing was removed"), RetryAfterReading(e));
             return;
         }
         catch (Exception e)
@@ -1058,13 +1093,18 @@ public sealed partial class MainPage : Page
             return;
         }
         Installer.Uninstall(shortcut);
+        if (previousLink is not null && (previousLink.Name != shortcut.Name || previousLink.Folder != shortcut.Folder))
+            Installer.Uninstall(previousLink);
         Reload();
 
         if (problem is not null) await Warn(L10n.Text("The profile folder was kept"), problem);
     }
 
+    private static string RetryAfterReading(UnreadableStateException error) =>
+        L10n.Format("Claude Graft could not read {0}. Try again when the file is readable.", Path.GetFileName(error.Path));
+
     private Task WarnListUnreadable() => Warn(L10n.Text("The profile list could not be read"),
-        L10n.Text("shortcuts.json in %APPDATA%\\ClaudeGraft would not read, so nothing is saved over it until it does. Your profiles and their chats are untouched."));
+        App.Store.RecoveryError ?? L10n.Text("shortcuts.json in %APPDATA%\\ClaudeGraft would not read, so nothing is saved over it until it does. Your profiles and their chats are untouched."));
 
     /// Whether to open a Claude while others on the same chats are open.
     private async Task<bool> AskOpenAnyway(IReadOnlyList<string> sharers)

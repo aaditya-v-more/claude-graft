@@ -59,7 +59,7 @@ public sealed partial class ProfileEditor : UserControl
         if (_isNew) _shortcut.IconPreset = App.Store.NextIconPreset();
         _folderEdited = !_isNew;
         // Something outside Graft can take the link away; saving unchanged writes it back.
-        _linkMissing = existing is not null && Installer.InstalledLink(existing) is null;
+        _linkMissing = existing is not null && (existing.InstallationPending || Installer.InstalledLink(existing) is null);
         Fill();
     }
 

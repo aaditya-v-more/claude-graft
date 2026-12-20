@@ -272,7 +272,8 @@ final class UsageMonitor: ObservableObject {
     static func prompting(asking: ClaudeCredentials.Prompting,
                           elsewhere: ClaudeCredentials.Prompting,
                           focused: Bool, locked: Bool) -> ClaudeCredentials.Prompting {
-        locked ? .no : (focused ? asking : elsewhere)
+        if locked || asking == .no { return .no }
+        return focused ? asking : elsewhere
     }
 
     /// `Retry-After` is the one wait a user's own refresh cannot shorten.

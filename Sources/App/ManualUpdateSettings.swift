@@ -16,22 +16,31 @@ final class ManualUpdateSettings: ObservableObject {
     /// After a shortcut is deleted, so what was written for it goes with it.
     func shortcutsChanged() { update(nil) }
 
+    var canChange: Bool { !changing && store?.loadProblem == nil }
+
     func setEnabled(_ wanted: Bool) {
-        guard !changing else { return }
+        guard canChange else { return }
         update(wanted)
     }
 
     private func update(_ wanted: Bool?) {
+        guard let store else { return }
         changing = true
-        let profiles = [Graft.mainProfile] + (store?.shortcuts ?? [])
+        let loadProblem = store.loadProblem
+        let profiles = [Graft.mainProfile] + store.shortcuts
             .filter { $0.installedName != nil }.map(\.profileDir)
-        let everyProfile = [Graft.mainProfile] + (store?.shortcuts ?? []).map(\.profileDir)
+        let everyProfile = [Graft.mainProfile] + store.shortcuts.map(\.profileDir)
         queue.async {
-            var problem: String?
+            var problem = loadProblem
+            // An unreadable list cannot tell us which shortcuts have been deleted.
             do {
-                if let wanted { try ManualUpdates.setEnabled(wanted, profiles: profiles) }
-                else { try ManualUpdates.synchronize(profiles) }
-                try ManualUpdates.release(allBut: everyProfile)
+                if loadProblem != nil {
+                    try ManualUpdates.synchronize([Graft.mainProfile], protectOnly: true)
+                } else {
+                    if let wanted { try ManualUpdates.setEnabled(wanted, profiles: profiles) }
+                    else { try ManualUpdates.synchronize(profiles) }
+                    try ManualUpdates.release(allBut: everyProfile)
+                }
             } catch { problem = error.localizedDescription }
             let state = try? ManualUpdates.readState()
             DispatchQueue.main.async {
@@ -51,7 +60,7 @@ struct ManualUpdateControl: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Update Claude Desktop manually", isOn: Binding(
                 get: { settings.enabled }, set: { settings.setEnabled($0) }))
-                .disabled(settings.changing || updates.isUpdating)
+                .disabled(!settings.canChange || updates.isUpdating)
                 .help("Stops automatic updates for Claude and every shortcut from their next launch. Graft checks for new versions; use Update Claude when your work is finished.")
                 .identified("manual-updates")
             // A failure stays on screen: a switch that did not take is not

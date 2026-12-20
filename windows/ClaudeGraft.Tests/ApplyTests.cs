@@ -179,12 +179,35 @@ public sealed class DeleteProfileTests : IDisposable
         Assert.False(Directory.Exists(work));
     }
 
+    [Fact(DisplayName = "a profile is kept if its mirror pairs cannot be read before deletion")]
+    public void UnreadablePairsKeepProfile()
+    {
+        var work = Make("Claude-Work");
+        var login = Path.Combine(work, "config.json");
+        File.WriteAllText(login, "{}");
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        var state = Path.Combine(GraftPaths.OwnData, "mirrored-chats.json");
+        File.WriteAllText(state, "{broken");
+        Assert.Throws<UnreadableStateException>(() => Graft.DeleteProfile(work, NothingRunning));
+        Assert.Equal("{}", File.ReadAllText(login));
+        Assert.Equal("{broken", File.ReadAllText(state));
+    }
+
     [Fact(DisplayName = "a file still held open is refused as in use rather than thrown")]
     public void RefusesInUse()
     {
         var work = Make("Claude-Work");
+        var key = Graft.PairKey(Path.Combine(work, "claude-code-sessions", "account", "org"),
+            Path.Combine(Make("Claude"), "claude-code-sessions", "account", "org"));
+        Assert.True(Graft.SaveMirrorState(new MirrorState { Pairs = { [key] = new() { ["local_chat.json"] = "old" } } }));
+        var state = Path.Combine(GraftPaths.OwnData, "mirrored-chats.json");
+        var before = File.ReadAllBytes(state);
         using (new FileStream(Path.Combine(work, "LOCK"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             Assert.Equal(ProfileError.InUse, Refusal(() => Graft.DeleteProfile(work, NothingRunning)));
+        Assert.Equal(before, File.ReadAllBytes(state));
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+        Graft.DeleteProfile(work, NothingRunning);
+        Assert.Empty(Graft.LoadMirrorState().Pairs);
     }
 
     [Fact(DisplayName = "clearing read-only flags never reaches through a link into the source")]

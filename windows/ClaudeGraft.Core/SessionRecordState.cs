@@ -71,13 +71,14 @@ public static class AtomicWrite
     public static void Bytes(string path, byte[] data) =>
         Replace(path, tmp => File.WriteAllBytes(tmp, data));
 
-    public static void Replace(string path, Action<string> write)
+    public static void Replace(string path, Action<string> write, string? backup = null)
     {
         var tmp = Path.Combine(Path.GetDirectoryName(path) ?? "", ".graft-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             write(tmp);
-            File.Move(tmp, path, overwrite: true);
+            if (backup is null) File.Move(tmp, path, overwrite: true);
+            else File.Replace(tmp, path, backup);
         }
         catch
         {

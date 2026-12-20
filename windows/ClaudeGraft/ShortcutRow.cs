@@ -39,6 +39,13 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     /// the page persists the change.
     public bool KeepWarm => Shortcut?.KeepWarm ?? App.Settings.KeepMainWarm;
 
+    public void RefreshKeepWarm()
+    {
+        if (Shortcut is { } old && App.Store.Get(old.Id) is { } current && current.Folder == old.Folder)
+            Shortcut = current;
+        Notify(nameof(KeepWarm));
+    }
+
     public static ShortcutRow ForShortcut(Shortcut s) => new()
     {
         Shortcut = s, ProfileDir = s.ProfileDir, Name = s.Name,

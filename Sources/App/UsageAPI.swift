@@ -15,8 +15,41 @@ enum UsageAPI {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration)
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        return URLSession(configuration: configuration, delegate: DirectRequests(), delegateQueue: nil)
     }()
+
+    // A redirect must never replay a request carrying a login or a one-time code.
+    private final class DirectRequests: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static func perform(_ request: URLRequest, attempt: Progress? = nil) throws -> (data: Data?, response: HTTPURLResponse) {
+        var result: Result<(Data?, HTTPURLResponse), Error>?
+        let finished = DispatchSemaphore(value: 0)
+        let task = session.dataTask(with: request) { data, response, error in
+            if let error { result = .failure(error) }
+            else if let http = response as? HTTPURLResponse { result = .success((data, http)) }
+            else { result = .failure(Failure.unreadable) }
+            finished.signal()
+        }
+        attempt?.cancellationHandler = { task.cancel() }
+        defer { attempt?.cancellationHandler = nil }
+        guard attempt?.isCancelled != true else { task.cancel(); throw URLError(.cancelled) }
+        task.resume()
+        // A timed-out caller must not read a result the completion is still writing.
+        guard finished.wait(timeout: .now() + request.timeoutInterval + 5) == .success else {
+            task.cancel()
+            throw URLError(.timedOut)
+        }
+        guard let result else { throw Failure.unreadable }
+        return try result.get()
+    }
 
     struct Reading: Equatable {
         /// Nil when the account has no five-hour limit.
@@ -97,24 +130,11 @@ enum UsageAPI {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
 
-        var payload: Data?
-        var response: URLResponse?
-        var failure: Error?
-        let finished = DispatchSemaphore(value: 0)
-        session.dataTask(with: request) { data, urlResponse, error in
-            payload = data
-            response = urlResponse
-            failure = error
-            finished.signal()
-        }.resume()
-        _ = finished.wait(timeout: .now() + timeout + 5)
-
-        if let failure { throw failure }
-        let http = response as? HTTPURLResponse
-        let code = http?.statusCode ?? 0
+        let (payload, http) = try perform(request)
+        let code = http.statusCode
         guard code == 200 else {
-            let header = http?.value(forHTTPHeaderField: "Retry-After")
-            throw Failure.http(code, retryAfter: header.flatMap(TimeInterval.init))
+            let header = http.value(forHTTPHeaderField: "Retry-After")
+            throw Failure.http(code, retryAfter: PoolLimits.retryDelay(header))
         }
         guard let payload,
               let body = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
@@ -132,6 +152,7 @@ enum UsageAPI {
         let session = window(body["five_hour"])
         if sent, session == nil { return nil }
         let weekly = window(body["seven_day"])
+        if let value = body["seven_day"], !(value is NSNull), weekly == nil { return nil }
         guard session != nil || weekly != nil else { return nil }
         let fable = fableWindow(body["limits"])
         return Reading(fiveHour: session?.used,
@@ -166,12 +187,15 @@ enum UsageAPI {
         return (used, date(limit["resets_at"]))
     }
 
+    // JSON booleans bridge to NSNumber too, and must not count as a reading.
+    private static func number(_ value: Any?) -> Double? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        return value.doubleValue
+    }
+
     private static func percentage(_ value: Any?) -> Int? {
-        switch value {
-        case let number as Int: return number
-        case let number as Double: return Int(number.rounded())
-        default: return nil
-        }
+        guard let used = number(value), used >= 0 else { return nil }
+        return Int(exactly: used.rounded())
     }
 
     /// `resets_at` comes back as an ISO timestamp, occasionally as epoch seconds.
@@ -181,8 +205,6 @@ enum UsageAPI {
             withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             return withFraction.date(from: text) ?? ISO8601DateFormatter().date(from: text)
         }
-        if let seconds = value as? Double { return Date(timeIntervalSince1970: seconds) }
-        if let seconds = value as? Int { return Date(timeIntervalSince1970: Double(seconds)) }
-        return nil
+        return PoolLimits.reset(number(value))
     }
 }

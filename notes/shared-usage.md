@@ -58,6 +58,30 @@ accounts are used in and each one's Auto-start switch, Claudes included. The dro
 show the ones no Claude here is signed in to, under the Claudes; one that is
 also a Claude is that Claude's row already.
 
+Signing in again is tied to the selected row. A known account and organization
+must both match the answer. An older entry without an organization can learn
+one. Cancelling an attempt and starting again from the same row leaves the
+first answer with no claim on the second attempt.
+
+If the answer omits `scope`, the permissions are the ones requested. An
+explicit list must include `user:inference` before Graft will save it. An
+account saved with profile access alone cannot lend or start a session.
+
+An account and the profiles drawing on it live in two files. Adding an
+account for a borrower or removing its last borrower can change both.
+Each app keeps the previous account bytes until the sharing file has been
+replaced. If that write fails, it restores those bytes or removes a file
+created for the first account. If either list fails to load at startup,
+Graft leaves the unreadable file in place. Renewing a login whose organization
+was unknown cannot take an account and organization already on another row.
+
+On Mac, an incomplete list suspends automatic session starts and pruning.
+Profiles still pointing to the relay need it running. Graft can restart it
+in pass-through mode or check a running relay without sending a partial
+configuration. Sleep expires a pending choice in memory even if the settings
+write fails. A consumed choice keeps its expired ID in the relay until the
+assignment saves, so the same choice cannot be spent again on a retry.
+
 **The plan terms are said once, behind a symbol.** Anthropic's terms for Claude
 plans may not allow one person to combine subscriptions this way. That sentence
 closed the heading's explanation until 25 November 2026, was taken out, and came

@@ -76,6 +76,8 @@ public static class PiHarness
 
     private static string? ReadExtension(string path)
     {
+        // The marker in a link's target says nothing about who put the link there.
+        if (Fs.IsReparsePoint(path)) throw new IOException("Pi's add-on is a link.");
         try { return File.ReadAllText(path); }
         catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }

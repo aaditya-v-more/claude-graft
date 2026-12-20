@@ -95,6 +95,13 @@ It needs a local Claude installation and Node for the JavaScript checks; neither
 is added as a dependency of the distributed app. The regular suite drives the
 merge rules, launch guard, failed writes and account changes without real profiles.
 
+The pin pass saves the original values for all profiles before it changes
+the first one. If a later write fails it restores every profile touched,
+including one that started with no pin record. After staging the Windows
+runtime with `windows/fetch-electron.ps1`, run `node Tests/windows-sidebar.cjs`
+on Windows. It opens two disposable Chromium stores in fresh processes and
+checks a failed second write, the retry and a stale request.
+
 ## Desktop settings
 
 **Desktop settings belong to each profile.** `claude_desktop_config.json`

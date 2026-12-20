@@ -308,6 +308,8 @@ struct DropdownColumn<Head: View, Rows: View, Foot: View>: View {
             VStack(alignment: .leading, spacing: 0) { foot }.measured(.foot)
         }
         .frame(width: width)
+        // A short first frame can compress the footer and give its missing lines to the list.
+        .fixedSize(horizontal: false, vertical: true)
         .onPreferenceChange(DropdownPartHeights.self) { heights = $0 }
     }
 

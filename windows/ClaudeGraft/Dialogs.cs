@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using ClaudeGraft.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -17,6 +19,32 @@ public static class Dialogs
         dialog.Resources["OverlayCornerRadius"] = new CornerRadius(8);
         dialog.Loaded += (_, _) => { Enter(dialog); Dim(root); };
         dialog.Opened += (_, _) => Dim(root);
+    }
+
+    internal static async Task<PoolAccount?> SignIn(ContentDialog waiting, XamlRoot root,
+        string? own = null, string? organization = null, PoolAccount? renewing = null)
+    {
+        Prepare(waiting, root);
+        using var cancel = new CancellationTokenSource();
+        // Closing starts before the animation finishes. Only our own Hide means the attempt completed.
+        var finished = false;
+        waiting.Closing += (_, _) => { if (!finished) cancel.Cancel(); };
+        var shown = waiting.ShowAsync().AsTask();
+        try
+        {
+            var account = await AccountSignIn.Run(own,
+                url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(),
+                cancel.Token, organization, renewing);
+            return cancel.IsCancellationRequested ? null : account;
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (AccountSignIn.Failure) when (cancel.IsCancellationRequested) { return null; }
+        finally
+        {
+            finished = true;
+            if (!cancel.IsCancellationRequested) waiting.Hide();
+            await shown;
+        }
     }
 
     // The dimming behind a dialog is a popup of its own at the window's root, which keeps the

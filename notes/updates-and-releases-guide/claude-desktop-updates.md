@@ -54,6 +54,11 @@ start and after a delete, never a launcher, which knows only its own profile. A
 profile kept when its shortcut went loses the policy too, and gets it back when
 a shortcut adopts it.
 
+An unreadable list cannot establish which shortcuts have gone. Leave their
+policies in place and keep protecting the known main profile when enabled.
+On Windows, report a hold only when the currently selected configuration
+still applies the saved policy and no managed setting overrides it.
+
 **Checking for a release never closes a Claude.** `ClaudeDesktopUpdater` reads
 the public Desktop feed at launch and hourly, whether Claude is running or not.
 It has its own empty profile and device identifier, so checking needs no account
@@ -94,10 +99,10 @@ exactly the updater starting or a Claude closing — and `poll` treats the same
 failure as a reason to wait. A Graft that restarted in that window, through its
 own update, a crash or a quit, forgot the run: nothing blocked a shortcut, and
 when the updater nobody watched any more quit, Claude's installer could swap
-`Claude.app` under a Claude opened meanwhile. The lock is now taken as soon as
-the journal decodes, the saved phase is shown, and the decision
-`ClaudeUpdateResume` makes waits for the first snapshot that reads; until then
-each poll asks again and the journal stays.
+`Claude.app` under a Claude opened meanwhile. Recovery now requests the lock
+as soon as the journal decodes. If a launch still holds it, polling retries
+and keeps the journal. Once acquired, the lock stays held until a readable
+process snapshot lets `ClaudeUpdateResume` decide how to continue.
 
 **Stopping the updater asks again, and stops hiding it.** One quit was sent and
 then nothing, for as long as it took. A quit the updater missed held the lock —

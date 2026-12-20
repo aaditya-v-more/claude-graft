@@ -129,7 +129,9 @@ public static partial class Graft
     /// shapes are caught.
     public static bool MayFileRecords(string organisationDir, IReadOnlySet<string> storesRead)
     {
+        if (!Unredirected(organisationDir)) return false;
         if (!Fs.Exists(organisationDir)) return !IsStashedAway(organisationDir);
-        return storesRead.Contains(Fs.Resolve(organisationDir));
+        try { return storesRead.Contains(WindowsPaths.Resolve(organisationDir)); }
+        catch (IOException) { return false; }
     }
 }

@@ -204,6 +204,8 @@ public static class ChatOnScreen
                     Titles[profile] = title;
                     changed = true;
                 }
+                // A deletion can be the last event the watcher ever receives.
+                if (stores.Keys.Any(Focus.NeedsConfirmation)) _debounce?.Change(300, Timeout.Infinite);
             }
             if (changed) _ui?.TryEnqueue(() => Changed?.Invoke());
         }
@@ -233,7 +235,7 @@ public static class ChatOnScreen
             {
                 ChatFocus.Record? record = null;
                 try { record = ChatFocus.Parse(File.ReadAllBytes(file), written); }
-                catch (IOException) { }
+                catch (IOException) { continue; }
                 cached = (written, record);
                 Parsed[file] = cached;
             }

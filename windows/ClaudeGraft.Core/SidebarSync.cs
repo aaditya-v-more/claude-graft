@@ -126,7 +126,7 @@ public static partial class SidebarSync
     private static string StatusFile => Path.Combine(Root, "sidebar-sync-status.json");
 
     private static readonly object ProcessLock = new();
-    private const string LaunchLockName = "ClaudeGraftSidebarLaunch";
+    internal const string LaunchLockName = "ClaudeGraftSidebarLaunch";
     private static bool _storageBlocked;
 
     /// Test seam: return merged snapshots for a read (changes null), or apply a
@@ -154,16 +154,15 @@ public static partial class SidebarSync
     /// observe closed profiles and open the same databases at once. The callback
     /// is told whether the lock was actually acquired, so a caller that must not
     /// act without it — the launcher — can decline rather than run unserialized.
-    private static T RunLocked<T>(Func<bool, T> work)
+    private static T RunLocked<T>(Func<bool, T> work, int wait = Timeout.Infinite)
     {
-        lock (ProcessLock)
+        if (!Monitor.TryEnter(ProcessLock, wait)) throw new StateBusyException();
+        try
         {
             using var mutex = new Mutex(false, LaunchLockName);
             var held = false;
-            // Blocks rather than timing out, so contention never yields an
-            // unserialized run. A dead holder's mutex is released by the OS and
-            // surfaces as abandoned, i.e. now ours.
-            try { held = mutex.WaitOne(); }
+            // A dead holder's mutex is released by the OS and surfaces as abandoned, i.e. now ours.
+            try { held = mutex.WaitOne(wait); }
             catch (AbandonedMutexException) { held = true; }
             catch { held = false; }
             _storageBlocked = !held;
@@ -174,7 +173,11 @@ public static partial class SidebarSync
                 if (held) { try { mutex.ReleaseMutex(); } catch { } }
             }
         }
+        finally { Monitor.Exit(ProcessLock); }
     }
+
+    internal static T WithAvailableLaunchLock<T>(Func<T> work) =>
+        RunLocked(held => held ? work() : throw new StateBusyException(), 0);
 
     public static T WithLaunchLock<T>(Func<T> work) => RunLocked(_ => work());
     public static void WithLaunchLock(Action work) => RunLocked(_ => { work(); return 0; });
@@ -182,11 +185,6 @@ public static partial class SidebarSync
 
     private static HashSet<string> SessionIds(string directory)
     {
-        var profile = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(directory)!)!)!;
-        // A linked store belongs to the source, not this profile.
-        if (Junction.IsLink(directory)
-            || !Junction.ResolvesInside(directory, Path.Combine(profile, "claude-code-sessions")))
-            throw new Failure("linked-chat-store");
         return Directory.EnumerateFiles(directory).Select(Path.GetFileName)
             .Where(n => n!.StartsWith("local_") && n.EndsWith(".json"))
             .Select(n => n![..^".json".Length]).ToHashSet()!;
@@ -198,6 +196,7 @@ public static partial class SidebarSync
         foreach (var key in Graft.LoadMirrorState().Pairs.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
             if (Graft.PairFolders(key) is not (string one, string other)) continue;
+            if (!Graft.Unredirected(one) || !Graft.Unredirected(other)) continue;
 
             static string? Profile(string store)
             {
@@ -306,11 +305,14 @@ public static partial class SidebarSync
             var affected = profiles.Where(shared.ContainsKey).ToList();
             foreach (var pair in pairs)
                 foreach (var folder in new[] { pair.BorrowerStore, pair.SourceStore })
+                {
+                    if (!Graft.Unredirected(folder)) throw new Failure("linked-chat-store");
                     foreach (var id in pair.Shared)
                     {
                         var file = Path.Combine(folder, id + ".json");
                         if (Fs.IsReparsePoint(file) || ReadRecord(file) is null) throw new Failure("unreadable-session");
                     }
+                }
 
             var changed = affected.Any(p => !original[p].SameChoices(wanted[p]));
             if (changed)
@@ -353,6 +355,7 @@ public static partial class SidebarSync
 
     private static void UpdateRecordFlags(string folder, HashSet<string> shared, HashSet<string> pins)
     {
+        if (!Graft.Unredirected(folder)) throw new Failure("linked-chat-store");
         foreach (var id in shared.OrderBy(x => x, StringComparer.Ordinal))
         {
             var file = Path.Combine(folder, id + ".json");
