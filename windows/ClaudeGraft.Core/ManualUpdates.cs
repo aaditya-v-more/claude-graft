@@ -155,13 +155,21 @@ public static class ManualUpdates
     private static bool? Bool(JsonNode? node) =>
         node is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
 
-    private static JsonObject ReadMetadata(string file, out string? appliedId)
+    private static JsonObject ReadLibrary(string file)
     {
         var metadata = ReadObject(file, optional: true);
+        if (metadata.TryGetPropertyValue("entries", out var entries) &&
+            (entries is not JsonArray rows || rows.Any(row => row is not JsonObject item ||
+                item["id"] is not JsonValue id || !id.TryGetValue<string>(out _))))
+            throw new Refusal(L10n.Text("Claude's configuration list could not be read. It was kept."));
+        return metadata;
+    }
+
+    private static JsonObject ReadMetadata(string file, out string? appliedId)
+    {
+        var metadata = ReadLibrary(file);
         if (metadata["hybridPointer"] is not null)
             throw new Refusal(L10n.Text("Claude's configuration comes from an organisation, which overrides a local setting."));
-        if (metadata["entries"] is not null and not JsonArray)
-            throw new Refusal(L10n.Text("Claude's configuration list could not be read. It was kept."));
         var applied = metadata["appliedId"];
         appliedId = applied is JsonValue av && av.TryGetValue<string>(out var a) ? a : null;
         if (applied is not null && !IsId(appliedId))
@@ -254,7 +262,7 @@ public static class ManualUpdates
         }
 
         var metadataFile = Path.Combine(Library, "_meta.json");
-        var metadata = ReadObject(metadataFile, optional: true);
+        var metadata = ReadLibrary(metadataFile);
         if (metadata["appliedId"] is JsonValue v && v.TryGetValue<string>(out var a) && a == change.ConfigId)
             metadata.Remove("appliedId");
         if (metadata["entries"] is JsonArray entries)
@@ -262,7 +270,6 @@ public static class ManualUpdates
             foreach (var entry in entries.Where(e => e?["id"]?.GetValue<string>() == change.ConfigId).ToList())
                 entries.Remove(entry);
         }
-        else if (metadata["entries"] is not null) throw new Refusal(L10n.Text("Claude's configuration list could not be read. It was kept."));
 
         var onlyEmptyEntries = metadata.All(p => p.Key == "entries") && (metadata["entries"] as JsonArray ?? new JsonArray()).Count == 0;
         if (change.CreatedMetadata && onlyEmptyEntries) File.Delete(metadataFile);

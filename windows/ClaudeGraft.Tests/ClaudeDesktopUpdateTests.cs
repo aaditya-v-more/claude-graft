@@ -145,6 +145,42 @@ public sealed class ManualUpdatesTests : IDisposable
         Assert.False(ManualUpdates.Enabled);
     }
 
+    [Theory(DisplayName = "an unreadable configuration entry stops the hold before anything is written")]
+    [InlineData("42")]
+    [InlineData("null")]
+    [InlineData("""{"id":false}""")]
+    public void UnreadableEntry(string entry)
+    {
+        Directory.CreateDirectory(Library);
+        var file = Path.Combine(Library, "_meta.json");
+        var contents = $$"""{"entries":[{{entry}}]}""";
+        File.WriteAllText(file, contents);
+        Assert.Throws<ManualUpdates.Refusal>(() => ManualUpdates.SetEnabled(true));
+        Assert.Equal(contents, File.ReadAllText(file));
+        Assert.Equal(file, Assert.Single(Directory.GetFiles(Library)));
+        Assert.False(ManualUpdates.Enabled);
+        Assert.Null(ManualUpdates.Read().Change);
+    }
+
+    [Fact(DisplayName = "repairing the configuration list lets a postponed restore finish")]
+    public void RestoreAfterRepair()
+    {
+        ManualUpdates.SetEnabled(true);
+        var file = Path.Combine(Library, "_meta.json");
+        var original = File.ReadAllText(file);
+        var applied = AppliedId + ".json";
+        const string broken = """{"entries":[{"id":42}]}""";
+        File.WriteAllText(file, broken);
+        Assert.Throws<ManualUpdates.Refusal>(() => ManualUpdates.SetEnabled(false));
+        Assert.Equal(broken, File.ReadAllText(file));
+        Assert.True(Json(applied)["disableAutoUpdates"]!.GetValue<bool>());
+        Assert.NotNull(ManualUpdates.Read().Change);
+        File.WriteAllText(file, original);
+        ManualUpdates.Synchronize();
+        Assert.False(Directory.Exists(_folder));
+        Assert.Null(ManualUpdates.Read().Change);
+    }
+
     [Theory(DisplayName = "a policy value that stopped being a boolean is kept, even after a previous write")]
     [InlineData("null")]
     [InlineData("\"unknown\"")]

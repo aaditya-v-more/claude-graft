@@ -191,6 +191,20 @@ public class SearchTests
         Assert.Equal(["old", "b", "a"], merged.Select(h => h.Id));
     }
 
+    [Fact(DisplayName = "an older starred chat stays pinned without displacing one of the thirty recent chats")]
+    public void OlderStarredChat()
+    {
+        var hits = Enumerable.Range(0, SearchAPI.RecentLimit + 2).Select(i => new SearchHit
+        {
+            Account = Account, Kind = SearchHit.Kinds.Chat, Id = $"chat-{i}", Title = $"Chat {i}",
+            Updated = Listed.AddDays(-i), IsStarred = i == SearchAPI.RecentLimit + 1,
+        });
+        var merged = SearchAPI.RecentMerged([SearchAPI.RecentOf(hits.Reverse())]);
+        Assert.Equal(SearchAPI.RecentLimit + 1, merged.Count);
+        Assert.True(merged[0].IsStarred);
+        Assert.Equal($"chat-{SearchAPI.RecentLimit - 1}", merged[^1].Id);
+    }
+
     [Fact(DisplayName = "with no query every Code session is listed")]
     public void NoQueryListsAll()
     {

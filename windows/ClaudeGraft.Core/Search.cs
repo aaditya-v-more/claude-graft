@@ -181,9 +181,10 @@ public static class SearchAPI
         return hits;
     }
 
-    /// One account's latest chats and sessions, newest first.
+    /// Keep older stars from the separate starred list alongside the latest thirty.
     public static List<SearchHit> RecentOf(IEnumerable<SearchHit> hits) =>
-        hits.OrderByDescending(h => h.Updated ?? DateTimeOffset.MinValue).Take(RecentLimit).ToList();
+        hits.OrderByDescending(h => h.Updated ?? DateTimeOffset.MinValue)
+            .Where((hit, index) => index < RecentLimit || hit.IsStarred).ToList();
 
     /// Accounts' recents as one list, starred pinned above the rest.
     public static List<SearchHit> RecentMerged(IEnumerable<IEnumerable<SearchHit>> lists) =>
