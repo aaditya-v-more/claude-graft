@@ -54,7 +54,9 @@ public sealed partial class FlyoutView : UserControl
         InitializeComponent();
         DrawPanelEdges();
         ClipMaterial();
-        Body.SizeChanged += (_, _) => FollowBody();        App.UpdateProgressChanged += ReflectUpdate;
+        Body.SizeChanged += (_, _) => FollowBody();
+        WatchSwipe();
+        App.UpdateProgressChanged += ReflectUpdate;
         Setup.RecheckRequested += Reload;
         Staging.Changed += Reload;
         Setup.Acted += () => DismissRequested?.Invoke();
@@ -75,10 +77,11 @@ public sealed partial class FlyoutView : UserControl
         App.FlyoutLayoutChanged += () => DispatcherQueue.TryEnqueue(() =>
         {
             foreach (var row in Rows) row.LayoutSettingChanged();
+            foreach (var card in _standalone) card.LayoutSettingChanged();
             ShowChats();
             LayoutChanged?.Invoke();
         });
-        App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); ShowChats(); LayoutChanged?.Invoke(); };
+        App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); else ShowStandaloneQuietly(); ShowChats(); LayoutChanged?.Invoke(); };
         App.RecoveredChanged += () => { ShowRecovered(); LayoutChanged?.Invoke(); };
         // Rows fill in after they are added (titles, pickers); the popup grows in the same pass rather than scrolling.
         DirectList.SizeChanged += (_, e) => { if (_direct && e.NewSize.Height > e.PreviousSize.Height + 0.5) LayoutChanged?.Invoke(); };
@@ -273,7 +276,8 @@ public sealed partial class FlyoutView : UserControl
         // A rebuilt list is short for a pass or two while its rows are realised; a shrink that does not
         // last is that, and following it showed as the panel's top flickering.
         if (_measuring) return;
-        if (slack > _groupSlack + 0.5 && !IsMoving && !settle)
+        // A regrouping eases the list down on purpose, frame by frame; held back, its shrink landed all at once.
+        if (slack > _groupSlack + 0.5 && !IsMoving && !settle && _groupStep is null)
         {
             _shrink ??= DispatcherQueue.CreateTimer();
             _shrink.Interval = TimeSpan.FromMilliseconds(100);
@@ -342,9 +346,14 @@ public sealed partial class FlyoutView : UserControl
             // Rows nested in new rows are templated a pass later, so one pass measures them short.
             Body.UpdateLayout();
             Body.UpdateLayout();
+            // Measured under its own cap: the other grouping's three Claudes are not this one's.
+            FitTo(_fitHeight, regrouping: true);
+            Body.UpdateLayout();
             tallest = Math.Max(tallest, NaturalBodyHeight());
             App.Settings.UsageByAccount = !App.Settings.UsageByAccount;
             UpdateGroups(placePill: false);
+            Body.UpdateLayout();
+            FitTo(_fitHeight, regrouping: true);
             _groupingsHeight = tallest + 2 * ShadowMargin;
             Host.MinHeight = HeldHeight;
             Body.UpdateLayout();
@@ -357,15 +366,19 @@ public sealed partial class FlyoutView : UserControl
     }
 
     /// Whether the panel's height is animating.
-    public bool IsMoving => _dayStep is not null || _groupStep is not null;
+    public bool IsMoving => _dayStep is not null || _groupStep is not null || _sourceStep is not null;
 
     /// The visible part of the window changed; it is for the window to cut its region to it.
     public event Action? RegionChanged;
 
     private void Conversations_Click(object sender, RoutedEventArgs e)
     {
+        // Measured while hidden, the cards' dropdowns had no templates and the list came out a line short;
+        // on screen now, it measures true before it opens.
+        if (!_dayOpen && _dayStep is null && RemeasureDayList()) LayoutChanged?.Invoke();
         _dayOpen = !_dayOpen;
         ConversationsChevron.Glyph = _dayOpen ? "" : "";
+        ConversationsWord.Text = _dayOpen ? L10n.Text("Hide") : L10n.Text("Show");
         if (_dayStep is not null) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _dayStep;
         _dayStep = null;
         if (_dayOpen)
@@ -440,6 +453,7 @@ public sealed partial class FlyoutView : UserControl
             _dayOpen = false;
             _dayShown = 0;
             ConversationsChevron.Glyph = "";
+            ConversationsWord.Text = L10n.Text("Show");
             DayPanel.Height = 0;
             DayPanel.Margin = new Thickness(0, -2, 0, 0);
             DayList.Children.Clear();
@@ -458,7 +472,7 @@ public sealed partial class FlyoutView : UserControl
     /// again once it is on screen. Returns whether the reserve changed.
     public bool RemeasureDayList()
     {
-        if (!DayListShown || _dayOpen || _dayStep is not null) return false;
+        if (!DayListShown || _dayStep is not null || _sourceStep is not null) return false;
         DayPanel.Margin = new Thickness(0);
         DayPanel.Height = double.NaN;
         DayPanel.UpdateLayout();
@@ -471,6 +485,62 @@ public sealed partial class FlyoutView : UserControl
         return changed;
     }
 
+    private EventHandler<object>? _sourceStep;
+    private bool _switchingSource;
+
+    /// The Claude view's switch, for the day list's source: a picture of the old rows fades out over the
+    /// new ones fading in while the list's height eases between them, and the panel's edge follows.
+    private async void SwitchSource(UIElement rows, Image ghost, Action show)
+    {
+        // A switch made mid-swap waits for it, as a regrouping does.
+        if (_switchingSource) return;
+        _switchingSource = true;
+        var before = DayPanel.ActualHeight;
+        var picture = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+        var render = picture.RenderAsync(rows).AsTask();
+        if (await Task.WhenAny(render, Task.Delay(150)) != render || render.IsFaulted) picture = null;
+        ghost.Source = picture;
+        ghost.Width = rows.ActualSize.X;
+        ghost.Height = rows.ActualSize.Y;
+        ghost.Opacity = 1;
+
+        var shown = _conversationSource;
+        show();
+        DayPanel.Height = double.NaN;
+        // New dropdowns are templated a pass later, and measured before that they come out wrong.
+        DayPanel.UpdateLayout();
+        DayPanel.UpdateLayout();
+        var after = DayPanel.ActualHeight;
+        DayPanel.Height = after;
+        var need = NaturalBodyHeight() + 2 * ShadowMargin;
+        var grow = need > Host.MinHeight + 0.5;
+        if (grow) Host.MinHeight = need;
+        DayPanel.Height = before;
+        if (grow) LayoutChanged?.Invoke();
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(rows);
+        visual.Opacity = 0;
+
+        var started = DateTime.UtcNow;
+        _sourceStep = (_, _) =>
+        {
+            var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(200));
+            var eased = 1 - Math.Pow(1 - t, 3);
+            visual.Opacity = (float)eased;
+            ghost.Opacity = 1 - eased;
+            DayPanel.Height = before + (after - before) * eased;
+            if (t < 1) return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _sourceStep;
+            _sourceStep = null;
+            ghost.Source = null;
+            _switchingSource = false;
+            // Always measured again at the end, so a height measured wrong at the start cannot stay.
+            RemeasureDayList();
+            LayoutChanged?.Invoke();
+            if (_conversationSource != shown) SwitchSource(rows, ghost, show);
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _sourceStep;
+    }
+
     // The next-conversation rows already sit in the flyout's own section, so only the direct view repeats them.
     private void PopulateConversations(StackPanel list, bool withNext, bool sync = true)
     {
@@ -479,20 +549,49 @@ public sealed partial class FlyoutView : UserControl
         var sharing = UsageSharing.Load();
         var chats = SharedChats.Build(App.SharingResult?.Status, sharing, ChatOnScreen.RecordFor, null, null, ChatOnScreen.ExternalRecord);
         var now = DateTimeOffset.UtcNow;
-        var picker = new ComboBox();
-        AutomationProperties.SetName(picker, L10n.Text("Conversations"));
-        AutomationProperties.SetAutomationId(picker, "conversations.source");
-        picker.Items.Add(L10n.Text("All"));
-        picker.Items.Add(L10n.Text("Desktop"));
-        picker.Items.Add(L10n.Text("CLI"));
+        var sources = new List<string> { L10n.Text("All"), L10n.Text("Desktop"), L10n.Text("CLI") };
         if (SharedChats.Recent(chats, SharedChats.Source.Pi, now).Count > 0 ||
             sharing.Lenders.GetValueOrDefault(UsageSharing.PiKey) is { Count: > 0 })
-            picker.Items.Add(L10n.Text("Pi"));
-        if ((int)_conversationSource >= picker.Items.Count) _conversationSource = SharedChats.Source.All;
-        picker.SelectedIndex = (int)_conversationSource;
+            sources.Add(L10n.Text("Pi"));
+        if ((int)_conversationSource >= sources.Count) _conversationSource = SharedChats.Source.All;
+        var picker = new Grid { ColumnSpacing = 4 };
+        AutomationProperties.SetName(picker, L10n.Text("Conversations"));
+        AutomationProperties.SetAutomationId(picker, "conversations.source");
+        // The direct view and the flyout each hold a list at once; a shared group name would join their choices.
+        var group = "conversations.source." + list.Name;
+        // A background, so a picture of the rows takes their whole box: without one it was cut to the
+        // centred line of an empty list, then stretched across the width.
+        var rows = new StackPanel { Spacing = 4, Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        // Holds a picture of the rows as they were while the new ones fade in over it; takes no room.
+        var ghostHolder = new Canvas { Height = 0, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
+        AutomationProperties.SetAccessibilityView(ghostHolder, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        var ghost = new Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.Fill, Opacity = 0 };
+        ghostHolder.Children.Add(ghost);
+        for (var i = 0; i < sources.Count; i++)
+        {
+            picker.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var source = (SharedChats.Source)i;
+            var choice = new RadioButton
+            {
+                Content = sources[i], GroupName = group, IsChecked = source == _conversationSource,
+                Style = (Style)Resources["SourceChoice"],
+            };
+            AutomationProperties.SetAutomationId(choice, $"conversations.source.{source.ToString().ToLowerInvariant()}");
+            choice.Checked += (_, _) =>
+            {
+                if (_conversationSource == source) return;
+                _conversationSource = source;
+                if (list == DayList) SwitchSource(rows, ghost, ShowSource);
+                else Refresh();
+            };
+            Grid.SetColumn(choice, i);
+            picker.Children.Add(choice);
+        }
         list.Children.Add(picker);
-        var rows = new StackPanel { Spacing = 6 };
-        list.Children.Add(rows);
+        var stage = new Grid();
+        stage.Children.Add(rows);
+        stage.Children.Add(ghostHolder);
+        list.Children.Add(stage);
         void ShowSource()
         {
             rows.Children.Clear();
@@ -503,15 +602,21 @@ public sealed partial class FlyoutView : UserControl
             var recent = SharedChats.Recent(current, _conversationSource, DateTimeOffset.UtcNow);
             foreach (var chat in recent)
                 rows.Children.Add(ChatRow(chat, showClaude: true, emphasised: false));
-            if (recent.Count == 0) rows.Children.Add(new TextBlock { Text = L10n.Text("No conversations in the last day") });
+            if (recent.Count == 0)
+                rows.Children.Add(new TextBlock
+                {
+                    Text = L10n.Text("No conversations in the last day"), Margin = new Thickness(0, 4, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center, Style = (Style)Resources["Under"],
+                });
         }
-        picker.SelectionChanged += (_, _) =>
-        {
-            _conversationSource = (SharedChats.Source)picker.SelectedIndex;
-            ShowSource();
-        };
         // Conversations arrive after launch while the list is on screen; the window must grow with them, not at the next refresh.
-        void Refresh() { ShowSource(); LayoutChanged?.Invoke(); }
+        // The day list's height is fixed at what it held when measured, so new rows need it measured again.
+        void Refresh()
+        {
+            ShowSource();
+            if (list == DayList) RemeasureDayList();
+            LayoutChanged?.Invoke();
+        }
         rows.Loaded += (_, _) => { App.SharingChanged += Refresh; ChatOnScreen.Changed += Refresh; };
         rows.Unloaded += (_, _) => { App.SharingChanged -= Refresh; ChatOnScreen.Changed -= Refresh; };
         ShowSource();
@@ -548,20 +653,20 @@ public sealed partial class FlyoutView : UserControl
             }
             Choice(L10n.Text("Automatic"), null);
             foreach (var key in lenders.Prepend(sender).Distinct()) Choice(NameOf(key), key);
-            if (target.Children.OfType<TextBlock>().All(t => !Equals(t.Tag, "next")))
-                target.Children.Add(new TextBlock
-                {
-                    Text = L10n.Text("Next conversation"), Tag = "next",
-                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    Foreground = Themed.Brush("TextFillColorSecondaryBrush"),
-                });
-            var row = new Grid { ColumnSpacing = 8 };
+            // Inset as a conversation's card is, so the icons stand in one column.
+            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 0, 0, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var asked = L10n.Format("Next conversation in {0}", NameOf(sender));
-            row.Children.Add(new TextBlock { Text = NameOf(sender), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            var shown = L10n.Format("Next in {0}", NameOf(sender));
+            row.Children.Add(SenderIcon(sender));
+            var words = new TextBlock { Text = shown, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            ToolTipService.SetToolTip(words, asked);
+            Grid.SetColumn(words, 1);
+            row.Children.Add(words);
             var button = QuietDropDown(waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account), menu);
-            Grid.SetColumn(button, 1);
+            Grid.SetColumn(button, 2);
             row.Children.Add(button);
             AutomationProperties.SetName(button, asked);
             AutomationProperties.SetItemStatus(button, waiting == null ? L10n.Text("Automatic") : NameOf(waiting.Account));
@@ -617,25 +722,44 @@ public sealed partial class FlyoutView : UserControl
     private UIElement ChatRow(SharedChats.Chat chat, bool showClaude, bool emphasised)
     {
         var title = string.IsNullOrWhiteSpace(chat.Title) ? L10n.Text("Untitled conversation") : chat.Title!;
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock
+        // The title has the card's whole width to itself; what it is in and who answers share the line under it.
+        var card = new Grid
         {
-            Text = title, TextWrapping = TextWrapping.Wrap,
+            ColumnSpacing = 10, Padding = new Thickness(10, 6, 6, 4), CornerRadius = new CornerRadius(6),
+            Background = Themed.Brush("SubtleFillColorSecondaryBrush"),
+        };
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var icon = SenderIcon(chat.Claude);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        card.Children.Add(icon);
+
+        var heading = new TextBlock
+        {
+            Text = title, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 10, 0),
             FontWeight = emphasised ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+        };
+        ToolTipService.SetToolTip(heading, title);
+        Grid.SetColumn(heading, 1);
+        card.Children.Add(heading);
+
+        var line = new Grid { ColumnSpacing = 4 };
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var ago = UsageStatus.Ago(chat.LastAt, DateTimeOffset.UtcNow);
+        var detail = chat.PassedOver && chat.Assigned is string a ? L10n.Format("{0} had no room", NameOf(a))
+            : showClaude ? $"{NameOf(chat.Claude)} · {ago}" : ago;
+        line.Children.Add(new TextBlock
+        {
+            Text = detail, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Themed.Brush(chat.PassedOver ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush"),
         });
-        string? detail = chat.PassedOver && chat.Assigned is string a ? L10n.Format("{0} had no room", NameOf(a))
-            : showClaude ? L10n.Format("in {0}", NameOf(chat.Claude)) : null;
-        if (detail is not null)
-            text.Children.Add(new TextBlock
-            {
-                Text = detail, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = Themed.Brush(chat.PassedOver ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush"),
-            });
-        grid.Children.Add(text);
+        Grid.SetRow(line, 1);
+        Grid.SetColumn(line, 1);
+        card.Children.Add(line);
 
         var answering = SharedChats.AnsweringKey(chat);
         var label = answering is null ? L10n.Text("Automatic") : chat.Assigned is null ? L10n.Format("Auto · {0}", NameOf(answering)) : NameOf(answering);
@@ -653,9 +777,23 @@ public sealed partial class FlyoutView : UserControl
         AutomationProperties.SetName(button, L10n.Format("Account answering “{0}”", title));
         AutomationProperties.SetAutomationId(button, $"flyout.conversation.{chat.Id}.account");
         ToolTipService.SetToolTip(button, L10n.Text("Which account answers this conversation"));
+        button.Padding = new Thickness(8, 2, 8, 2);
         Grid.SetColumn(button, 1);
-        grid.Children.Add(button);
-        return grid;
+        line.Children.Add(button);
+        return card;
+    }
+
+    /// The Claude a conversation is in, by the icon it wears in the list above; the command line and
+    /// outside senders have no Claude icon of their own.
+    private static FrameworkElement SenderIcon(string key)
+    {
+        FrameworkElement icon = key == UsageSharing.CliKey ? new FontIcon { Glyph = "", FontSize = 14 }
+            : key == UsageSharing.PiKey || UsageSharing.IsExternal(key) ? new FontIcon { Glyph = "", FontSize = 14 }
+            : new Image { Source = MainPage.PresetIcon(MainPage.PresetOf(key, PoolAccounts.Load())) };
+        icon.Width = icon.Height = 17;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        return icon;
     }
 
     private void Assign(string session, string? to)
@@ -799,8 +937,9 @@ public sealed partial class FlyoutView : UserControl
         try
         {
             var rows = Rows.ToList();
-            await Task.WhenAll(rows.Select(row => LoadUsage(row, interactive: true)));
+            await Task.WhenAll(rows.Select(row => LoadUsage(row, interactive: true)).Append(App.Sharing.RefreshAccountsAsync()));
             await MarkRunning(rows);
+            App.Instance.SyncSharingSoon();
         }
         finally
         {
@@ -826,10 +965,16 @@ public sealed partial class FlyoutView : UserControl
     private void Quit_Click(object sender, RoutedEventArgs e) => QuitRequested?.Invoke();
 
     private const int RowsBeforeScrolling = 3;
+    private double _fitHeight = double.PositiveInfinity;
 
     /// Shows up to three Claudes in full before the list scrolls, and never runs the flyout off the screen.
-    public void FitTo(double height)
+    public void FitTo(double height) => FitTo(height, regrouping: false);
+
+    private void FitTo(double height, bool regrouping)
     {
+        _fitHeight = height;
+        // A regrouping eases the list's height itself and refits when it ends; capped now, it snapped short.
+        if (_regrouping && !regrouping) return;
         if (DirectScroller.Visibility == Visibility.Visible)
         {
             DirectScroller.MaxHeight = Math.Max(1, height - 2);

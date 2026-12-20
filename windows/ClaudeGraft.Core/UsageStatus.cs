@@ -9,7 +9,7 @@ public static class UsageStatus
 {
     public sealed record Line(string Text, bool IsWarning);
 
-    public static Line? Describe(UsageEntry? entry, bool fetching, DateTimeOffset now)
+    public static Line? Describe(UsageEntry? entry, bool fetching, DateTimeOffset now, bool addedAccount = false)
     {
         if (fetching) return new Line(L10n.Text("Refreshing usage…"), false);
         if (entry is null) return null;
@@ -22,8 +22,12 @@ public static class UsageStatus
             var why = refusal.Kind switch
             {
                 RefusalKind.RateLimited => L10n.Text("Anthropic is limiting usage checks right now."),
-                RefusalKind.LoginRefused => L10n.Text("This profile's login was refused. Open it once so Claude can renew it."),
-                RefusalKind.NoLogin => L10n.Text("This profile's login could not be read, so usage cannot be checked."),
+                RefusalKind.LoginRefused => addedAccount
+                    ? L10n.Text("This account's login was refused. Sign in to it again under Accounts.")
+                    : L10n.Text("This profile's login was refused. Open it once so Claude can renew it."),
+                RefusalKind.NoLogin => addedAccount
+                    ? L10n.Text("This account's login has expired or could not be read. Sign in to it again under Accounts.")
+                    : L10n.Text("This profile's login could not be read, so usage cannot be checked."),
                 RefusalKind.Unreachable => L10n.Text("Could not reach Anthropic to check usage."),
                 _ => refusal.Status is int status
                     ? L10n.Format("Usage could not be refreshed (Anthropic answered {0}).", status)

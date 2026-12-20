@@ -68,15 +68,15 @@ public class TrayLifetimeTests
         Assert.Equal((nint)3, SendMessage(child.Handle, ProbeMessage, 0, 0));
     }
 
-    [Fact(DisplayName = "Quit detaches the flyout material and waits for its last move before exiting XAML")]
+    [Fact(DisplayName = "Quit stops the flyout motion and detaches its material before exiting XAML")]
     public void ReleaseBeforeExit()
     {
         var app = AppSource("App.xaml.cs");
         var shutdown = app[app.IndexOf("private async Task ShutDown()", StringComparison.Ordinal)..];
         InOrder(shutdown, "_quitting = true;", "_strip?.Dispose();", "await _flyout.PrepareForExitAsync();", "_window?.CloseForExit();", "_flyout?.Close();", "Exit();");
         var flyout = AppSource("FlyoutWindow.cs");
-        var teardown = flyout[flyout.IndexOf("internal async Task PrepareForExitAsync()", StringComparison.Ordinal)..];
-        InOrder(teardown, "Interlocked.Increment(ref _slideId);", "await _slide;", "_view.ReleaseMaterial();");
+        var teardown = flyout[flyout.IndexOf("internal Task PrepareForExitAsync()", StringComparison.Ordinal)..];
+        InOrder(teardown, "_motionId++;", "EndFlight();", "AppWindow.Hide();", "_view.ReleaseMaterial();");
         var view = AppSource("FlyoutView.xaml.cs");
         InOrder(view[view.IndexOf("public void ReleaseMaterial()", StringComparison.Ordinal)..], "MaterialSurface.SystemBackdrop = null;");
     }

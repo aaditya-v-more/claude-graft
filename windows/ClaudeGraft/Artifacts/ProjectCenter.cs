@@ -59,6 +59,9 @@ public sealed class ProjectCenter
             ProjectStates.Remove(change.Account);
             _projectLoads.Remove(change.Account);
             _codeLists.Remove(change.Account);
+            _recents.Remove(change.Account);
+            RecentStates.Remove(change.Account);
+            _recentLoads.Remove(change.Account);
             _filters = ClaudeAPI.RefreshProjectAccount(_lists, _filters, change.Account, change.Previous);
         }
         var ids = Accounts.Accounts.Select(a => a.Id).ToHashSet();
@@ -71,6 +74,10 @@ public sealed class ProjectCenter
             foreach (var gone in _projectLoads.Keys.Where(k => !ids.Contains(k)).ToList()) _projectLoads.Remove(gone);
             foreach (var gone in SearchStates.Keys.Where(k => !ids.Contains(k)).ToList()) SearchStates.Remove(gone);
             foreach (var gone in _codeLists.Keys.Where(k => !ids.Contains(k)).ToList()) _codeLists.Remove(gone);
+            foreach (var gone in _recents.Keys.Where(k => !ids.Contains(k)).ToList()) _recents.Remove(gone);
+            foreach (var gone in RecentStates.Keys.Where(k => !ids.Contains(k)).ToList()) RecentStates.Remove(gone);
+            foreach (var gone in _recentLoads.Keys.Where(k => !ids.Contains(k)).ToList()) _recentLoads.Remove(gone);
+            MergeRecents();
             Results = Results.Where(h => ids.Contains(h.Account)).ToList();
             if (Filters.Account is { } chosen && !ids.Contains(chosen)) Filters = Filters with { Account = null };
             if (signIn is null) Merge();
@@ -80,7 +87,9 @@ public sealed class ProjectCenter
         if (signIn is { } refreshed)
         {
             Merge();
+            MergeRecents();
             if (_asked) _ = Load(refreshed.Account);
+            if (_recentsAsked) _ = LoadRecents(refreshed.Account);
             // A search on screen is run again so it covers the new account too.
             if (Searched is { } query) Search(query);
         }
@@ -168,13 +177,91 @@ public sealed class ProjectCenter
     private (DateTimeOffset Read, List<LocalCodeSession> Sessions)? _localRead;
     private Task<(DateTimeOffset Read, List<LocalCodeSession> Sessions)>? _localReading;
 
+    /// What is on the page: the search's results, or the recents while none is searched.
     public List<SearchHit> Shown()
     {
         var now = DateTimeOffset.UtcNow;
-        return Results.Where(h => Filters.Admits(h, now)).ToList();
+        return (Searched is null ? Recents : Results).Where(h => Filters.Admits(h, now)).ToList();
     }
 
-    public List<string> SearchTrouble() => Trouble(SearchStates);
+    // Recents. Each account's latest chats and Code sessions, asked once when
+    // the page first opens and again only on Refresh.
+
+    public List<SearchHit> Recents { get; private set; } = [];
+    public Dictionary<Guid, State> RecentStates { get; } = new();
+    public bool LoadingRecents => RecentStates.Values.Contains(State.Loading);
+
+    private readonly Dictionary<Guid, List<SearchHit>> _recents = new();
+    private readonly Dictionary<Guid, int> _recentLoads = new();
+    private int _nextRecentLoad;
+    private bool _recentsAsked;
+
+    public void EnsureRecents()
+    {
+        if (!_recentsAsked) RefreshRecents();
+    }
+
+    public void RefreshRecents()
+    {
+        _recentsAsked = true;
+        foreach (var account in Accounts.Accounts.ToList())
+        {
+            _codeLists.Remove(account.Id);
+            if (!ProjectStates.ContainsKey(account.Id)) { _asked = true; _ = Load(account.Id); }
+            _ = LoadRecents(account.Id);
+        }
+    }
+
+    private async Task LoadRecents(Guid id)
+    {
+        if (Accounts.Account(id) is null || RecentStates.GetValueOrDefault(id) == State.Loading) return;
+        var generation = ++_nextRecentLoad;
+        _recentLoads[id] = generation;
+        RecentStates[id] = State.Loading;
+        Changed?.Invoke();
+        try
+        {
+            var org = await Accounts.OrganizationOf(id);
+            var session = Accounts.Session(id);
+            var (status, body) = await session.Send("GET", SearchAPI.RecentChatsPath(org, starred: false));
+            if (status != 200 || SearchAPI.RecentChats(body, id) is not { } chats)
+                throw new ClaudeWebSession.WebFailure(ClaudeWebSession.Failure.Unreadable);
+            // Starred chats may be older than the latest thirty; a list that will not answer leaves the rest shown.
+            var (starredStatus, starredBody) = await session.Send("GET", SearchAPI.RecentChatsPath(org, starred: true));
+            if (starredStatus == 200 && SearchAPI.RecentChats(starredBody, id) is { } starred)
+                chats = [.. chats, .. starred.Where(s => chats.All(c => c.Id != s.Id))];
+            var code = await CodeSessions(id, org, session, _searchGeneration);
+            var local = await LocalSessions(code.Read);
+            var sessions = SearchAPI.CodeHits(null, id, Accounts.Account(id)?.AccountUuid, org, code.Sessions, code.Complete, code.Read, local);
+            if (_recentLoads.GetValueOrDefault(id) != generation) return;
+            _recents[id] = [.. SearchAPI.RecentOf(chats), .. SearchAPI.RecentOf(sessions)];
+            RecentStates[id] = State.Ready;
+            Accounts.NoteSignIn(id, accepted: true);
+        }
+        catch (ClaudeWebSession.WebFailure e) when (e.Reason == ClaudeWebSession.Failure.SignedOut)
+        {
+            if (_recentLoads.GetValueOrDefault(id) != generation) return;
+            _recents.Remove(id);
+            RecentStates[id] = State.SignedOut;
+            Accounts.NoteSignIn(id, accepted: false);
+        }
+        catch (Exception e) when (e is ClaudeWebSession.WebFailure or System.Text.Json.JsonException)
+        {
+            if (_recentLoads.GetValueOrDefault(id) != generation) return;
+            RecentStates[id] = State.Failed;
+            Diagnostics.Note("recents failed", new Dictionary<string, object?> { ["reason"] = e.Message });
+        }
+        finally
+        {
+            MergeRecents();
+            Changed?.Invoke();
+        }
+    }
+
+    private void MergeRecents() =>
+        Recents = SearchAPI.RecentMerged(Accounts.Accounts.Where(a => _recents.ContainsKey(a.Id)).Select(a => _recents[a.Id]));
+
+    public List<string> SearchTrouble() => Trouble(Searched is null ? RecentStates : SearchStates);
 
     public string? ProjectName(string? id, Guid account) =>
         id is null ? null : Projects.FirstOrDefault(p => p.Id == id && p.Account == account)?.Name;

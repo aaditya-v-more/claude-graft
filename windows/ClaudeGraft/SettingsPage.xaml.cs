@@ -22,19 +22,79 @@ public sealed partial class SettingsPage : Page
         NavigationCacheMode = NavigationCacheMode.Required;
         AboutCard.Header = $"Claude Graft {Updater.Shown}";
         AboutCard.GlyphTapped += CountTowardDebug;
+        foreach (var (card, panel) in Categories) card.Click += () => ShowCategory(card, panel);
+        TaskbarStripCard.RegisterPropertyChangedCallback(SettingsCard.IsExpandedProperty,
+            (_, _) => ExpanderReveal.Set(TaskbarOptions, TaskbarStripCard.IsExpanded, TaskbarPanel, TaskbarStripGroup));
         Loaded += (_, _) => App.UpdateProgressChanged += ReflectDownload;
         Unloaded += (_, _) => App.UpdateProgressChanged -= ReflectDownload;
     }
 
-    public static Visibility SectionVisibility(object? selected, ComboBoxItem item) =>
-        selected is not null && ReferenceEquals(selected, item) ? Visibility.Visible : Visibility.Collapsed;
+    private UIElement? _shown;
 
-    private void Section_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        SectionScroll?.ChangeView(null, 0, null, disableAnimation: true);
+    private Dictionary<SettingsCard, StackPanel> Categories => _categories ??= new()
+    {
+        [AppearanceCategory] = AppearancePanel, [StartupCategory] = StartupPanel, [TaskbarCategory] = TaskbarPanel,
+        [UpdatesCategory] = UpdatesPanel, [AboutCategory] = AboutPanel,
+    };
+    private Dictionary<SettingsCard, StackPanel>? _categories;
+
+    /// Raised with the category now open, or null at the hub.
+    public event Action<string?>? PlaceChanged;
+
+    private void ShowCategory(SettingsCard card, StackPanel panel)
+    {
+        HubTitle.Visibility = Visibility.Collapsed;
+        Breadcrumb.Visibility = Visibility.Visible;
+        BreadcrumbCurrent.Text = card.Header;
+        Show(panel, animate: true, forward: true);
+        PlaceChanged?.Invoke(card.Name);
+    }
+
+    /// The hub, or the category a place in the window's history names.
+    public void ShowPlace(string? category)
+    {
+        var (card, panel) = Categories.FirstOrDefault(c => c.Key.Name == category);
+        if (card is null) ShowHub();
+        else ShowCategory(card, panel);
+    }
+
+    /// The hub or one category's page, slid in from the side it was reached from.
+    private void Show(UIElement layer, bool animate, bool forward)
+    {
+        foreach (var other in Layers.Children) other.Visibility = Visibility.Collapsed;
+        layer.Visibility = Visibility.Visible;
+        _shown = layer;
+        SectionScroll.ChangeView(null, 0, null, disableAnimation: true);
+        if (!animate) return;
+        layer.OpacityTransition = null;
+        layer.TranslationTransition = null;
+        layer.Opacity = 0;
+        layer.Translation = new System.Numerics.Vector3(forward ? 48 : -48, 0, 0);
+        layer.OpacityTransition = new ScalarTransition();
+        layer.TranslationTransition = new Vector3Transition();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            layer.Opacity = 1;
+            layer.Translation = default;
+        });
+    }
+
+    /// Settings in the sidebar, the breadcrumb and a fresh visit all land here.
+    public void ShowHub(bool animate = true)
+    {
+        var wasHub = ReferenceEquals(_shown, HubPanel);
+        HubTitle.Visibility = Visibility.Visible;
+        Breadcrumb.Visibility = Visibility.Collapsed;
+        Show(HubPanel, animate && !wasHub, forward: false);
+        PlaceChanged?.Invoke(null);
+    }
+
+    private void Breadcrumb_Click(object sender, RoutedEventArgs e) => ShowHub();
 
     // Read again on every visit: the tray, the main card and Windows itself change some of these.
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
+        ShowHub(animate: false);
         _loading = true;
         var current = App.Settings;
         // The combo order matches the enum order, so the choice round-trips through the index.
@@ -48,8 +108,8 @@ public sealed partial class SettingsPage : Page
         TaskbarStripSwitch.IsOn = current.TaskbarStrip;
         ConversationsSwitch.IsOn = current.ShowConversations;
         FlyoutLayoutBox.SelectedIndex = (int)current.FlyoutLayout;
-        FrontIconSwitch.IsOn = current.FrontIcon;
-        FrontNameSwitch.IsOn = current.FrontName;
+        FrontIconSwitch.IsChecked = current.FrontIcon;
+        FrontNameSwitch.IsChecked = current.FrontName;
         BadgesSwitch.IsOn = current.TaskbarBadges;
         ChimeSwitch.IsOn = current.Chime;
         // Only an install Graft can update by hand can safely stop updating itself.
@@ -75,8 +135,8 @@ public sealed partial class SettingsPage : Page
             TaskbarStrip = TaskbarStripSwitch.IsOn,
             ShowConversations = ConversationsSwitch.IsOn,
             FlyoutLayout = (FlyoutLayout)Math.Max(0, FlyoutLayoutBox.SelectedIndex),
-            FrontIcon = FrontIconSwitch.IsOn,
-            FrontName = FrontNameSwitch.IsOn,
+            FrontIcon = FrontIconSwitch.IsChecked == true,
+            FrontName = FrontNameSwitch.IsChecked == true,
             TaskbarBadges = BadgesSwitch.IsOn,
             Chime = ChimeSwitch.IsOn,
             // Set elsewhere, but a save must not drop them.
