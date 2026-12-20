@@ -195,7 +195,7 @@ public sealed class WindowsSafetyTests : IDisposable
     }
 
     [Theory(DisplayName = "a record that will not read does not withdraw its session on repeated sweeps")]
-    [InlineData("{broken")][InlineData("{}")][InlineData("{\"cliSessionId\":42}")]
+    [InlineData("{broken")][InlineData("{}")][InlineData("{\"cliSessionId\":42}")][InlineData("{\"cliSessionId\":\" \"}")]
     public void UnreadableRecordDoesNotWithdraw(string content)
     {
         var profile = GraftPaths.Profile("Work");
@@ -209,6 +209,84 @@ public sealed class WindowsSafetyTests : IDisposable
         var state = SessionRecordState.Load(stateFile);
         Assert.Empty(state.Withdrawn);
         Assert.Contains("remembered", state.Records.Keys);
+    }
+
+    private static void Transcript(string session, string title)
+    {
+        var project = Directory.CreateDirectory(Path.Combine(GraftPaths.ClaudeProjects, "project"));
+        File.WriteAllText(Path.Combine(project.FullName, session + ".jsonl"), $$"""
+            {"type":"bridge-session","sessionId":"{{session}}","bridgeSessionId":"cse_01","ownerAccountUuid":"account","ownerOrganizationUuid":"org"}
+            {"type":"user","promptId":"p1","cwd":"C:\\w","message":{"role":"user"},"timestamp":"2026-08-29T17:00:00.000Z"}
+            {"type":"assistant","cwd":"C:\\w","message":{"model":"claude-opus-5"},"timestamp":"2026-08-29T17:00:10.000Z"}
+            {"type":"custom-title","customTitle":"{{title}}"}
+            """);
+    }
+
+    [Theory(DisplayName = "a store seen twice still refreshes a readable chat beside a torn one without inferring deletions")]
+    [InlineData(true)][InlineData(false)]
+    public void PartialStoreWithAlias(bool linkedParent)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Graft.ResetCachesForTests();
+        var profile = Profile("Claude", "account", "org");
+        var org = Path.Combine(profile, "claude-code-sessions", "account", "org");
+        Transcript("visible", "Before");
+        Assert.Single(Graft.FileMissingSessionRecords([profile], () => false));
+        var alias = Profile("Alias", "account", "org");
+        var link = Path.Combine(alias, "claude-code-sessions", "account", "org");
+        if (linkedParent) link = Path.GetDirectoryName(link)!;
+        Directory.Delete(link, recursive: true);
+        Junction.Create(link, linkedParent ? Path.GetDirectoryName(org)! : org);
+        var torn = Path.Combine(org, "local_original.json");
+        const string repaired = """{"cliSessionId":"hidden"}""";
+        File.WriteAllText(torn, new string('{', repaired.Length));
+        var stamp = File.GetLastWriteTimeUtc(torn);
+        Transcript("visible", "A longer updated title");
+        Transcript("hidden", "Do not refile");
+        var contents = Graft.SessionStoreContents();
+        Assert.Equal(WindowsPaths.Resolve(org), contents.Records["visible"]);
+        Assert.Empty(contents.Stores);
+        Assert.Empty(Graft.FileMissingSessionRecords([profile], () => false));
+        Assert.Contains("A longer updated title", File.ReadAllText(Path.Combine(org, "local_visible.json")));
+        Assert.False(File.Exists(Path.Combine(org, "local_hidden.json")));
+
+        var file = Path.Combine(GraftPaths.OwnData, "session-records.json");
+        var state = SessionRecordState.Load(file);
+        state.Records["hidden"] = WindowsPaths.Resolve(org);
+        state.Save(file);
+        for (var pass = 0; pass < 2; pass++)
+            Assert.Empty(Graft.FileMissingSessionRecords([profile], () => false));
+        state = SessionRecordState.Load(file);
+        Assert.Contains("hidden", state.Records.Keys);
+        Assert.Empty(state.Vanished);
+        Assert.Empty(state.Withdrawn);
+        File.WriteAllText(torn, repaired);
+        File.SetLastWriteTimeUtc(torn, stamp);
+        contents = Graft.SessionStoreContents();
+        Assert.Single(contents.Stores);
+        Assert.Contains("hidden", contents.Records.Keys);
+    }
+
+    [Fact(DisplayName = "a linked account does not let filing or refreshing write into a different profile")]
+    public void RedirectedFiling()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Graft.ResetCachesForTests();
+        var profile = Profile("Claude", "account", "org");
+        var other = Profile("Other", "account", "org");
+        Transcript("existing", "Before");
+        var facts = Assert.Single(Graft.FileMissingSessionRecords([profile], () => false));
+        var account = Path.Combine(profile, "claude-code-sessions", "account");
+        var target = Path.Combine(other, "claude-code-sessions", "account");
+        var record = Path.Combine(target, "org", "local_existing.json");
+        File.WriteAllText(record, "private");
+        Directory.Delete(account, recursive: true);
+        Junction.Create(account, target);
+        Assert.False(Graft.MayFileRecords(Path.Combine(account, "org"), new HashSet<string> { WindowsPaths.Resolve(Path.Combine(target, "org")) }));
+        Assert.False(Graft.RewriteSessionRecord(facts, profile));
+        Assert.False(Graft.WriteSessionRecord(facts with { CliSessionId = "new" }, profile));
+        Assert.Equal("private", File.ReadAllText(record));
+        Assert.False(File.Exists(Path.Combine(target, "org", "local_new.json")));
     }
 
     [Fact(DisplayName = "not knowing which Claudes are running counts as one running")]
@@ -330,6 +408,47 @@ public sealed class WindowsSafetyTests : IDisposable
         Assert.False(Directory.Exists(work.ProfileDir));
     }
 
+    [Theory(DisplayName = "a locked mirror file keeps both the shortcut and the profile until removal can be retried")]
+    [InlineData(false)][InlineData(true)]
+    public void LockedMirrorRemoval(bool deletingProfile)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        ClaudeProcesses.Enumerate = () => [];
+        var store = new ShortcutStore();
+        var source = Shortcut.New("Source", source: ShortcutSource.Own);
+        var borrower = Shortcut.New("Borrower", source: ShortcutSource.Of(source.Id));
+        store.Add(source);
+        store.Add(borrower);
+        var theirs = Path.Combine(source.ProfileDir, "claude-code-sessions", "account", "org");
+        var mine = Path.Combine(borrower.ProfileDir, "claude-code-sessions", "account", "org");
+        Directory.CreateDirectory(theirs);
+        Directory.CreateDirectory(mine);
+        var chat = Path.Combine(theirs, "local_first.json");
+        File.WriteAllText(chat, "{}");
+        Graft.MirrorChatFolders(mine, theirs);
+        Assert.Single(Graft.LoadMirrorState().Pairs);
+        var list = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        var mirrors = Path.Combine(GraftPaths.OwnData, "mirrored-chats.json");
+        var listBefore = File.ReadAllBytes(list);
+        var mirrorsBefore = File.ReadAllBytes(mirrors);
+        using (File.Open(mirrors, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.True(Record.Exception(() => store.Delete(source.Id, deletingProfile)) is IOException or UnauthorizedAccessException);
+        Assert.Equal(listBefore, File.ReadAllBytes(list));
+        Assert.Equal(mirrorsBefore, File.ReadAllBytes(mirrors));
+        Assert.Equal("{}", File.ReadAllText(chat));
+        Assert.NotNull(store.Get(source.Id));
+        Assert.Equal(source.Id, store.Get(borrower.Id)!.Source.ShortcutId);
+        Assert.Empty(Directory.GetFiles(GraftPaths.OwnData, "*.bak"));
+
+        Assert.Null(store.Delete(source.Id, deletingProfile));
+        Assert.Empty(Graft.LoadMirrorState().Pairs);
+        Assert.Equal(SourceKind.Own, new ShortcutStore().Get(borrower.Id)!.Source.Kind);
+        Assert.Equal(!deletingProfile, File.Exists(chat));
+        File.WriteAllText(Path.Combine(mine, "local_new.json"), "{}");
+        Graft.MirrorKnownPairs();
+        Assert.False(File.Exists(Path.Combine(theirs, "local_new.json")));
+    }
+
     [Fact(DisplayName = "a failed link write leaves only the previous installation eligible for repair")]
     public void RetryMovedLink()
     {
@@ -348,6 +467,7 @@ public sealed class WindowsSafetyTests : IDisposable
         store = new ShortcutStore();
         var retry = store.Get(work.Id)!;
         var previous = store.LastInstallation(retry);
+        Assert.True(retry.InstallationPending);
         Assert.Equal(edited.Folder, retry.Folder);
         Assert.True(retry.OwnsNamedLink(work.LinkArguments(), previous));
         Assert.False(retry.OwnsNamedLink("Other", previous));
@@ -362,6 +482,7 @@ public sealed class WindowsSafetyTests : IDisposable
         store.Delete(other.Id);
         store.RecordInstallation(retry);
         store.Load();
+        Assert.False(store.Get(work.Id)!.InstallationPending);
         Assert.False(retry.OwnsNamedLink(work.LinkArguments(), store.LastInstallation(store.Get(work.Id))));
     }
 

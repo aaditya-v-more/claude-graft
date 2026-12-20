@@ -185,11 +185,6 @@ public static partial class SidebarSync
 
     private static HashSet<string> SessionIds(string directory)
     {
-        var profile = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(directory)!)!)!;
-        // A linked store belongs to the source, not this profile.
-        if (Junction.IsLink(directory)
-            || !Junction.ResolvesInside(directory, Path.Combine(profile, "claude-code-sessions")))
-            throw new Failure("linked-chat-store");
         return Directory.EnumerateFiles(directory).Select(Path.GetFileName)
             .Where(n => n!.StartsWith("local_") && n.EndsWith(".json"))
             .Select(n => n![..^".json".Length]).ToHashSet()!;
@@ -201,6 +196,7 @@ public static partial class SidebarSync
         foreach (var key in Graft.LoadMirrorState().Pairs.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
             if (Graft.PairFolders(key) is not (string one, string other)) continue;
+            if (!Graft.Unredirected(one) || !Graft.Unredirected(other)) continue;
 
             static string? Profile(string store)
             {
@@ -309,11 +305,14 @@ public static partial class SidebarSync
             var affected = profiles.Where(shared.ContainsKey).ToList();
             foreach (var pair in pairs)
                 foreach (var folder in new[] { pair.BorrowerStore, pair.SourceStore })
+                {
+                    if (!Graft.Unredirected(folder)) throw new Failure("linked-chat-store");
                     foreach (var id in pair.Shared)
                     {
                         var file = Path.Combine(folder, id + ".json");
                         if (Fs.IsReparsePoint(file) || ReadRecord(file) is null) throw new Failure("unreadable-session");
                     }
+                }
 
             var changed = affected.Any(p => !original[p].SameChoices(wanted[p]));
             if (changed)
@@ -356,6 +355,7 @@ public static partial class SidebarSync
 
     private static void UpdateRecordFlags(string folder, HashSet<string> shared, HashSet<string> pins)
     {
+        if (!Graft.Unredirected(folder)) throw new Failure("linked-chat-store");
         foreach (var id in shared.OrderBy(x => x, StringComparer.Ordinal))
         {
             var file = Path.Combine(folder, id + ".json");

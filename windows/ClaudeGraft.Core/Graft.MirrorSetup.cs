@@ -15,7 +15,7 @@ public static partial class Graft
     {
         // A profile pointed at itself would stash every one of its own files
         // away and replace them with links to nothing.
-        if (Fs.SamePath(source, profile)) return;
+        if (Fs.SamePath(source, profile) || !Unredirected(source) || !Unredirected(profile)) return;
         Directory.CreateDirectory(profile);
 
         foreach (var item in SharedItems)
@@ -50,12 +50,12 @@ public static partial class Graft
     }
 
     private static string? StashedCounterpart(string folder, string store) =>
-        StashLocations(folder, store).FirstOrDefault(Fs.IsDirectory);
+        StashLocations(folder, store).FirstOrDefault(path => Fs.IsDirectory(path) && Unredirected(path));
 
     private static bool RememberOwnChats(string folder)
     {
         var stash = StashPath(folder);
-        if (Junction.IsLink(stash) || !Junction.ResolvesInside(stash, ProfileOfChatFolder(folder))) return false;
+        if (!Unredirected(stash)) return false;
         try
         {
             var owned = MirroredNames(stash);
@@ -84,7 +84,7 @@ public static partial class Graft
     /// resolves inside the profile at all.
     private static int DropBorrowedCopies(string folder, string source, string store)
     {
-        if (!Junction.ResolvesInside(folder, Path.GetDirectoryName(store)!)) return 0;
+        if (!CanReturnCopies(folder, source)) return 0;
         var own = StashedCounterpart(folder, store);
         if (own is null) return 0;
 
@@ -94,9 +94,7 @@ public static partial class Graft
             if (Fs.Exists(Path.Combine(own, name))) continue;
             try
             {
-                var mine = File.ReadAllBytes(Path.Combine(folder, name));
-                var theirs = File.ReadAllBytes(Path.Combine(source, name));
-                if (!MirrorData(mine).AsSpan().SequenceEqual(MirrorData(theirs))) continue;
+                if (!SameCopy(folder, source, name)) continue;
                 File.Delete(Path.Combine(folder, name));
                 dropped++;
             }
@@ -123,7 +121,7 @@ public static partial class Graft
         foreach (var name in SafeEntries(own).Where(IsMirrored))
         {
             var to = Path.Combine(folder, name);
-            if (Fs.Exists(to)) continue;
+            if (Fs.Exists(to) || Fs.IsReparsePoint(Path.Combine(own, name))) continue;
             try { File.Copy(Path.Combine(own, name), to); seeded++; }
             catch { }
         }
@@ -151,7 +149,7 @@ public static partial class Graft
         {
             var src = Path.Combine(source, store);
             var dst = Path.Combine(profile, store);
-            if (!Fs.IsDirectory(src)) continue;
+            if (!Fs.IsDirectory(src) || !Unredirected(src)) continue;
 
             if (ownAccount is not null && ownAccount != sourceAccount)
                 MirrorAcrossAccounts(src, sourceAccount, dst, ownAccount);
@@ -162,7 +160,7 @@ public static partial class Graft
             // after both branches, since a same-account graft stashes the whole
             // store and would take a link made first away with it.
             var skills = Path.Combine(src, "skills-plugin");
-            if (Fs.IsDirectory(skills)) Relink(skills, Path.Combine(dst, "skills-plugin"));
+            if (Fs.IsDirectory(skills) && Unredirected(dst)) Relink(skills, Path.Combine(dst, "skills-plugin"));
         }
     }
 
@@ -183,6 +181,7 @@ public static partial class Graft
             return;
         }
         var theirAccount = Path.Combine(src, sourceAccountDir);
+        if (!Unredirected(theirAccount)) return;
         var orgs = SafeEntries(theirAccount)
             .Where(n => !n.StartsWith('.') && !n.EndsWith(StashSuffix))
             .Where(n => Fs.IsDirectory(Path.Combine(theirAccount, n)))
@@ -198,12 +197,14 @@ public static partial class Graft
         }
 
         var ownAccountDir = CounterpartDirectory(dst, account) ?? account;
+        if (!Junction.IsLink(dst) && !Unredirected(Path.Combine(dst, ownAccountDir))) return;
         var mine = orgs.Select(org =>
         {
             var ownAccountPath = Path.Combine(dst, ownAccountDir);
             return Path.Combine(ownAccountPath, CounterpartDirectory(ownAccountPath, org) ?? org);
         }).ToList();
         var theirs = orgs.Select(org => Path.Combine(theirAccount, org)).ToList();
+        if (theirs.Any(folder => !Unredirected(folder))) return;
         if (!PreparePairs(dst, mine.Zip(theirs, PairKey), out var paired)) return;
 
         for (var i = 0; i < mine.Count; i++)
@@ -246,7 +247,10 @@ public static partial class Graft
             });
             return;
         }
+        var theirs = Path.Combine(src, sourceAccountDir, sourceOrg);
+        if (!Unredirected(theirs)) return;
         var ownAccountDir = CounterpartDirectory(dst, ownAccount) ?? ownAccount;
+        if (!Junction.IsLink(dst) && !Unredirected(Path.Combine(dst, ownAccountDir))) return;
         // The source is asked about its own spelling of this profile's account: a
         // profile with no organization folder of its own yet may still have one
         // sitting in the store it is borrowing from.
@@ -258,7 +262,6 @@ public static partial class Graft
         // A store-wide link, from when these two were on one account.
         if (Junction.IsLink(dst)) OpenForMirror(dst, firstPass: false);
         var mine = Path.Combine(dst, ownAccountDir, ownOrg);
-        var theirs = Path.Combine(src, sourceAccountDir, sourceOrg);
         Directory.CreateDirectory(Path.GetDirectoryName(mine)!);
         if (!PreparePairs(dst, [PairKey(mine, theirs)], out var paired)) return;
         var firstPass = !paired.Contains(mine);

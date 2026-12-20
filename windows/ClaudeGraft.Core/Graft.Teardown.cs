@@ -6,20 +6,40 @@ public static partial class Graft
     /// The pairs outlive the graft that made them — they are the keys of a state
     /// file every launcher reads — so a deleted or returned profile leaves a pair
     /// that would go on being squared up by whichever profile opened next.
-    public static void ForgetMirrors(string profile) =>
-        StateLock.Run(() => ForgetMirrorsUnlocked(profile));
+    public static void ForgetMirrors(string profile) => ForgetMirrors(profile, null);
 
-    private static void ForgetMirrorsUnlocked(string profile)
+    private static void ForgetMirrors(string profile, Action? removeProfile) =>
+        StateLock.Run(() => SidebarSync.WithLaunchLock(held =>
+        {
+            if (!held) throw new StateBusyException();
+            ForgetMirrorsUnlocked(profile, removeProfile);
+        }));
+
+    private static void ForgetMirrorsUnlocked(string profile, Action? removeProfile)
     {
-        var stale = MirrorPairsUnder(profile).ToHashSet();
-        if (stale.Count == 0) return;
+        var state = LoadMirrorState();
+        var stale = MirrorPairsMatching(profile, borrowingHalfOnly: false, state);
+        if (stale.Count == 0) { removeProfile?.Invoke(); return; }
+        foreach (var key in stale) state.Pairs.Remove(key);
+        // No profile may disappear while its old pairs can still sync. Keep the baselines until deletion succeeds.
+        var backup = removeProfile is null ? null : MirrorStateFile + "." + Guid.NewGuid().ToString("N") + ".bak";
+        state.Replace(MirrorStateFile, backup);
+        if (removeProfile is not null)
+        {
+            try { removeProfile(); }
+            catch
+            {
+                File.Move(backup!, MirrorStateFile, overwrite: true);
+                throw;
+            }
+            try { File.Delete(backup!); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        ForgetRecordBaselines(state.Pairs.Keys);
+        SidebarSync.ForgetPairsLocked();
         Diagnostics.Note("mirror.forget", new Dictionary<string, object?>
         {
             ["profile"] = Path.GetFileName(profile), ["pairs"] = stale.Count,
         });
-        var state = LoadMirrorState();
-        foreach (var key in stale) state.Pairs.Remove(key);
-        SaveMirrorState(state);
     }
 
     private static bool PreparePairs(string store, IEnumerable<string> live, out HashSet<string> paired)
@@ -67,16 +87,14 @@ public static partial class Graft
 
     private static bool SameCopy(string mine, string theirs, string name)
     {
+        if (Fs.IsReparsePoint(Path.Combine(mine, name)) || Fs.IsReparsePoint(Path.Combine(theirs, name))) return false;
         var here = File.ReadAllBytes(Path.Combine(mine, name));
         var there = File.ReadAllBytes(Path.Combine(theirs, name));
         return MirrorData(here).AsSpan().SequenceEqual(MirrorData(there));
     }
 
-    private static bool CanReturnCopies(string mine, string theirs)
-    {
-        var profile = ProfileOfChatFolder(mine);
-        return Junction.ResolvesInside(mine, profile) && !Junction.ResolvesInside(theirs, profile);
-    }
+    private static bool CanReturnCopies(string mine, string theirs) =>
+        Unredirected(mine) && Unredirected(theirs) && !Fs.SamePath(ProfileOfChatFolder(mine), ProfileOfChatFolder(theirs));
 
     private static bool TryHandBack(List<string> keys, bool switching, out int removed)
     {
@@ -173,6 +191,7 @@ public static partial class Graft
 
     private static void UngraftUnlocked(string profile)
     {
+        if (!Unredirected(profile)) return;
         Diagnostics.Note("ungraft.begin", new Dictionary<string, object?> { ["profile"] = Path.GetFileName(profile) });
         if (!TryUnmirrorChatStores(profile, out _)) return;
         foreach (var item in SharedItems)

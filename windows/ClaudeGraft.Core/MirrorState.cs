@@ -39,13 +39,14 @@ public sealed class MirrorState
 
     public bool Save(string path)
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            AtomicWrite.Bytes(path, JsonSerializer.SerializeToUtf8Bytes(this, Options));
-            return true;
-        }
+        try { Replace(path, null); return true; }
         catch { return false; }
+    }
+
+    internal void Replace(string path, string? backup)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        AtomicWrite.Replace(path, tmp => File.WriteAllBytes(tmp, JsonSerializer.SerializeToUtf8Bytes(this, Options)), backup);
     }
 }
 
@@ -75,6 +76,18 @@ public static partial class Graft
 
     public static string PairKey(string one, string other) =>
         Fs.Resolve(one) + PairSeparator + Fs.Resolve(other);
+
+    // Roaming itself may be redirected. Nothing underneath it may silently change owners.
+    internal static bool Unredirected(string path)
+    {
+        try
+        {
+            var root = GraftPaths.ProfilesRoot;
+            var expected = Path.GetFullPath(Path.GetRelativePath(root, path), WindowsPaths.Resolve(root));
+            return !Fs.IsReparsePoint(path) && Fs.SamePath(WindowsPaths.Resolve(path), expected);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
 
     /// <summary>
     /// The two halves of a key, in the roles they were written in — the
@@ -107,11 +120,12 @@ public static partial class Graft
     public static List<string> MirrorPairsBorrowedBy(string folder) =>
         MirrorPairsMatching(folder, borrowingHalfOnly: true);
 
-    private static List<string> MirrorPairsMatching(string folder, bool borrowingHalfOnly)
+    private static List<string> MirrorPairsMatching(string folder, bool borrowingHalfOnly, MirrorState? state = null)
     {
-        var path = Fs.Resolve(folder);
+        // A replaced folder must not retire the pairs of its junction's target.
+        var path = Path.GetFullPath(folder);
         var childPrefix = path + Path.DirectorySeparatorChar;
-        return LoadMirrorState().Pairs.Keys.Where(key =>
+        return (state ?? LoadMirrorState()).Pairs.Keys.Where(key =>
         {
             if (PairHalves(key) is not (string borrower, string source)) return false;
             var sides = borrowingHalfOnly ? new[] { borrower } : new[] { borrower, source };

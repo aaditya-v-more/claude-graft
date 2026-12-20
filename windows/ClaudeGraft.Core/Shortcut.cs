@@ -51,6 +51,10 @@ public sealed class Shortcut
 
     [JsonIgnore] public string ProfileDir => GraftPaths.Profile(Folder);
 
+    // A link can reach the desktop before the last save records where it points.
+    [JsonIgnore] public bool InstallationPending =>
+        InstalledName != Name || (InstalledFolder is not null && InstalledFolder != Folder);
+
     public static string? ValidateName(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return L10n.Text("The Claude needs a name.");

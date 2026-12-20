@@ -109,7 +109,7 @@ public static partial class Graft
 
     private static int MirrorChatFoldersUnlocked(string one, string other)
     {
-        if (Fs.SamePath(one, other)) return 0;
+        if (Fs.SamePath(one, other) || !Unredirected(one) || !Unredirected(other)) return 0;
         foreach (var folder in new[] { one, other })
             if (!Fs.Exists(folder))
             {
@@ -165,7 +165,9 @@ public static partial class Graft
 
         (byte[] data, string digest)? Read(string folder, string name)
         {
-            try { var d = File.ReadAllBytes(Path.Combine(folder, name)); return (d, Digest(MirrorData(d))); }
+            var path = Path.Combine(folder, name);
+            if (Fs.IsReparsePoint(path)) return null;
+            try { var d = File.ReadAllBytes(path); return (d, Digest(MirrorData(d))); }
             catch { return null; }
         }
         bool Put(byte[] data, string folder, string name)

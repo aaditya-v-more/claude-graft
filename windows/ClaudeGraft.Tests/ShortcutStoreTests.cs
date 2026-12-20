@@ -119,6 +119,29 @@ public sealed class ShortcutStoreTests : IDisposable
         Assert.Empty(new ShortcutStore().Shortcuts);
     }
 
+    [Fact(DisplayName = "an unrecorded desktop installation can still be saved without editing the profile")]
+    public void RetryInstallationRecord()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var store = new ShortcutStore();
+        var work = Shortcut.New("Work");
+        store.Add(work);
+        var file = Path.Combine(GraftPaths.OwnData, "shortcuts.json");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.True(Record.Exception(() => store.RecordInstallation(work)) is IOException or UnauthorizedAccessException);
+
+        store.Load();
+        var retry = store.Get(work.Id)!;
+        Assert.True(retry.InstallationPending);
+        store.RecordInstallation(retry);
+        var installed = new ShortcutStore().Get(work.Id)!;
+        Assert.False(installed.InstallationPending);
+        installed.InstalledFolder = null; // An older installation recorded only the name.
+        Assert.False(installed.InstallationPending);
+        installed.Name = "Studio";
+        Assert.True(installed.InstallationPending);
+    }
+
     [Fact(DisplayName = "a source that would loop back is not offered")]
     public void NoSourceLoops()
     {

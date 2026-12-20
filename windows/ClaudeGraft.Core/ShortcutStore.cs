@@ -341,7 +341,7 @@ public sealed class ShortcutStore
             if (!sharedWithAnother)
             {
                 if (deletingProfile) Graft.DeleteProfile(shortcut.ProfileDir, ClaudeProcesses.IsRunning);
-                Graft.ForgetMirrors(shortcut.ProfileDir);
+                else Graft.ForgetMirrors(shortcut.ProfileDir);
             }
         }
         catch

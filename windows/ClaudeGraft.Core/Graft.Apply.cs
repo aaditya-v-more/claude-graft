@@ -80,9 +80,12 @@ public static partial class Graft
             throw new ProfileException(ProfileError.InvalidFolder, L10n.Text("That folder belongs to Claude Graft itself. Pick another name."));
         if ((isRunning ?? ClaudeProcesses.IsRunning)(profile))
             throw new ProfileException(ProfileError.Running);
+        ForgetMirrors(profile, () => DeleteProfileFolder(profile));
+    }
+
+    private static void DeleteProfileFolder(string profile)
+    {
         if (!Fs.IsDirectory(profile)) return;
-        // ForgetMirrors cannot finish deleting the shortcut if the pair list is unreadable.
-        _ = LoadMirrorState();
         try { Directory.Delete(profile, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -100,7 +103,6 @@ public static partial class Graft
                 throw new ProfileException(ProfileError.InUse);
             }
         }
-        ForgetMirrors(profile);
     }
 
     private static void ClearReadOnly(string profile)

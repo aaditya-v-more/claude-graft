@@ -390,6 +390,49 @@ public sealed class GraftRoundTripTests : IDisposable
         Assert.True(Junction.IsLink(linked));
     }
 
+    [Theory(DisplayName = "redirecting either side of an established pair never shares or removes a third profile's chats")]
+    [InlineData(true, 0)][InlineData(false, 0)]
+    [InlineData(true, 1)][InlineData(false, 1)]
+    [InlineData(true, 2)][InlineData(false, 2)]
+    [InlineData(true, 3)][InlineData(false, 3)]
+    public void RedirectedPair(bool replaceBorrower, int parents)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var source = MakeProfile("Claude", "TEAM", "HOME", "shared");
+        var borrower = MakeProfile("Claude-Work", "TEAM", "HOME", "mine");
+        var third = MakeProfile("Claude-Other", "TEAM", "HOME", "private", "shared");
+        Graft.MirrorChatFolders(OrgDir(borrower, "TEAM", "HOME"), OrgDir(source, "TEAM", "HOME"));
+        var peer = replaceBorrower ? source : borrower;
+        var redirect = OrgDir(replaceBorrower ? borrower : source, "TEAM", "HOME");
+        var target = OrgDir(third, "TEAM", "HOME");
+        for (var i = 0; i < parents; i++)
+        {
+            redirect = Path.GetDirectoryName(redirect)!;
+            target = Path.GetDirectoryName(target)!;
+        }
+        Directory.Move(redirect, Path.Combine(_t.Path, "original"));
+        Junction.Create(redirect, target);
+        var calls = 0;
+        Graft.RunningClaudesOverride = () => [];
+        SidebarSync.StorageOverride = (_, _, _) => { calls++; return new(); };
+        try
+        {
+            Assert.Equal(0, Graft.MirrorKnownPairs());
+            SidebarSync.Synchronize(peer);
+            Assert.Equal(0, calls);
+            Assert.Single(Graft.LoadMirrorState().Pairs);
+            Assert.Equal(0, Graft.UnmirrorChatStores(borrower));
+            Assert.Empty(Graft.LoadMirrorState().Pairs);
+            Assert.Equal(new[] { "mine", "shared" }, ChatsVisible(peer, "TEAM", "HOME"));
+            Assert.Equal(new[] { "private", "shared" }, ChatsVisible(third, "TEAM", "HOME"));
+        }
+        finally
+        {
+            SidebarSync.StorageOverride = null;
+            Graft.RunningClaudesOverride = null;
+        }
+    }
+
     [Fact(DisplayName = "undoing an old pair through a linked account folder leaves the lender's chats intact")]
     public void HandBackSkipsLinkedAccount()
     {

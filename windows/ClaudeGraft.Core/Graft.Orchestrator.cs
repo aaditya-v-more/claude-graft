@@ -160,13 +160,13 @@ public static partial class Graft
     private static byte[]? SessionRecordData(SessionFacts facts) =>
         Encoding.UTF8.GetBytes(SessionRecord.Serialize(SessionRecord.For(facts)));
 
-    /// Where a session's record lives, resolved through any graft link on the
-    /// way, because where a link points is where both windows read.
-    private static string RecordFile(SessionFacts facts, string profile)
-    {
-        var orgDir = Fs.Resolve(Path.Combine(profile, "claude-code-sessions", facts.OwnerAccount, facts.OwnerOrganization));
-        return Path.Combine(orgDir, $"local_{facts.CliSessionId}.json");
-    }
+    // Keep the original path so a junction can be detected before filing or rewriting a record.
+    private static string RecordFile(SessionFacts facts, string profile) =>
+        Path.Combine(profile, "claude-code-sessions", facts.OwnerAccount, facts.OwnerOrganization, $"local_{facts.CliSessionId}.json");
+
+    private static bool CanWriteRecord(SessionFacts facts, string file) =>
+        ValidateWindowsName(facts.OwnerAccount) is null && ValidateWindowsName(facts.OwnerOrganization) is null
+        && ValidateWindowsName(facts.CliSessionId) is null && Unredirected(file);
 
     private static (bool Current, bool Older) RecordOnDiskMatches(SessionFacts facts, string file)
     {
@@ -189,7 +189,7 @@ public static partial class Graft
     public static bool WriteSessionRecord(SessionFacts facts, string profile)
     {
         var file = RecordFile(facts, profile);
-        if (Fs.Exists(file)) return false;
+        if (Fs.Exists(file) || !CanWriteRecord(facts, file)) return false;
         var data = SessionRecordData(facts);
         if (data is null) return false;
         try
@@ -206,9 +206,11 @@ public static partial class Graft
     /// nothing else may be overwritten with a parsed version.
     public static bool RewriteSessionRecord(SessionFacts facts, string profile)
     {
+        var file = RecordFile(facts, profile);
+        if (!CanWriteRecord(facts, file)) return false;
         var data = SessionRecordData(facts);
         if (data is null) return false;
-        try { AtomicWrite.Bytes(RecordFile(facts, profile), data); return true; }
+        try { AtomicWrite.Bytes(file, data); return true; }
         catch { return false; }
     }
 
@@ -299,7 +301,8 @@ public static partial class Graft
             // A record this pass can see is not out of sight, whatever sits beside
             // its folder: every mirrored folder has a stash, and a record filed
             // there kept the title it was filed with for as long as the graft lasted.
-            if (Answers(store).stashed && !recorded.Contains(session)) { outOfSight.Add(session); stashedStores.Add(store); continue; }
+            if (recorded.Contains(session)) continue;
+            if (Answers(store).stashed) { outOfSight.Add(session); stashedStores.Add(store); continue; }
             if (!Answers(store).present)
             {
                 forgotten.Add(session); goneStores.Add(store);
@@ -311,7 +314,6 @@ public static partial class Graft
                 continue;
             }
             if (!contents.Stores.Contains(store)) { outOfSight.Add(session); unreadStores.Add(store); continue; }
-            if (recorded.Contains(session)) continue;
             if (vanished.Contains(session))
             {
                 withdrawn.Add(session);
