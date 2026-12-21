@@ -588,6 +588,9 @@ for page in pages {
                             .map { $0.name + $0.value } ?? ""
                         check(lentFigures.contains(L10n.format("Week %ld%%", 63)) && lentFigures.contains("("),
                               "\(place): an account signed in here shows what it has used and when that starts again (\(lentFigures))")
+                        check(element(lent + ".last-used", in: tree)?.pressable == true
+                                && element(scope + "lender.lent-account.last-used", in: tree)?.pressable == true,
+                              "\(place): the last answer can be inspected for either kind of lender")
                     }
                 }
                 if !page.listsClaudes {
@@ -734,6 +737,10 @@ for page in pages {
                         let move = element("window.\(profile).order.move", in: tree)
                         check(move?.name == L10n.format("Move %@", name),
                               "\(place): moving \(name) in the order says which account moves \(move?.described ?? "missing")")
+                        let target = element("window.\(profile).order.weekly-target", in: tree)
+                        check(target?.name == L10n.format("Weekly switch point for %@", name) && target?.pressable == true
+                                && element("window.\(profile).order.last-used", in: tree)?.pressable == true,
+                              "\(place): \(name) has its own weekly switch point and last answer")
                     }
                     check(element("window.Claude-3.auto-session", in: tree) == nil,
                           "\(place): a shortcut not created yet has no sessions to start")

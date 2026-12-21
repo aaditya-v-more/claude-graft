@@ -16,7 +16,8 @@ struct SharedUsageSection: View {
     static let explanation = L10n.text("""
         The Code tab in this Claude can be answered by the accounts added here. A \
         new conversation goes to the first that has room, in the order set under \
-        Accounts, and stays on that account until it has no room left or you move it. \
+        Accounts, and by default stays on that account until it has no room left \
+        or you move it. \
         Chats, artifacts, connectors and Claude in Chrome stay with this Claude's \
         own account, and the Chat tab is never shared.
 
@@ -32,8 +33,8 @@ struct SharedUsageSection: View {
     static let commandLineExplanation = L10n.text("""
         Claude Code run in a terminal, in an editor, or by an app such as T3 Code \
         can be answered by the accounts added here. A new conversation goes to the \
-        first that has room, in the order set under Accounts, and stays on that \
-        account until it has no room left or you move it.
+        first that has room, in the order set under Accounts, and by default \
+        stays on that account until it has no room left or you move it.
 
         Graft adds two lines to the env block of ~/.claude/settings.json and takes \
         them out again when this list is empty or Graft quits. Sessions started \
@@ -42,8 +43,8 @@ struct SharedUsageSection: View {
 
     static let piExplanation = L10n.text("""
         Pi can be answered by the accounts added here. A new conversation goes to \
-        the first that has room, in the order set under Accounts, and stays on that \
-        account until it has no room left.
+        the first that has room, in the order set under Accounts, and by default \
+        stays on that account until it has no room left.
 
         Graft puts claude-graft.ts in ~/.pi/agent/extensions and takes it out when \
         this list is empty. Pi sessions started before a change keep what they \
@@ -256,11 +257,11 @@ private struct LenderRow: View {
     let entry: UsageMonitor.Entry?
     @ObservedObject private var pool = Shared.usagePool
     @ObservedObject private var signIn = Shared.accountSignIn
+    @State private var askingToRemove = false
 
     var body: some View {
         let name = pool.name(of: lender)
-        // One line per account: two bars under each of them made the list
-        // taller than the window, and the figures read as well as text.
+        let activity = pool.activity(of: lender)
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             // Name and state are one element, and the button beside them is
             // another: spoken over the whole row, the button took the row's
@@ -283,18 +284,26 @@ private struct LenderRow: View {
             .spoken(name, value: state)
             .identified("lender.\(token)")
             Spacer(minLength: 8)
-            if let figures {
-                // On the minute, as the bars count down: a time left that
-                // waits for the next pass reads as a window that never closes.
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Text(figuresLine(figures, now: context.date))
-                        .font(.caption.monospacedDigit())
+            if entry?.usage != nil || activity.limits != nil {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if let figures = activity.figures(live: entry?.usage, now: context.date) {
+                        let five = figures.fiveHour.map {
+                            timed(L10n.format("5h %ld%%", $0), figures.fiveHourReset, now: context.date)
+                        }
+                        let week = timed(L10n.format("Week %ld%%", figures.week), figures.weekReset, now: context.date)
+                        HStack(spacing: 8) {
+                            if let five, let used = figures.fiveHour { meter(five, used: used) }
+                            meter(week, used: figures.week)
+                        }
                         .foregroundStyle(entry?.isDimmed == true ? Color.secondary.opacity(0.6) : Color.secondary)
-                        .lineLimit(1)
                         .help(figuresHelp(figures))
+                        .spoken([five, week].compactMap { $0 }.joined(separator: " · "), value: "")
                         .identified("lender.\(token).usage")
+                    }
                 }
             }
+            LastUsedButton(name: name, date: activity.lastUsed)
+                .identified("lender.\(token).last-used")
             if pool.needsSignIn(lender) {
                 Button("Sign In Again") { signIn.renew(lender, at: claude, interactive: true) }
                     .controlSize(.small)
@@ -303,7 +312,7 @@ private struct LenderRow: View {
                     .identified("lender.\(token).sign-in-again")
             }
             Button {
-                pool.removeLender(lender, from: claude)
+                askingToRemove = true
             } label: {
                 Image(systemName: "minus.circle")
             }
@@ -311,23 +320,42 @@ private struct LenderRow: View {
             .help("Stop drawing on this account")
             .accessibilityLabel(L10n.format("Stop drawing on %@", name))
             .identified("lender.\(token).remove")
+            .confirmationDialog(L10n.format("Stop drawing on %@?", name), isPresented: $askingToRemove,
+                                titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { pool.removeLender(lender, from: claude) }
+                Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            } message: {
+                if isAccount && pool.borrowers(of: lender).count == 1 {
+                    Text("This is the last place using this login. Removing it deletes the login from this Mac. You can sign in again later.")
+                } else {
+                    Text(L10n.format("Only %@ will stop drawing on this account. Its login stays on this Mac.", pool.name(of: claude)))
+                }
+            }
         }
         .padding(.vertical, 2)
     }
 
-    /// Each figure with the time until it starts again, which is what says
-    /// whether an account that is full is worth waiting for.
-    private func figuresLine(_ figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?),
-                             now: Date) -> String {
-        func timed(_ figure: String, _ reset: Date?) -> String {
-            reset.flatMap { Graft.countdown(to: $0, from: now) }.map { "\(figure) (\($0))" } ?? figure
-        }
-        let week = timed(L10n.format("Week %ld%%", figures.week), figures.weekReset)
-        guard let fiveHour = figures.fiveHour else { return week }
-        return timed(L10n.format("5h %ld%%", fiveHour), figures.fiveHourReset) + " · " + week
+    // Both bars fit in the height of the icon so two lenders still fit the smallest window.
+    private func meter(_ label: String, used: Int) -> some View {
+        let color = Color(nsColor: pool.preset(of: lender).accentColor)
+        return Text(label)
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .padding(.bottom, 3)
+            .overlay(alignment: .bottom) {
+                GeometryReader { box in
+                    Capsule().fill(color.opacity(0.20))
+                    Capsule().fill(color).frame(width: box.size.width * CGFloat(min(100, max(0, used))) / 100)
+                }
+                .frame(height: 2)
+            }
     }
 
-    private func figuresHelp(_ figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?)) -> String {
+    private func timed(_ figure: String, _ reset: Date?, now: Date) -> String {
+        reset.flatMap { Graft.countdown(to: $0, from: now) }.map { "\(figure) (\($0))" } ?? figure
+    }
+
+    private func figuresHelp(_ figures: Graft.Usage) -> String {
         [figures.fiveHourReset.map { L10n.format("5 hours reset %@", UsageMonitor.clock($0)) },
          figures.weekReset.map { L10n.format("Week resets %@", UsageMonitor.clock($0)) }]
             .compactMap { $0 }.joined(separator: "\n")
@@ -341,14 +369,6 @@ private struct LenderRow: View {
     private var token: String {
         if let profile = pool.profile(of: lender) { return profile.lastPathComponent }
         return isAccount ? String(lender.dropFirst(UsagePoolController.accountPrefix.count)) : lender
-    }
-
-    /// A Claude's own figure or an account's, and for a Claude with none yet,
-    /// what the relay heard on its answers.
-    private var figures: (fiveHour: Int?, fiveHourReset: Date?, week: Int, weekReset: Date?)? {
-        let usage = entry?.usage ?? pool.status?.members.first { $0.id == lender }?.limits
-            .map { UsagePoolController.usage(from: $0) }
-        return usage.map { ($0.fiveHour, $0.fiveHourReset, $0.week, $0.weekReset) }
     }
 
     private var sameAsBorrower: Bool {

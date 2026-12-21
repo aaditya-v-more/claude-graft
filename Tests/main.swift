@@ -7705,6 +7705,90 @@ do {
     check(reads == beforeReads, "independent profiles never open the sidebar helper")
 }
 
+section("Weekly switch points and lender activity")
+
+do {
+    let login = Allowance(account: "Login", organization: "Personal")
+    let single = Allowance.names(["main": login, "old": Allowance(account: "login")], forStorage: true)
+    let split = Allowance.names(["main": login, "copy": Allowance(account: "LOGIN", organization: "personal"),
+                                 "work": Allowance(account: "login", organization: "team")], forStorage: true)
+    let key = single["main"]!
+    check(single["old"] == key && split["copy"] == key && split["work"] != key,
+          "a weekly target follows the allowance across aliases and adding another organization")
+    let old = Data(#"{"lenders":{},"assignments":{}}"#.utf8)
+    var sharing = try! JSONDecoder().decode(UsageSharing.self, from: old)
+    check(sharing.weeklyTarget(for: key) == nil, "old settings keep the normal weekly limit")
+    sharing.setWeeklyTarget(90, for: key)
+    sharing.setWeeklyTarget(49, for: key)
+    let saved = try! JSONEncoder().encode(sharing)
+    sharing = try! JSONDecoder().decode(UsageSharing.self, from: saved)
+    check(sharing.weeklyTarget(for: key) == 90 && sharing.weeklyTarget(for: split["work"]!) == nil,
+          "a valid switch point survives a restart and a bad edit without affecting another allowance")
+    sharing.setWeeklyTarget(99, for: key)
+    check(sharing.weeklyTargets == nil, "99 removes the last override")
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let reading = PoolLimits(fiveHourPercent: 76, fiveHourReset: now + 60,
+                             weekPercent: 90, weekReset: now + 600, observed: now)
+    let own = PoolPolicy.Account(id: "own", limits: reading, usable: true, weeklyTarget: 90)
+    var work = PoolPolicy.Account(id: "work", limits: reading, usable: true)
+    func ranked(_ lender: PoolPolicy.Account, at date: Date) -> [String] {
+        PoolPolicy.order(own: "own", accounts: [own, lender], prefer: ["own"], ownFirst: true, family: "opus", now: date)
+    }
+    check(ranked(work, at: now) == ["work", "own"] && ranked(work, at: now + 600) == ["own", "work"],
+          "precisely at the target, another account goes first until the week resets")
+    work.weeklyTarget = 50
+    check(ranked(work, at: now) == ["own", "work"], "if all have reached their targets the usual order still works")
+    work.weeklyTarget = nil
+    work.limits?.models = ["opus": .init(used: 0.99, reset: now + 60)]
+    check(ranked(work, at: now) == ["own"], "a target cannot revive a lender out of the model")
+    work.limits?.models = nil
+    work.limits?.fiveHour = 0.98
+    check(ranked(work, at: now) == ["own"], "nor one out of its five hours")
+    work.limits?.fiveHour = 0
+    work.limits?.week = 0.99
+    check(ranked(work, at: now) == ["own"], "nor one at the normal weekly limit")
+
+    let finished = DispatchSemaphore(value: 0)
+    let answers = OSAllocatedUnfairLock(initialState: [String]())
+    Task.detached {
+        let relay = PoolState()
+        let members = [PoolMember(id: "own", name: "Own", identify: [], limits: reading, borrowsFrom: ["work"]),
+                       PoolMember(id: "work", name: "Work", identify: [], token: "work", limits: reading, weeklyTarget: 90)]
+        var config = PoolConfiguration(enabled: true, members: members, holders: ["chat": "work"], first: ["work"])
+        await relay.configure(config, now: now)
+        let held = await relay.plan(own: "own", session: "chat", pinned: false, now: now)
+        config.members[0].weeklyTarget = 90
+        config.members[1].weeklyTarget = nil
+        await relay.configure(config, now: now)
+        let bound = await relay.plan(own: "own", session: "unseen", pinned: false, bound: true, now: now)
+        let fresh = await relay.plan(own: "own", session: "new", pinned: false, now: now)
+        answers.withLock { $0 = [held.first?.member, bound.first?.member, fresh.first?.member].compactMap { $0 } }
+        finished.signal()
+    }
+    check(finished.wait(timeout: .now() + 5) == .success && answers.withLock({ $0 }) == ["own", "own", "work"],
+          "a lender at its target yields even a held chat, but an unknown bound request stays with its sender")
+
+    var activity = AccountActivity()
+    var reply = PoolMemberStatus(id: "work", limits: reading, served: 1, lastServed: now, tokenRefused: false)
+    activity.record(reply)
+    reply.lastServed = now - 30
+    reply.limits?.week = 0.40
+    reply.limits?.observed = now - 30
+    activity.record(reply)
+    let snapshot = try! JSONEncoder().encode(activity)
+    let restored = try! JSONDecoder().decode(AccountActivity.self, from: snapshot)
+    let first = restored.figures(live: nil, now: now), reset = restored.figures(live: nil, now: now + 60)
+    check(restored.lastUsed == now && first?.fiveHour == 76 && first?.week == 90,
+          "a lender's newest answer and figures survive older readings and a restart")
+    check(reset?.fiveHour == 0 && reset?.fiveHourReset == nil && reset?.week == 90
+            && restored.figures(live: nil, now: now + 600)?.week == 0,
+          "each saved window clears at its own reset even without another answer")
+    let live = Graft.Usage(fiveHour: nil, week: 93, organization: nil, sampled: now + 1)
+    check(restored.figures(live: live, now: now + 2) == live,
+          "a newer local reading wins and an account without a five-hour limit still has none")
+}
+
 // MARK: - Usage pool
 
 section("Usage pool")
@@ -7797,6 +7881,53 @@ do {
           "a request only its writer can read stays with its sender when nobody is known to have answered it")
     check(held(by: nil).isEmpty && order([later, own, soon], prefer: held(by: nil)).first == "soon",
           "and a new conversation goes where the ranking says")
+
+    do {
+        let finished = DispatchSemaphore(value: 0)
+        let answers = OSAllocatedUnfairLock(initialState: [String: String]())
+        Task.detached {
+            let relay = PoolState()
+            let members = [PoolMember(id: "own", name: "Own", identify: [], borrowsFrom: ["work", "other"]),
+                           PoolMember(id: "work", name: "Work", identify: [], token: "work"),
+                           PoolMember(id: "other", name: "Other", identify: [], token: "other")]
+            var config = PoolConfiguration(enabled: true, members: members, first: ["work", "other", "own"])
+            func first(_ session: String = "chat", after seconds: TimeInterval, pinned: Bool = false) async -> String? {
+                await relay.plan(own: "own", session: session, pinned: pinned, bound: true,
+                                 now: now + seconds).first?.member
+            }
+            var result = [String: String]()
+            await relay.configure(config, now: now)
+            await relay.served(by: "other", from: "own", session: "chat", status: 200,
+                               passedOver: [], model: nil, now: now)
+            result["default"] = await first(after: 1)
+            config.returnToPreferred = true
+            await relay.configure(config, now: now + 2)
+            await relay.apply(.exhausted(until: now + 60), to: "work", now: now + 2)
+            result["full"] = await first(after: 59)
+            result["reset"] = await first(after: 61)
+            result["pinned"] = await first(after: 61, pinned: true)
+            result["unknown"] = await first("unknown", after: 61)
+            await relay.learn(launchers: ["chat"], of: "side")
+            result["side"] = await first("side", after: 61)
+            config.assignments = ["chat": "own"]
+            await relay.configure(config, now: now + 62)
+            result["chosen"] = await first(after: 62)
+            config.assignments = nil
+            config.first = nil
+            await relay.configure(config, now: now + 63)
+            result["weekly"] = await first(after: 63)
+            answers.withLock { $0 = result }
+            finished.signal()
+        }
+        check(finished.wait(timeout: .now() + 5) == .success, "the relay answers across a reset")
+        let result = answers.withLock { $0 }
+        check(result["default"] == "other" && result["weekly"] == "other",
+              "only an explicit order with return turned on can displace the last answer")
+        check(result["full"] == "other" && result["reset"] == "work" && result["chosen"] == "own",
+              "return waits for room and never outranks a choice for the conversation")
+        check(result["pinned"] == "own" && result["unknown"] == "own" && result["side"] == "other",
+              "return leaves sender-only requests, unknown reasoning and the start of a side chat alone")
+    }
 
     // A side chat's transcript: its conversation's lines, then its own.
     do {
@@ -9895,6 +10026,23 @@ do {
     check(UsagePoolController.settled(sharing, taken: ["n0": "s1"]) == sharing,
           "a choice the relay has not given away goes on waiting")
 
+    do {
+        var choices = settled
+        choices.returnToPreferred = true
+        choices.assign("s2", to: "main", now: now)
+        let data = try! JSONEncoder().encode(choices)
+        choices = try! JSONDecoder().decode(UsageSharing.self, from: data)
+        choices.pruneAssignments(known: ["main", "second"], sessions: [], now: now + 172_800)
+        check(choices.returnToPreferred == true && choices.assignments["s2"]?.to == "main"
+                && choices.assignments["s1"] == nil,
+              "a manual choice survives quiet days and a restart; a next-conversation choice still expires")
+        choices.assign("s2", to: nil)
+        check(choices.assignments.isEmpty, "Automatic clears the conversation's manual choice")
+        choices.assign("s2", to: "second", now: now)
+        choices.pruneAssignments(known: ["main"], sessions: nil, now: now)
+        check(choices.assignments.isEmpty, "removing an account also removes its manual choices")
+    }
+
     let ended = UsagePoolController.ended([soon, elsewhere], in: "main", at: now)
     check(ended?.first?.until == now && ended?.first?.id == soon.id && ended?.last == elsewhere,
           "taking a choice back ends it at once, and only that Claude's")
@@ -10012,7 +10160,8 @@ do {
             && pool.contains("watchSleep()")
             && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
           "a choice ends at sleep, and the relay hears so on waking if not before")
-    check(pool.contains("holders: holders, first: first, next: waiting)")
+    check(pool.contains("holders: holders, first: first,")
+            && pool.contains("returnToPreferred: returnToPreferred, next: waiting)")
             && pool.contains("var configured = status != nil && !keyShut")
             && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
             && pool.contains("if self.settleNext() { self.sync() }"),
