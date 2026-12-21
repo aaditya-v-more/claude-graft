@@ -123,6 +123,7 @@ public static class ChatOnScreen
         lock (Gate)
         {
             var record = _byCli.GetValueOrDefault(cliSession);
+            if (record?.CarriedOn == true) return record;
             if (record?.Archived == true || !string.IsNullOrEmpty(record?.Title)) return record;
             return _transcripts.Titles.TryGetValue(cliSession, out var title) ? new SharedChats.Record(title, false) : record;
         }
@@ -178,14 +179,11 @@ public static class ChatOnScreen
                 var stores = Stores().ToDictionary(s => s.Key, s => Read(s.Value), StringComparer.OrdinalIgnoreCase);
                 Focus.Look(stores.ToDictionary(s => s.Key, s => (IReadOnlyList<ChatFocus.Record>)s.Value));
                 changed = false;
-                var byCli = new Dictionary<string, SharedChats.Record>();
                 // Under two accounts a session has two records; the newest focus speaks for it.
                 var byCliRecord = new Dictionary<string, (string, ChatFocus.Record)>();
                 foreach (var (profile, r) in stores.SelectMany(s => s.Value.Select(r => (s.Key, r))).Where(p => p.r.Cli is not null).OrderBy(p => p.r.FocusedAt ?? 0))
-                {
-                    byCli[r.Cli!] = new SharedChats.Record(r.Title, r.Archived);
                     byCliRecord[r.Cli!] = (profile, r);
-                }
+                var byCli = SharedChats.ByCli(stores.SelectMany(s => s.Value).OrderBy(r => r.FocusedAt ?? 0));
                 _byCliRecord = byCliRecord;
                 if (byCli.Count != _byCli.Count || byCli.Any(b => _byCli.GetValueOrDefault(b.Key) != b.Value)) changed = true;
                 _byCli = byCli;

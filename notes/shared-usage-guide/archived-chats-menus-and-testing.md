@@ -21,6 +21,19 @@ Claude's write has put the new file in place. A conversation
 deleted while Graft was not running was never seen with a record, and the
 dropdown goes on listing it for the rest of its half hour.
 
+**A cleared conversation is one conversation.** `/clear` in Claude keeps the
+chat's record but starts a new Claude Code session: the record's
+`cliSessionId` takes the new one and the old one moves into
+`priorCliSessionIds`. The relay keys conversations by session, so it reports
+both, and the earlier half, with no record naming it as current, read its title
+from its transcript and listed beside the new one under the same name — eight
+rows for one chat cleared seven times on the Windows test machine. Windows now
+reads `priorCliSessionIds` and leaves an earlier half out (`SharedChats.ByCli`,
+`CarriedOn`), unless another record still holds that session as its current one.
+The Mac does not yet: `lookUpRecords` hides an earlier half only as a record
+seen before and missing twice, so the duplicate comes back for any conversation
+cleared while Graft was not running, or after Graft restarts.
+
 **The account menu marks the choice in force.** It is an inline `Picker`
 inside the row's `Menu`, which draws macOS's own checkmark; a `Label` with a
 `checkmark` image in a plain `Menu` loses the image. Automatic names the account
