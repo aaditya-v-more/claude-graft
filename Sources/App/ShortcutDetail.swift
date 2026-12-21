@@ -49,6 +49,7 @@ struct ShortcutDetail: View {
     /// without pressing Update re-pointed the shortcut at an empty profile.
     @State private var folderDraft: String?
     @State private var pendingBase: ProfileBase?
+    @State private var missingProfile = false
     @State private var choosingIcon = false
 
     private let clock = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
@@ -186,7 +187,9 @@ struct ShortcutDetail: View {
                         // opens, and a name typed before it did moved a
                         // created shortcut's folder.
                         guard !isCreated, !folderIsCustom else { return }
-                        shortcut.folder = store.suggestedFolder(for: shortcut.name, of: shortcut.id)
+                        let folder = store.suggestedFolder(for: shortcut.name, of: shortcut.id)
+                        if pendingBase == nil { shortcut.folder = folder }
+                        else { folderDraft = folder }
                     }
                     .identified("name")
                 // The field carries no title of its own, so without this
@@ -199,7 +202,7 @@ struct ShortcutDetail: View {
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .font(.body.monospaced())
-                    .frame(width: Self.folderBoxWidth(for: shortcut.folder))
+                    .frame(width: Self.folderBoxWidth(for: folderDraft ?? shortcut.folder))
                     .help("Profile folder")
                     .accessibilityLabel(L10n.text("Profile folder"))
                     .identified("folder")
@@ -222,9 +225,9 @@ struct ShortcutDetail: View {
                 InfoButton((pendingBase ?? shortcut.profileBase) == nil ? Self.shortcutNote : Self.customNote,
                            about: "Shortcut", id: "shortcut-info")
             }
-            if !isCreated || shortcut.profileBase != nil {
+            if isDraft || shortcut.profileBase != nil {
                 HStack {
-                    if !isCreated {
+                    if isDraft {
                         Button("Base folder… (Beta)", action: chooseBase)
                             .identified("choose-base")
                     }
@@ -234,10 +237,21 @@ struct ShortcutDetail: View {
                         .foregroundStyle(.secondary)
                         .help(path)
                     if pendingBase != nil {
-                        Button("Use Default") { pendingBase = nil }
+                        Button("Use Default") {
+                            pendingBase = nil
+                            folderDraft = nil
+                            folderIsCustom = false
+                            shortcut.folder = store.suggestedFolder(for: shortcut.name, of: shortcut.id)
+                            refresh()
+                        }
                             .identified("default-base")
                     }
                 }
+            }
+            if missingProfile {
+                let note = ProfileBase.Problem.unavailable.localizedDescription
+                OneLineNote(text: note, more: note, topic: "Profile folder", attention: true,
+                            id: "missing-profile-note")
             }
             // Said before Create is pressed, which refuses it.
             if let holder = folderHolder {
@@ -305,7 +319,7 @@ struct ShortcutDetail: View {
                         Text("Start Session")
                     }
                 }
-                .disabled(startingSession || pendingBase != nil)
+                .disabled(startingSession || pendingBase != nil || missingProfile)
                 // Named apart from its text, which a spinner replaces while
                 // the session is being started.
                 .accessibilityLabel(L10n.text("Start Session"))
@@ -339,7 +353,7 @@ struct ShortcutDetail: View {
     }
 
     private var installTitle: String {
-        L10n.text(installedAt == nil ? "Create Shortcut" : "Update Shortcut")
+        L10n.text(installedAt == nil && !missingProfile ? "Create Shortcut" : "Update Shortcut")
     }
 
     /// Created or not, and running or not, in one line; where the shortcut
@@ -422,7 +436,9 @@ struct ShortcutDetail: View {
         let id = shortcut.id
         guard panel.runModal() == .OK, let folder = panel.url, id == shortcut.id, !isCreated else { return }
         do {
+            guard store.isDraft(shortcut) else { throw ProfileBase.Problem.occupied }
             pendingBase = try ProfileBase(choosing: folder, owner: id)
+            elsewhere = nil
         } catch let problem {
             errorTitle = L10n.text("Profile folder")
             error = problem.localizedDescription
@@ -570,7 +586,7 @@ struct ShortcutDetail: View {
     /// As `ShortcutStore.isDraft` has it: a folder another shortcut has is
     /// that one's data, so leaving it behind is Discard, not Delete.
     private var isDraft: Bool {
-        installedAt == nil && shortcut.installedName == nil && (!profileExists || folderHolder != nil)
+        pendingBase != nil || (installedAt == nil && shortcut.installedName == nil && (!profileExists || folderHolder != nil))
     }
 
     private var isCreated: Bool { shortcut.installedName != nil || installedAt != nil }
@@ -580,7 +596,11 @@ struct ShortcutDetail: View {
     private var folderField: Binding<String> {
         Binding(get: { folderDraft ?? shortcut.folder },
                 set: { typed in
-                    if isCreated {
+                    // While choosing an external location, never point the stored draft at a default profile.
+                    if pendingBase != nil {
+                        folderIsCustom = true
+                        folderDraft = typed
+                    } else if isCreated {
                         folderDraft = typed
                     } else if typed != shortcut.folder {
                         folderIsCustom = true
@@ -603,7 +623,7 @@ struct ShortcutDetail: View {
     private func install() {
         guard !installing else { return }
         var target = shortcut
-        if !isCreated { target.profileBase = pendingBase }
+        if let pendingBase { target.profileBase = pendingBase }
         target.name = shortcut.name.trimmingCharacters(in: .whitespaces)
         target.folder = (folderDraft ?? shortcut.folder).trimmingCharacters(in: .whitespaces)
         let previous = shortcut
@@ -639,11 +659,14 @@ struct ShortcutDetail: View {
     /// Off the main thread: these hit the filesystem and run pgrep, neither of
     /// which belongs in a view update.
     private func refresh(_ current: Shortcut? = nil) {
+        guard pendingBase == nil else { return }
         let target = current ?? shortcut
         let list = store.shortcuts
         DispatchQueue.global(qos: .utility).async {
             guard target.availableProfile != nil else {
                 DispatchQueue.main.async {
+                    guard pendingBase == nil else { return }
+                    missingProfile = true
                     elsewhere = nil
                     isRunning = false
                     profileExists = false
@@ -664,6 +687,8 @@ struct ShortcutDetail: View {
                                        among: Graft.sessionStoreProfiles())
                 : nil
             DispatchQueue.main.async {
+                guard pendingBase == nil else { return }
+                missingProfile = false
                 installedAt = bundle
                 isRunning = running
                 sidebarNote = sidebar

@@ -91,7 +91,8 @@ struct ProfileBase: Codable, Hashable {
         let name = profile.lastPathComponent
         guard available, profile.deletingLastPathComponent().path == path,
               Graft.validateFolder(name) == nil else { throw Problem.invalidBase }
-        guard !Graft.exists(profile), !Graft.exists(url.appending(path: name + "-3p")) else {
+        guard !name.lowercased().hasSuffix("-3p"),
+              !Graft.exists(profile), !Graft.exists(url.appending(path: name + "-3p")) else {
             throw Problem.occupied
         }
         let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

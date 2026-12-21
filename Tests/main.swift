@@ -1312,6 +1312,8 @@ do {
           "a custom profile cannot adopt or remove an existing directory")
     try fm.removeItem(at: profile)
     let policy = chosen.url.appending(path: draft.folder + "-3p")
+    check((try? chosen.create(policy)) == nil && !Graft.exists(policy),
+          "a custom profile cannot be given the name of another profile's update folder")
     try fm.createSymbolicLink(at: policy, withDestinationURL: Graft.graftFolder)
     check((try? Installer.install(target, sourceDir: nil)) == nil && !Graft.exists(profile),
           "an existing update folder or link prevents custom profile creation")
