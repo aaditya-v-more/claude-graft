@@ -10,9 +10,10 @@ Setup: Graft installed from the build under test. Quit it with
    Expect: the sidebar, Claude's page with its plan usage card and
    countdowns, and the bottom buttons are in Russian. Nothing is cut off
    mid-word or overlaps; Update/Обновить stays visible at the smallest size.
-   Read the full freshness line without hovering. At minimum height, Claude,
-   the two test shortcuts, New Shortcut and Settings stay in view together
-   with the sidebar expanded. Take a picture at each size. If there is no
+   Read the full freshness line without hovering. At minimum height, with the
+   Claudes expanded, the Claude Graft section and Settings stay in view and
+   every heading stays; Claude, the two test shortcuts and New Shortcut are
+   reached by scrolling the list above it. Take a picture at each size. If there is no
    real Update button, in Settings › About press the Graft version card's
    icon seven times to open the debug window. Set Claude Desktop to
    “Update available” and inspect the sidebar. Stage “Check failed” too.

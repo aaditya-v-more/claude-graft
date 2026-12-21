@@ -28,20 +28,22 @@ public sealed partial class MainWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        RootGrid.SizeChanged += (_, e) =>
-        {
-            if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
-        };
-        ClaudeGroup.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => QueueSidebarFit());
         // Square over the rail's highlights, which sit 4 in from the edge; WinUI puts it at 2.
-        // WinUI rules off the footer only while the items above it overflow; the footer draws
-        // its own, always, and WinUI's would sit doubled on top of it.
         Sections.Loaded += (_, _) =>
         {
+            // WinUI's template puts the pane footer above the footer items; Claude's version goes under Graft's section.
+            if (Named<FrameworkElement>(Sections, "FooterContentBorder", _ => true) is { } version
+                && Named<ScrollViewer>(Sections, "FooterItemsScrollViewer", _ => true) is { } pinned
+                && VisualTreeHelper.GetParent(pinned) is FrameworkElement pinnedHost)
+            {
+                Grid.SetRow(pinnedHost, 2);
+                Grid.SetRow(version, 3);
+                // It never scrolls; anchored to its foot, it nudged the rows a frame behind as its heading folded.
+                pinned.VerticalAnchorRatio = double.NaN;
+            }
+            // WinUI rules off the list only while it overflows; the section's own rule is there always, and would show doubled.
             if (Named<FrameworkElement>(Sections, "VisualItemsSeparator", _ => true) is { } rule) rule.Opacity = 0;
-            if (MenuScroller is { } list) list.SizeChanged += (_, _) => QueueSidebarFit();
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitSidebarHeight);
-            QueueSidebarFit();
         };
         AppTitleBar.Loaded += (_, _) =>
         {
@@ -138,8 +140,7 @@ public sealed partial class MainWindow : Window
     // Folded to WinUI's icon rail.
     private const double PaneWidth = 240;
     private const double RailWidth = 48;
-    private bool _paneMoving, _paneOpen = true, _fitQueued;
-    private SidebarRows _sidebar = SidebarRows.Normal;
+    private bool _paneMoving, _paneOpen = true;
     private double PaneExpansion => Math.Clamp((Sections.OpenPaneLength - RailWidth) / (PaneWidth - RailWidth), 0, 1);
     private FrameworkElement? _paneItems;
     private readonly Dictionary<NavigationViewItemHeader, double> _headerHeights = [];
@@ -163,81 +164,37 @@ public sealed partial class MainWindow : Window
         // so it folds with the pane and opens again as the pane does.
         if (!opening) { _claudesWereOpen = ClaudeGroup.IsExpanded; ClaudeGroup.IsExpanded = false; }
         else if (_claudesWereOpen) ClaudeGroup.IsExpanded = true;
-        PaneFooterPanel.Visibility = Visibility.Collapsed;
+        if (PaneFooterPanel.Visibility == Visibility.Visible) _footerHeight = PaneFooterPanel.ActualHeight;
         if (Named<FrameworkElement>(Sections, "PaneContentGrid", _ => true) is { } items)
         {
             items.HorizontalAlignment = HorizontalAlignment.Left;
             _paneItems = items;
         }
-        if (!opening) _graftGap = RailGap();
         var started = DateTime.UtcNow;
         void Step(object? _, object __)
         {
             var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(220));
             var eased = 1 - Math.Pow(1 - t, 3);
             SetPane(RailWidth + (PaneWidth - RailWidth) * (opening ? eased : 1 - eased));
-            DropGraftItems(opening ? 1 - eased : eased);
             if (t < 1) return;
             CompositionTarget.Rendering -= Step;
-            if (opening)
-            {
-                PaneFooterPanel.Opacity = 0;
-                PaneFooterPanel.Visibility = Visibility.Visible;
-                FadeFooter(1, 150, null);
-            }
-            else SettleGraftGap();
+            if (opening) FadeFooter(1, 150, null);
             _paneOpen = opening;
             _paneMoving = false;
-            QueueSidebarFit();
         }
         CompositionTarget.Rendering += Step;
     }
 
     private bool _claudesWereOpen;
-
-
-    // At the rail Settings and the guide sit at the foot of the pane; open, they follow the list.
-    // A spacer in the list grows to push them down, so they move in the same layout pass as
-    // everything above them; moving them by measurement always ran a frame behind and shook.
-    private double _graftGap, _graftShare;
+    private double _footerHeight;
 
     private ScrollViewer? MenuScroller => Named<ScrollViewer>(Sections, "MenuItemsScrollViewer", _ => true);
-
-    // The room left under the list at the rail: headings fold away there, and the Claudes are closed.
-    private double RailGap()
-    {
-        if (MenuScroller is not { } list) return 0;
-        Sections.UpdateLayout();
-        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
-        if (PaneExpansion > 0)
-            content -= Headers.Sum(h => h.ActualHeight + h.Margin.Top + h.Margin.Bottom);
-        // A pixel's overshoot makes the list scrollable, and its scroll bar then shows at the rail.
-        return Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
-    }
-
-    private void DropGraftItems(double share)
-    {
-        _graftShare = share;
-        var height = Math.Round(_graftGap * share);
-        GraftGap.Height = height;
-        GraftGap.Visibility = height > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
 
     // The list's own extent stretches to fill the pane, so its content ends where its last row does.
     private double ListBottom(ScrollViewer list) =>
         Sections.MenuItems.OfType<NavigationViewItem>().LastOrDefault() is { } last
             ? last.TransformToVisual(list).TransformPoint(default).Y + last.ActualHeight + last.Margin.Bottom
             : 0;
-
-    // At rest the gap is measured outright, which also covers the window being resized at the rail.
-    private void SettleGraftGap()
-    {
-        if (_graftShare == 0 || MenuScroller is not { } list) return;
-        Sections.UpdateLayout();
-        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
-        _graftGap = Math.Max(0, Math.Floor(list.ViewportHeight - content) - 2);
-        DropGraftItems(1);
-    }
 
     // Grows the opening window until every sidebar row shows without scrolling, as
     // far as the screen allows; only on first layout, so a size the user set stands.
@@ -247,7 +204,7 @@ public sealed partial class MainWindow : Window
         if (_heightFitted || MenuScroller is not { } list) return;
         _heightFitted = true;
         Sections.UpdateLayout();
-        var content = ListBottom(list) - (GraftGap.Visibility == Visibility.Visible ? GraftGap.Height : 0);
+        var content = ListBottom(list);
         var overflow = Math.Ceiling(content - list.ViewportHeight) + 2;
         if (overflow <= 2) return;
         var scale = GetDpiForWindow(Win32Interop.GetWindowFromWindowId(AppWindow.Id)) / 96.0;
@@ -277,9 +234,12 @@ public sealed partial class MainWindow : Window
     {
         Sections.OpenPaneLength = width;
         Heading.Margin = new Thickness(width + 22, 0, 140, 0);
-        // Headings and the footer would show cut off beside the icons, so they fade with the width.
         var shown = PaneExpansion;
-        PaneFooterPanel.Opacity = shown;
+        // The footer folds with the width, unseen, so the pinned rows above it slide down rather than drop.
+        // Whole device pixels, or layout rounding moves the rows by uneven steps.
+        var scale = Content.XamlRoot?.RasterizationScale ?? 1;
+        PaneFooterPanel.MaxHeight = shown == 1 ? double.PositiveInfinity : Math.Round(_footerHeight * shown * scale) / scale;
+        PaneFooterPanel.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
         PaneFooterPanel.IsHitTestVisible = shown > 0.99;
         Theming.SelectionFill(shown);
         // The items narrow with the pane, so a highlight stops short of the page as WinUI's does;
@@ -289,36 +249,21 @@ public sealed partial class MainWindow : Window
         ShapePageEdge();
     }
 
-    private void QueueSidebarFit()
-    {
-        if (_paneMoving || _fitQueued) return;
-        _fitQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            _fitQueued = false;
-            if (_paneMoving || MenuScroller is not { } list) return;
-            // Expanding the group creates its rows after the property changes.
-            Sections.UpdateLayout();
-            var rows = Sections.MenuItems.OfType<NavigationViewItem>().Count(i => i.Visibility == Visibility.Visible);
-            var children = ClaudeGroup.IsExpanded
-                ? ClaudeGroup.MenuItems.OfType<NavigationViewItem>().Where(i => i.Visibility == Visibility.Visible).ToArray()
-                : [];
-            _sidebar = SidebarRows.Fit(list.ViewportHeight, rows + children.Length, _paneOpen ? Headers.Count() : 0,
-                children.Count(i => i.Content is Grid));
-            FitSidebarRows();
-        });
-    }
-
     private void FitSidebarRows()
     {
         var shown = PaneExpansion;
+        var scale = Content.XamlRoot?.RasterizationScale ?? 1;
         foreach (var header in Headers)
         {
             if (!_headerHeights.TryGetValue(header, out var natural) || natural == 0) _headerHeights[header] = natural = header.ActualHeight;
-            // At minimum height, keep the shortcut names and their Open buttons above the footer.
-            header.Visibility = _sidebar.Compact || shown == 0 ? Visibility.Collapsed : Visibility.Visible;
-            header.MaxHeight = shown == 1 ? double.PositiveInfinity : natural * shown;
             header.Opacity = shown;
+            // Graft's heading keeps its room at the rail, where nothing sits above the pinned rows anyway:
+            // resized or removed, it moved every row in their list, and WinUI's move animation made them shake.
+            if (header == GraftHeader) continue;
+            header.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
+            header.MaxHeight = shown == 1 ? double.PositiveInfinity : Math.Round(natural * shown * scale) / scale;
         }
+        GraftRule.Opacity = shown;
         ClaudeCount.Opacity = shown;
         ClaudeCount.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
         foreach (var item in Sections.MenuItems.Concat(Sections.FooterMenuItems).Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>())
@@ -326,15 +271,7 @@ public sealed partial class MainWindow : Window
             // WinUI's own fold drops the item's right-hand margin so the icon fills the highlight;
             // this fold never changes its state, so the margin goes with the width instead.
             if (Named<Grid>(item, "ContentGrid", _ => true) is { } inner)
-            {
                 inner.Margin = new Thickness(0, 0, 14 * shown, 0);
-                inner.MinHeight = _sidebar.Height;
-            }
-            if (!_paneMoving && Named<Grid>(item, "LayoutRoot", _ => true) is { } row)
-            {
-                row.MinHeight = _sidebar.Height;
-                row.Margin = new Thickness(4, _sidebar.Inset, 4, _sidebar.Inset);
-            }
             // A Claude row's words sit in a strip beside its Open button, so the strip fades
             // too, and goes only at the rail, where its words would wrap the row tall.
             var words = item.Content as StackPanel;
@@ -343,12 +280,10 @@ public sealed partial class MainWindow : Window
                 strip.Opacity = shown;
                 strip.Visibility = shown > 0 ? Visibility.Visible : Visibility.Collapsed;
                 words = strip.Children.OfType<StackPanel>().FirstOrDefault();
-                if (strip.Children.OfType<Button>().FirstOrDefault() is { } open)
-                    open.Height = Math.Min(32, _sidebar.Height);
             }
             if (words is { Children.Count: > 1 })
             {
-                var inset = _sidebar.Compact ? 0 : 6 * shown;
+                var inset = 6 * shown;
                 words.Margin = new Thickness(0, inset, 0, inset);
                 if (words.Children[0] is TextBlock name)
                 {
@@ -357,7 +292,6 @@ public sealed partial class MainWindow : Window
                 }
                 if (words.Children[1] is TextBlock caption)
                 {
-                    caption.Visibility = _sidebar.Compact ? Visibility.Collapsed : Visibility.Visible;
                     caption.TextWrapping = shown == 1 ? TextWrapping.Wrap : TextWrapping.NoWrap;
                     caption.TextTrimming = TextTrimming.CharacterEllipsis;
                     caption.MaxLines = 2;
@@ -432,7 +366,8 @@ public sealed partial class MainWindow : Window
             {
                 var line = row.Shortcut is null ? L10n.Text("Installed normally")
                     : row.Shortcut.InstalledName is null ? L10n.Text("Not created yet") : row.SourceLabel;
-                var words = new StackPanel { Spacing = 1, Margin = new Thickness(0, 6, 0, 6) };
+                // Centred, so the name stays level with its icon when the caption folds away.
+                var words = new StackPanel { Spacing = 1, Margin = new Thickness(0, 6, 0, 6), VerticalAlignment = VerticalAlignment.Center };
                 words.Children.Add(new TextBlock { Text = row.Name, TextTrimming = TextTrimming.CharacterEllipsis });
                 var caption = new TextBlock
                 {
@@ -479,7 +414,6 @@ public sealed partial class MainWindow : Window
                 if (showingClaude && row.Key == page.Focused) Sections.SelectedItem = item;
             }
             FitSidebarRows();
-            QueueSidebarFit();
         }
         finally { _rebuilding = false; }
     }
@@ -635,7 +569,7 @@ public sealed partial class MainWindow : Window
     // False for a place whose row is gone (a Claude removed since), so the walk goes on past it.
     private bool Show(Place place)
     {
-        var item = Sections.MenuItems.Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>()
+        var item = Sections.MenuItems.Concat(Sections.FooterMenuItems).Concat(ClaudeGroup.MenuItems).OfType<NavigationViewItem>()
             .FirstOrDefault(i => (string?)i.Tag == place.Section && i.Visibility == Visibility.Visible);
         if (item is null) return false;
         if (!ReferenceEquals(Sections.SelectedItem, item)) Sections.SelectedItem = item;
@@ -650,9 +584,6 @@ public sealed partial class MainWindow : Window
             || ReferenceEquals(Sections.SelectedItem, PiItem) ? Visibility.Visible : Visibility.Collapsed;
         if (PiItem.Visibility == visible) return;
         PiItem.Visibility = visible;
-        QueueSidebarFit();
-        // At the rail the row moves where Settings and the guide are pushed to.
-        if (!_paneMoving) DispatcherQueue.TryEnqueue(SettleGraftGap);
     }
 
     // Graft is one author's app carried to Windows by another; a tip can go to either.

@@ -173,12 +173,15 @@ remains available on a short screen or with enlarged text.
 The Russian Help links used up the card's trailing Auto column, leaving its
 title and description in a nearly zero-width column. They now follow the
 description instead of competing with it. The usage heading likewise gives
-its freshness line a row when the words would otherwise be cut off. At short
-heights the sidebar gives up captions and space between rows. Opening the
-Claudes group adds rows without resizing the window, so the fit follows the
-group and the space above the footer, not just the window height. Below 24
-points per target the list scrolls instead. The taskbar cards give up padding
-so their expanded options leave room for the chime switch.
+its freshness line a row when the words would otherwise be cut off. The
+sidebar keeps its rows and headings at full size whatever the height: the
+Claude Graft section is pinned above Claude's version, and the list above it
+scrolls when the Claudes are open (see
+[window-and-dropdown-sizing.md](window-and-dropdown-sizing.md)). Settings
+cards keep their size too. The Taskbar cards once gave up their padding below
+560 pixels, so the expanded options left room for the chime switch. That
+made the one page whose cards looked smaller than every other page's, even
+with the options closed. Now the page scrolls to the chime instead.
 [The manager fit check](../../Tests/Layout/windows-manager.ps1) reads bounds
 and scroll ranges without bringing an off-screen item into view.
 

@@ -62,6 +62,13 @@ which is what leaves room for the Accounts row to be there always. The layout
 suite draws twenty Claudes: every row keeps its name, switch and menu inside
 the window, and the sidebar scrolls above its foot.
 
+Windows does the same. The Claude Graft section (Dictation, the guide and
+Settings) sits in the NavigationView's footer items, pinned above Claude's
+version, and everything above it scrolls. Until December 2026 it shrank every
+row to fit instead, down to 24 pixels, and dropped all three headings at
+once. Opening the Claudes in an ordinary window did both, and the sidebar
+looked broken.
+
 CI found the next row nobody had counted. Its runner has no Claude.app, and
 the "Claude.app was not found." notice was a section of its own, 46 points
 that put that page 40 over; on this machine, with Claude installed, the page
