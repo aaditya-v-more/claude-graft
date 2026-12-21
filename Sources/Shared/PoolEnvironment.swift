@@ -45,6 +45,8 @@ enum PoolEnvironment {
         /// The field exactly as it reads without the lines. Nil is no field.
         var plain: String?
         var pooled: String
+        // The shortcut list may already be gone when the relay undoes sharing.
+        var customBase: ProfileBase?
     }
 
     /// The field as it is on disk, read without decrypting anything.
@@ -65,6 +67,12 @@ enum PoolEnvironment {
 
     static func file(in profile: URL) -> URL { profile.appending(path: fileName) }
 
+    static func verified(_ profile: URL, base: ProfileBase?) -> Bool {
+        if let base { return base.owns(profile) }
+        return Graft.isStandardProfile(profile) && !Graft.isSymlink(profile)
+            && (Graft.isNamed(profile.lastPathComponent, "Claude") || Graft.validateFolder(profile.lastPathComponent) == nil)
+    }
+
     /// Claude's store recovers a torn write from this on its next start, so a
     /// file with one beside it is about to be replaced by Claude itself.
     static func isMidWrite(_ profile: URL) -> Bool {
@@ -74,6 +82,7 @@ enum PoolEnvironment {
     static func outer(in profile: URL) -> [String: Any]? {
         guard !isMidWrite(profile) else { return nil }
         let url = file(in: profile)
+        guard !Graft.isSymlink(url) else { return nil }
         guard let data = try? Data(contentsOf: url) else {
             return FileManager.default.fileExists(atPath: url.path) ? nil : [:]
         }
@@ -96,9 +105,11 @@ enum PoolEnvironment {
     /// Replaces the one field and nothing else, by renaming a complete file
     /// over the old one, which is how Claude's own store writes it too.
     @discardableResult
-    static func write(_ value: String?, field name: String = field, into profile: URL, replacing expected: Field) -> Bool {
+    static func write(_ value: String?, field name: String = field, into profile: URL, replacing expected: Field,
+                      base: ProfileBase?) -> Bool {
         // Starting a relay can take several seconds, long enough for a newer edit.
-        guard var object = outer(in: profile), fieldValue(object[name]) == expected else { return false }
+        guard verified(profile, base: base), var object = outer(in: profile), fieldValue(object[name]) == expected
+        else { return false }
         object[name] = value
         guard let data = try? JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -149,7 +160,8 @@ enum PoolEnvironment {
     /// its relay opens without the lines rather than without Claude Code.
     static func settle(beforeOpening profile: URL, relayReady: () -> Bool) {
         let journal = readJournal()
-        guard let entry = journal.profiles[key(for: profile)] else { return }
+        guard let entry = journal.profiles[key(for: profile)], verified(profile, base: entry.customBase) else { return }
+        if entry.wanted, let base = entry.customBase, Graft.customBase(for: profile) != base { return }
         let current = field(in: profile)
         guard current != .unreadable else {
             Diagnostics.note("pool.environment unreadable", ["profile": profile.lastPathComponent])
@@ -167,7 +179,7 @@ enum PoolEnvironment {
             Diagnostics.note("pool.environment changed since read", ["profile": profile.lastPathComponent])
             return
         }
-        let written = write(target, into: profile, replacing: current)
+        let written = write(target, into: profile, replacing: current, base: entry.customBase)
         Diagnostics.note("pool.environment written", ["profile": profile.lastPathComponent,
                                                       "lines": wanted, "ok": written])
     }
@@ -200,13 +212,14 @@ enum PoolEnvironment {
         for (path, entry) in journal.profiles.sorted(by: { $0.key < $1.key }) {
             let profile = URL(fileURLWithPath: path)
             func restore() -> Bool {
-                guard FileManager.default.fileExists(atPath: profile.path) else { return true }
+                guard verified(profile, base: entry.customBase),
+                      FileManager.default.fileExists(atPath: profile.path) else { return true }
                 guard !running(profile) else { return false }
                 let current = field(in: profile)
                 guard current != .unreadable else { return false }
                 if current.value == entry.plain { return true }
                 guard current.value == entry.pooled else { return false }
-                let written = write(entry.plain, into: profile, replacing: current)
+                let written = write(entry.plain, into: profile, replacing: current, base: entry.customBase)
                 if present {
                     Diagnostics.note("pool.environment taken out", ["profile": profile.lastPathComponent,
                                                                     "ok": written])

@@ -556,6 +556,8 @@ for page in pages {
                           "\(place): the folder button says it shows the folder, not “Move”")
                     check(element(scope + "folder", in: tree)?.name == L10n.text("Profile folder"),
                           "\(place): the profile folder is read out under its own name")
+                    check((element(scope + "choose-base", in: tree) != nil) == (page.profile == draft.profileDir),
+                          "\(place): only a new shortcut can choose a custom base folder")
                     check(element(scope + "open", in: tree)?.role == kAXButtonRole,
                           "\(place): Open can be asked for by the profile it opens")
                     if page.listsClaudes {
@@ -588,6 +590,9 @@ for page in pages {
                             .map { $0.name + $0.value } ?? ""
                         check(lentFigures.contains(L10n.format("Week %ld%%", 63)) && lentFigures.contains("("),
                               "\(place): an account signed in here shows what it has used and when that starts again (\(lentFigures))")
+                        check(element(lent + ".last-used", in: tree)?.pressable == true
+                                && element(scope + "lender.lent-account.last-used", in: tree)?.pressable == true,
+                              "\(place): the last answer can be inspected for either kind of lender")
                     }
                 }
                 if !page.listsClaudes {
@@ -734,6 +739,10 @@ for page in pages {
                         let move = element("window.\(profile).order.move", in: tree)
                         check(move?.name == L10n.format("Move %@", name),
                               "\(place): moving \(name) in the order says which account moves \(move?.described ?? "missing")")
+                        let target = element("window.\(profile).order.weekly-target", in: tree)
+                        check(target?.name == L10n.format("Weekly switch point for %@", name) && target?.pressable == true
+                                && element("window.\(profile).order.last-used", in: tree)?.pressable == true,
+                              "\(place): \(name) has its own weekly switch point and last answer")
                     }
                     check(element("window.Claude-3.auto-session", in: tree) == nil,
                           "\(place): a shortcut not created yet has no sessions to start")

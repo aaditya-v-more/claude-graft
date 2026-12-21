@@ -149,6 +149,32 @@ public class PoolPolicyTests
         Assert.Equal("other", state.Plan("own", "chat", false, at: Now + Hour)[0].Member);
     }
 
+    [Fact(DisplayName = "an optional return waits for a reset, behind a manual choice and without moving unknown or pinned requests")]
+    public void ReturnsToManualOrder()
+    {
+        var state = new PoolState();
+        var config = new PoolConfiguration { Enabled = true, Order = ["work", "other", "own"], Members = [
+            new() { Id = "own", BorrowsFrom = ["work", "other"] },
+            new() { Id = "work", Token = "work" }, new() { Id = "other", Token = "other" }
+        ] };
+        state.Configure(config, Now);
+        state.Served("other", "own", "chat", 200, [], null, PoolPolicy.ShortCache, at: Now);
+        Assert.Equal("other", state.Plan("own", "chat", false, bound: true, at: Now)[0].Member);
+        config = config with { ReturnToPreferred = true };
+        state.Configure(config, Now);
+        state.Apply(new PoolPolicy.Outcome.Exhausted(Now + Hour), "work", at: Now);
+        Assert.Equal("other", state.Plan("own", "chat", false, bound: true, at: Now)[0].Member);
+        var after = Now + Hour + Hour;
+        Assert.Equal("work", state.Plan("own", "chat", false, bound: true, at: after)[0].Member);
+        Assert.Equal("own", state.Plan("own", "chat", true, at: after)[0].Member);
+        Assert.Equal("own", state.Plan("own", "unknown", false, bound: true, at: after)[0].Member);
+        Assert.Equal("other", state.Plan("own", "side", false, bound: true, at: after, parents: ["chat"])[0].Member);
+        state.Configure(config with { Assignments = new Dictionary<string, string> { ["chat"] = "own" } }, after);
+        Assert.Equal("own", state.Plan("own", "chat", false, bound: true, at: after)[0].Member);
+        state.Configure(config with { Order = [] }, after);
+        Assert.Equal("other", state.Plan("own", "chat", false, bound: true, at: after)[0].Member);
+    }
+
     [Fact(DisplayName = "the next account skips a fork, a continuation and expires after ten minutes")]
     public void ChoosesOneNewConversation()
     {

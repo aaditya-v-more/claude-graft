@@ -36,7 +36,7 @@ public sealed partial class CommandLinePage : Page
         Unloaded += (_, _) => App.SharingChanged -= Draw;
     }
 
-    private static string PiExplanation => L10n.Text("Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and stays on that account until it has no room left.")
+    private static string PiExplanation => L10n.Text("Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and by default stays on that account until it has no room left.")
         + "\n\n" + L10n.Text("Graft puts claude-graft.ts in the extensions folder of Pi's agent folder and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running.");
 
     private void ForPi()
@@ -166,28 +166,22 @@ public sealed partial class CommandLinePage : Page
         ToolTipService.SetToolTip(remove, L10n.Text("Stop drawing on this account"));
         AutomationProperties.SetName(remove, L10n.Format("Stop drawing on {0}", name));
         AutomationProperties.SetAutomationId(remove, Spoken.Id(_id, key, "lender.remove"));
-        remove.Click += (_, _) => RemoveLender(key);
+        remove.Click += async (_, _) =>
+        {
+            if (Manager is null) return;
+            await Manager.ChangeLender(_key, key, false);
+            Draw();
+        };
         Grid.SetColumn(remove, 2);
         row.Children.Add(remove);
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var details = SharingDetails.Read(key, accounts.FirstOrDefault(a => a.Id == key));
+        var panel = SharingDetails.Lender(details.Activity, Spoken.Id(_id, key, "lender"));
+        Grid.SetRow(panel, 1);
+        Grid.SetColumnSpan(panel, 3);
+        row.Children.Add(panel);
         return row;
-    }
-
-    private async void RemoveLender(string key)
-    {
-        try
-        {
-            var next = SharedChats.SetLender(UsageSharing.Read(), _key, key, false);
-            PoolAccounts.SaveSharing(next);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            var dialog = new ContentDialog { Title = L10n.Text("Shared usage was left as it was"), Content = ex.Message, CloseButtonText = L10n.Text("OK") };
-            Dialogs.Prepare(dialog, XamlRoot);
-            await dialog.ShowAsync();
-            return;
-        }
-        Draw();
-        App.Instance.SyncSharingSoon();
     }
 
     private void LenderMenu_Opening(object sender, object e) =>

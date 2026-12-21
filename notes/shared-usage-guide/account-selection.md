@@ -16,6 +16,13 @@ sender, since staying costs nothing. The sender's own account takes its place
 in that order; it goes last when it has none; the request then
 goes out as Claude sent it and the service decides.
 
+**A weekly target is a preference, not another refusal.** The setting
+belongs to a login and organisation. At 50–98% used, defer that account
+until after the other eligible accounts. The default of 99% removes the
+override. If nobody else can answer, the normal hard limits still decide.
+A partial reading does not clear another window. The saved usage and last
+answer on a lender's row are for display, never permission to lend.
+
 Whatever its rank, the sender's account is also the last attempt, asked a
 second time when it ranked first and was found full, because the last answer is
 the one delivered and a lent account's answer is about a login Claude Code
@@ -33,6 +40,14 @@ front; the choice is `first` in `usage-sharing.json`, handed to the relay with
 every configuration and matched by account. It names only what was moved, and
 any account not named follows by its reset, so one added later needs no place
 given to it. "By weekly reset" empties the list.
+
+**Return to the preferred account** is off by default and only applies to
+an explicit order. For an ongoing conversation it places that order before
+the last answer, but after a manual conversation choice. A reset changes
+the next request, never one already sent. A first side-chat turn still
+uses its parent’s account. An unseen request carrying bound reasoning
+stays with its sender, and requests tied to uploaded files never move.
+See [conversation routing](conversation-routing.md) for the trade-offs.
 
 **Room is room for the model being asked for.** Some plans count a week of one
 family of models on its own and some lack a family altogether, so an account
@@ -141,153 +156,7 @@ begun half a minute later started on the wrong one of the two. The figures of
 the newer record still stand, but its resets are the ones the service last
 named while they are still ahead of the sample (`UsageMonitor.keepingResets`).
 
-**A side chat begins where its conversation is answered.** Asked for on 26
-November 2026. A question asked with `/btw` is a session of its own, so the
-relay took it for a new conversation and sent it by the rules above, though its
-first request carries every turn of the conversation it was asked in: on
-another account that reasoning is dropped and none of the cache is found. Its
-record names that conversation, but Claude writes the record seconds later,
-and a side chat is often one request long; the one measured that day sent it
-1.1 seconds after it was created. Its transcript is in place before that: a
-copy of the conversation's, then one `derived-from` line under its own id whose
-entries with `via` `launch` and `started` its id name the conversation, and
-what that one was forked from after it. So the relay, hearing from a session
-it holds nothing for whose request carries an answer already, reads the last
-four megabytes of `<session>.jsonl` (`PoolLineage`) and takes the first
-launcher it can place — answered, handed over by Graft, or moved by hand — as
-where this one was answered last. A choice made for the side chat itself still
-comes first, and once answered it stays like any conversation. Each one found
-is logged as `relay side chat`. A transcript without the line, or one not yet
-flushed, leaves the request to the ranking, and the look is taken again until
-something has answered. Sessions forked or resumed under a new id carry
-`derived-from` lines too, with other `via`s, and are left alone: nothing was
-asked of them.
+## Related rules
 
-A conversation forked from the app names its source both ways, `fork` and
-`launch` with its own id as `started`, and writes that line first, with the
-copy of the conversation after it. On 28 November 2026 a fork of an 11
-megabyte conversation answered on Claude 2 was sent by the ranking and stayed
-with its sender, Claude: its line was at byte 619 and only the last four
-megabytes were read. When the end holds no such line and the transcript is
-longer than was read, the first 256 kilobytes are read as well.
-
-**A conversation stays with the account that answered it,** whatever its model
-and however long it sat, until that account has no room, and then stays
-wherever it went. It is keyed by `X-Claude-Code-Session-Id`. Through 2.2.1 it
-stayed only while its prompt cache lived there, five minutes or an hour, and
-then went wherever the ranking said, so a conversation begun on one account's
-allowance drifted to another between turns and a person who had moved it saw it
-leave. Its cache and its reasoning are now lost once, when the account runs
-out, and not on every move. A choice made in the dropdown goes in front while
-that account has room, and is dropped once the conversation has been quiet for
-a day. An answer found elsewhere while the holder was only out of reach — a
-connection that failed twice, or a 429 naming no limit, which is the service
-being busy — moves nothing (`detour`), and the next turn goes back to the
-holder.
-
-The relay keeps where each conversation was answered in memory alone, so a
-relay started since would send every open conversation back to the ranking.
-Graft hands it the last answers the old one reported (`holders` in the
-configuration, the newest 256), and the relay's own record wins once it has
-one. The relay learns limits from the
-`anthropic-ratelimit-unified-*` headers on its own answers — fractions, resets
-in Unix seconds — and Graft pushes what the usage endpoint said with every
-configuration, so an account not yet asked is not a blank.
-
-**A conversation carrying reasoning stays where the reasoning was written.**
-Every request in a conversation carries back the reasoning the model wrote on
-earlier turns, and for the models whose reasoning is bound to the account that
-wrote it, the service honours those blocks only from that account. From any
-other, in both directions, they are dropped without a word: the answer is still
-a 200, and nothing reaches Claude Code. Measured by replaying unedited
-conversations from both accounts on this machine and counting what the service
-put back — input and cache tokens of the real request against `count_tokens` of
-the same body with the reasoning taken out: kept on the writing account every
-time, dropped on the other twelve times in twelve, and dropped again through
-Desktop's own Claude Code resuming the transcript under the other profile. The
-binding follows the token, not the body — rewriting `metadata.user_id` to the
-borrower's own, or sending none, still drops it — and it follows the block, not
-the model reading it, so nothing the relay could edit would save it. A model
-measured keeping its reasoning across the move is listed in
-`PoolRequest.reasoningTravels`; any other is taken to be bound, since holding one
-needlessly costs a little sharing and moving one costs its reasoning.
-
-So a request whose messages hold `thinking` or `redacted_thinking` blocks stays
-with the account that last answered that conversation, as every conversation
-now does, and moves only when that account has no room — then
-stays where it went, so the reasoning is lost once rather than on every turn.
-Losing it once costs a few percent more output at low effort and a fifth more
-at the highest; losing it every turn costs up to two thirds. A conversation the
-relay has not seen answered, from before it last started or with no session id,
-stays on the sender's account, where it began, and so does one last answered by
-an account no longer lent to it. The account that answered is held under the
-name the relay now counts it by: when a Claude's own login lapses and the same
-account signed in from the pane lends in its place, the name that answered is
-no longer a candidate, and holding it by that name let the conversation go by
-the ranking instead, away from an account that still had room. A request with no reasoning in it
-and nobody known to have answered it — a new conversation — goes by the
-order, which is where sharing spreads the load. A choice from the
-dropdown still moves a held conversation: a person asking is the one move, made
-on purpose, and the conversation then stays on that account. The relay does not
-add the header that would make the service report a drop, since nothing that
-cannot change accounts is altered on the way.
-
-**A conversation kept as a thread stays where the thread is.** Claude Code
-2.1.317 keeps each conversation as a thread on the service: the first request
-says `"thread":{"type":"create"}` and carries everything, and each one after
-says `"thread":{"type":"continue","previous_message_id":…}` and carries only
-the turns since. The rest is stored with the account that answered, and any
-other account answers 404 `thread_not_found`; Claude Code takes that as the
-thread having lapsed and sends the whole conversation again as a new one. The
-first live run on two accounts found every moved turn refused this way — the
-relay took the 404 for a plan that lacked something and sent the request back
-where it came from, so a move from the dropdown never stuck, while a lapsed
-thread on the sender's own account was recovered as designed. So a continuation
-is held like reasoning, whatever the model, and when the dropdown or a full
-account does move one, a `thread_not_found` from where it went is handed to
-Claude Code rather than sent home: the new thread that follows is created on
-the account the conversation moved to, and stays there. Telling that refusal
-from any other 404 means reading it, and the service compresses even its
-errors for a client that accepts it — a plain 401 comes back as brotli — so the
-second live run's moved turns were sent home all the same. A request going to
-a borrowed account now asks for `Accept-Encoding: identity`, at first a
-continued thread alone; nothing else about the answer changes, and a refusal
-still compressed is treated as before. A refusal read and found to be something else leaves its error type on
-the `relay passed over` line.
-
-Only the conversation's own turns carry a thread. Claude Code asks for a title
-and the like under the same session id with none, often of a smaller model,
-and those were overwriting which account the relay remembered for the
-conversation — the dropdown named the account that answered the title, and
-the next turn was steered there to be refused. Once a session has been seen
-with a thread, only an answer to a request with one says where it is.
-
-What comes back decides what happens next, from the status line alone. A 429
-marks the account full until the reset it names, or full for one model as
-above, and the request goes on to the
-next; a 401 on a borrowed login marks that login refused until Graft hands over
-another; a 400, 403 or 404 on a borrowed login sends the request home — to the
-sender's next attempt, not to the last in line, which with three accounts
-ranked lender, sender, lender was the other lender — since
-something in it belongs to the sender or the plan lacks it. A sender known to
-be full, there only as the last resort or already passed over on this request,
-is sure of nothing, so then the next lender is asked before it — except a 404 that
-says `thread_not_found` to a continued thread, above, which is read and
-delivered; anything else is delivered. Measured: with Claude 2's login swapped for a bogus one, the first
-request was refused, retried on Claude's own account, and Claude Code saw only
-the answer.
-
-**Some requests never move.** A body naming `"file_id":`, `"container":` or
-`"mcp_servers":` refers to an uploaded file, a code execution container or a
-connector Anthropic runs, and each belongs to one organization; another account
-asked for it answers that it does not exist. A body whose `Content-Encoding`
-is not identity cannot be read to find out, so it stays too. Keys are matched
-with their closing quote and colon, which JSON never escapes, so the same word
-in a prompt does not pin anything — and with the start of a value that makes
-them a reference (`"file_id":"`, `"container":"` or `"container":{"id":"`,
-`"mcp_servers":[{`), because a connector's tool schema can have a property of
-the same name. One does on this machine, a `"container":{"type":"object",…}`,
-and every request listing the tools carried it: the third live run found that
-pinned each full request to its sender, so the new thread Claude Code sends
-after `thread_not_found` went home and a move from the dropdown never landed,
-while the short continuations that leave the tools to the thread moved freely.
+See [conversation routing](conversation-routing.md) for side chats, manual
+choices, reasoning, threads and requests that cannot switch accounts.

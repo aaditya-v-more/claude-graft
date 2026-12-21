@@ -16,12 +16,11 @@ struct AccountsView: View {
         """)
 
     static let orderExplanation = L10n.text("""
-        Where Claudes share usage, a new conversation in the Code tab starts on \
-        the first account here that has room, and stays on it until that account \
-        has nothing left or you move it. It then goes to the next with room, and \
-        stays on that one, however long it sits and whichever week ends first by \
-        then. By weekly reset, the account whose week \
-        starts again soonest goes first, so what would be lost first is spent first.
+        A new Code conversation starts on the first account with room. By default \
+        it stays there until the limit is reached, then stays on the next available \
+        account. By weekly reset puts the account whose week ends soonest first. \
+        With My order, you can switch back automatically after a reset. An account \
+        you choose for a conversation takes priority until you select Automatic.
 
         An account with nothing left, or nothing left for the model asked for, \
         is passed over wherever it stands: a model one account has run out of \
@@ -42,6 +41,20 @@ struct AccountsView: View {
                 ForEach(Array(order.enumerated()), id: \.element) { place, key in
                     OrderRow(key: key, place: place, count: order.count)
                         .controls(key: key, pool: pool)
+                }
+                if pool.orderIsSet && order.count > 1 {
+                    Toggle(isOn: Binding(get: { pool.sharing.returnToPreferred == true },
+                                         set: { pool.setReturnToPreferred($0) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Return to the preferred account")
+                            Text("When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityAction { pool.setReturnToPreferred(pool.sharing.returnToPreferred != true) }
+                    .identified("order.return")
                 }
             } header: {
                 SectionHeader(title: "Order of use", info: Self.orderExplanation, id: "order-info") {
@@ -187,6 +200,92 @@ struct AutoSessionTimes: View {
     }
 }
 
+/// The same history beside the account and wherever it lends.
+struct LastUsedButton: View {
+    let name: String
+    let date: Date?
+    @State private var shown = false
+
+    var body: some View {
+        let title = L10n.format("Last answer from %@", name)
+        let when = date?.formatted(date: .abbreviated, time: .shortened)
+            ?? L10n.text("No answers seen by Graft yet")
+        Button { shown = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "clock.arrow.circlepath")
+                if let date {
+                    Text(Calendar.current.isDateInToday(date)
+                         ? date.formatted(date: .omitted, time: .shortened)
+                         : date.formatted(date: .numeric, time: .omitted))
+                }
+            }
+            .font(.caption.monospacedDigit())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .help(title + ": " + when)
+        .accessibilityLabel(title)
+        .accessibilityValue(when)
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.headline)
+                Text(when)
+                Text("The last answer Graft relayed on this Mac, in local time. Chats on the web, phone and cloud routines aren't counted.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14)
+            .frame(width: 270, alignment: .leading)
+        }
+    }
+}
+
+private struct WeeklyTargetButton: View {
+    let key: String
+    let name: String
+    @ObservedObject private var pool = Shared.usagePool
+    @State private var shown = false
+
+    var body: some View {
+        let target = pool.weeklyTarget(of: key)
+        let title = L10n.format("Weekly switch point for %@", name)
+        Button { shown = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.left.arrow.right")
+                Text("\(target)%")
+            }
+            .font(.caption.monospacedDigit())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(target == PoolPolicy.weeklyRange.upperBound ? Color.secondary : Color.accentColor)
+        .fixedSize()
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityValue("\(target)%")
+        .identified("order.weekly-target")
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title).font(.headline)
+                Stepper(L10n.format("Switch at %ld%%", target), value: Binding(
+                    get: { pool.weeklyTarget(of: key) }, set: { pool.setWeeklyTarget($0, for: key) }
+                ), in: PoolPolicy.weeklyRange)
+                .identified("weekly-target.percent")
+                Text("At this much weekly usage, Graft tries other accounts first. This one can still answer if none has room. Five-hour and model limits don't change. After a reset, existing chats normally stay where they moved.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(L10n.format("Reset to %ld%%", PoolPolicy.weeklyRange.upperBound)) {
+                    pool.setWeeklyTarget(PoolPolicy.weeklyRange.upperBound, for: key)
+                }
+                .disabled(target == PoolPolicy.weeklyRange.upperBound)
+                .identified("weekly-target.reset")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14)
+            .frame(width: 290, alignment: .leading)
+        }
+    }
+}
+
 /// One account: its place, what its week has left, and its controls.
 private struct OrderRow: View {
     let key: String
@@ -221,6 +320,10 @@ private struct OrderRow: View {
                     .help(line.text)
                     .identified("order.state")
             }
+            LastUsedButton(name: name, date: pool.activity(of: key).lastUsed)
+                .identified("order.last-used")
+            WeeklyTargetButton(key: key, name: name)
+                .disabled(pool.allowance(of: key) == nil)
             if count > 1 {
                 Menu {
                     Button("Use First") { pool.move(key, to: 0) }.disabled(place == 0)
@@ -236,25 +339,27 @@ private struct OrderRow: View {
                 .help("Change its place in the order")
                 .identified("order.move")
             }
-            // Its label beside it, not as the row's: a switch in a form takes
-            // the whole row for its label and leaves the name none.
-            Text("Auto-start")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-                .accessibilityHidden(true)
-            AutoSessionTimesButton(key: pool.autoStartKey(of: key), name: name)
-            AutoSessionToggle(key: pool.autoStartKey(of: key), name: name)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+            if key != UsagePoolController.commandLineKey && key != UsagePoolController.piKey {
+                // A switch in a form takes the whole row for its label and leaves the name none.
+                Text("Auto-start")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+                AutoSessionTimesButton(key: pool.autoStartKey(of: key), name: name)
+                AutoSessionToggle(key: pool.autoStartKey(of: key), name: name)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
         }
     }
 
     /// Why its sessions are not starting, when they are not; otherwise its week.
     private func line(now: Date) -> (text: String, failed: Bool) {
         if sessions.failed(key, now: now), let state = sessions.state(of: key, now: now) { return (state, true) }
-        guard let figures = pool.figures(of: key) else { return (L10n.text("No usage reported yet"), false) }
+        guard let figures = pool.activity(of: key).figures(live: pool.figures(of: key), now: now)
+        else { return (L10n.text("No usage reported yet"), false) }
         let week = L10n.format("Week %ld%%", figures.week)
         return (figures.weekReset.flatMap { Graft.countdown(to: $0, from: now) }.map { "\(week) (\($0))" } ?? week, false)
     }

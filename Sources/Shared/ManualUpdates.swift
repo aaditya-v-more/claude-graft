@@ -17,6 +17,18 @@ enum ManualUpdates {
         var createdMetadata: Bool
         var createdLibrary: Bool?
         var createdFolder: Bool?
+        var customBase: ProfileBase?
+        var customProfile: String?
+
+        var policyFolder: URL {
+            (customBase?.url ?? Graft.applicationSupport).appending(path: folder)
+        }
+
+        // One missing drive must not prevent a different profile from opening or restoring its policy.
+        var waitingForDrive: Bool {
+            guard let base = customBase, let name = customProfile, Graft.validateFolder(name) == nil else { return false }
+            return !base.owns(base.url.appending(path: name))
+        }
     }
 
     struct State: Codable {
@@ -92,14 +104,14 @@ enum ManualUpdates {
         }
     }
 
-    static func whileInstalling(_ profile: URL, _ install: () throws -> Void) throws {
+    static func whileInstalling(_ profile: URL, base: ProfileBase? = nil, _ install: () throws -> Void) throws {
         guard Graft.exists(stateFile) else { return try install() }
         try withState { state in
             try synchronize([Graft.mainProfile], state: &state)
             guard state.enabled else { return try install() }
             let held = Set(state.changes.keys)
             do {
-                try protect(profile, state: &state)
+                try protect(profile, state: &state, pending: base)
                 try install()
             } catch {
                 // A rejected shortcut must not leave a new hold on an unrelated profile.
@@ -119,7 +131,7 @@ enum ManualUpdates {
             for profile in Set(profiles) { try protect(profile, state: &state) }
         } else {
             for key in state.changes.keys.sorted() {
-                guard let change = state.changes[key] else { continue }
+                guard let change = state.changes[key], !change.waitingForDrive else { continue }
                 try restore(change)
                 state.changes[key] = nil
                 try save(state)
@@ -132,11 +144,12 @@ enum ManualUpdates {
     static func release(allBut profiles: [URL]) throws {
         guard Graft.exists(stateFile) else { return }
         let kept = Set(try profiles.map {
-            try library(for: $0).deletingLastPathComponent().lastPathComponent.lowercased()
+            try library(for: $0).deletingLastPathComponent().path.lowercased()
         })
         try withState { state in
             for key in state.changes.keys.sorted() {
-                guard let change = state.changes[key], !kept.contains(change.folder.lowercased()) else { continue }
+                guard let change = state.changes[key], !change.waitingForDrive,
+                      !kept.contains(change.policyFolder.path.lowercased()) else { continue }
                 try restore(change)
                 state.changes[key] = nil
                 try save(state)
@@ -154,19 +167,20 @@ enum ManualUpdates {
         }
     }
 
-    static func library(for profile: URL) throws -> URL {
-        guard Graft.samePath(profile.deletingLastPathComponent(), Graft.applicationSupport),
-              Graft.isNamed(profile.lastPathComponent, "Claude")
+    static func library(for profile: URL, base: ProfileBase? = nil) throws -> URL {
+        let custom = base ?? (Graft.isStandardProfile(profile) ? nil : Graft.customBase(for: profile))
+        guard custom?.owns(profile) ?? Graft.isStandardProfile(profile),
+              (custom == nil && Graft.isNamed(profile.lastPathComponent, "Claude"))
                 || Graft.validateFolder(profile.lastPathComponent) == nil
         else { throw Failure.invalidProfile }
         let folder = profile.lastPathComponent.hasSuffix("-3p")
             ? profile.lastPathComponent : profile.lastPathComponent + "-3p"
-        return try library(folder: folder)
+        return try library(folder: folder, base: custom)
     }
 
-    private static func library(folder: String) throws -> URL {
+    private static func library(folder: String, base: ProfileBase? = nil) throws -> URL {
         guard Graft.validateFolder(folder) == nil, folder.hasSuffix("-3p") else { throw Failure.invalidProfile }
-        let dir = Graft.applicationSupport.appending(path: folder).appending(path: "configLibrary")
+        let dir = (base?.url ?? Graft.applicationSupport).appending(path: folder).appending(path: "configLibrary")
         // The trusted Application Support directory may itself be relocated.
         // Check the two components beneath it directly: Foundation resolves
         // aliases differently when the final directory does not exist yet.
@@ -197,8 +211,9 @@ enum ManualUpdates {
         UUID(uuidString: id)?.uuidString.lowercased() == id
     }
 
-    private static func protect(_ profile: URL, state: inout State) throws {
-        let dir = try library(for: profile)
+    private static func protect(_ profile: URL, state: inout State, pending: ProfileBase? = nil) throws {
+        let base = pending ?? (Graft.isStandardProfile(profile) ? nil : Graft.customBase(for: profile))
+        let dir = try library(for: profile, base: base)
         let folder = dir.deletingLastPathComponent().lastPathComponent
         let metadataFile = dir.appending(path: "_meta.json")
         let hadMetadata = Graft.exists(metadataFile)
@@ -213,7 +228,7 @@ enum ManualUpdates {
         let file = dir.appending(path: id + ".json")
         var config = try readObject(file, optional: applied == nil)
         guard config["bootstrapUrl"] == nil && config["bootstrap.url"] == nil else { throw Failure.managed }
-        let key = folder + "/" + id
+        let key = (base.map { $0.owner.uuidString + "/" } ?? "") + folder + "/" + id
         let savedKeys = state.changes[key]?.keys ?? []
         var keys = savedKeys
         for name in policyKeys where config[name] != nil {
@@ -227,7 +242,8 @@ enum ManualUpdates {
             state.changes[key] = Change(folder: folder, configID: id, keys: keys,
                                         createdConfig: applied == nil, createdMetadata: !hadMetadata,
                                         createdLibrary: !Graft.exists(dir),
-                                        createdFolder: !Graft.exists(dir.deletingLastPathComponent()))
+                                        createdFolder: !Graft.exists(dir.deletingLastPathComponent()),
+                                        customBase: base, customProfile: base == nil ? nil : profile.lastPathComponent)
         }
         state.changes[key]?.keys = keys
         // The undo record lands first, including on a disk that fills up
@@ -237,7 +253,14 @@ enum ManualUpdates {
             config[saved.name].flatMap(bool) != true
         }
         for saved in state.changes[key]!.keys { config[saved.name] = true }
-        try Graft.fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let base {
+            guard base.owns(profile) else { throw Failure.invalidProfile }
+            for component in [dir.deletingLastPathComponent(), dir] where !Graft.exists(component) {
+                try Graft.fm.createDirectory(at: component, withIntermediateDirectories: false)
+            }
+        } else {
+            try Graft.fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
         if needsWrite { try writeObject(config, to: file) }
         if applied == nil {
             var entries = metadata["entries"] as? [[String: Any]] ?? []
@@ -251,7 +274,16 @@ enum ManualUpdates {
     }
 
     private static func restore(_ change: Change) throws {
-        let dir = try library(folder: change.folder)
+        let dir: URL
+        // The shortcut may already be gone. Keep its original location proof with the undo record.
+        if let base = change.customBase, let name = change.customProfile {
+            guard Graft.validateFolder(name) == nil else { throw Failure.invalidProfile }
+            dir = try library(for: base.url.appending(path: name), base: base)
+            guard dir.deletingLastPathComponent().lastPathComponent == change.folder else { throw Failure.invalidProfile }
+        } else {
+            guard change.customBase == nil, change.customProfile == nil else { throw Failure.invalidProfile }
+            dir = try library(folder: change.folder)
+        }
         guard validID(change.configID),
               change.keys.allSatisfy({ policyKeys.contains($0.name) }) else { throw Failure.invalidProfile }
         let file = dir.appending(path: change.configID + ".json")

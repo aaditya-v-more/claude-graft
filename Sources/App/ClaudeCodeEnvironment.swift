@@ -51,8 +51,9 @@ enum ClaudeCodeEnvironment {
     /// person's own appeared under the other name, and then nothing took it
     /// out: a proxy left without the certificate that makes it work, and a
     /// profile read as holding nothing while it still pointed at the relay.
-    static func read(_ profile: URL, wanted: Bool, key: Data) -> Reading? {
-        guard let outer = PoolEnvironment.outer(in: profile) else { return nil }
+    static func read(_ profile: URL, wanted: Bool, key: Data, restoring: ProfileBase? = nil) -> Reading? {
+        let location = restoring ?? (Graft.isStandardProfile(profile) ? nil : Graft.customBase(for: profile))
+        guard PoolEnvironment.verified(profile, base: location), let outer = PoolEnvironment.outer(in: profile) else { return nil }
         let current: String?
         switch outer[PoolEnvironment.field] {
         case nil, is NSNull: current = nil
@@ -99,7 +100,8 @@ enum ClaudeCodeEnvironment {
             pooled = exact ? current : seal(base.merging(lines) { _, ours in ours }, key: key)
         }
         guard let pooled else { return nil }
-        return Reading(entry: PoolEnvironment.Entry(wanted: wanted && conflict == nil, plain: plain, pooled: pooled),
+        return Reading(entry: PoolEnvironment.Entry(wanted: wanted && conflict == nil, plain: plain, pooled: pooled,
+                                                     customBase: location),
                        current: current, holding: holding, conflict: conflict)
     }
 
@@ -163,7 +165,8 @@ enum ClaudeCodeEnvironment {
 
         var readings: [String: Reading] = [:]
         for (path, profile) in profiles {
-            guard let reading = read(profile.url, wanted: profile.wants, key: key) else {
+            let restoring = profile.wants ? nil : journal.profiles[path]?.customBase
+            guard let reading = read(profile.url, wanted: profile.wants, key: key, restoring: restoring) else {
                 // The launcher still needs the old pair for removal, but must not put the lines back.
                 if !profile.wants { journal.profiles[path]?.wanted = false }
                 continue
@@ -175,28 +178,33 @@ enum ClaudeCodeEnvironment {
 
         var states: [String: State] = [:]
         for (path, profile) in profiles {
-            guard let reading = readings[path] else {
+            guard let reading = readings[path], PoolEnvironment.verified(profile.url, base: reading.entry.customBase) else {
                 states[path] = .unreadable
                 continue
             }
             var holds = reading.holding || scopedCopies(profile.url, key: key)
             if !running(profile.url) {
+                let base = reading.entry.customBase
                 SidebarSync.withLaunchLock {
-                    guard !running(profile.url) else { return }
+                    guard !running(profile.url), PoolEnvironment.verified(profile.url, base: base) else { return }
                     // Part of the lines, left by an edit: neither finished
                     // value matches it, so a launcher's swap could never take
                     // them out. Graft read this very value and holds the key,
                     // so it puts the value without them in its place first.
                     let entry = reading.entry
                     if reading.holding, let current = reading.current, current != entry.plain, current != entry.pooled {
-                        let written = PoolEnvironment.write(entry.plain, into: profile.url, replacing: .value(current))
+                        let written = PoolEnvironment.write(entry.plain, into: profile.url, replacing: .value(current), base: base)
                         Diagnostics.note("pool.environment partial lines removed",
                                          ["profile": profile.url.lastPathComponent, "ok": written])
                     }
                     PoolEnvironment.settle(beforeOpening: profile.url) { relayReady }
-                    removeScopedCopies(profile.url, key: key)
+                    removeScopedCopies(profile.url, key: key, base: base)
                 }
-                holds = holdsLines(profile.url, key: key)
+                guard PoolEnvironment.verified(profile.url, base: base) else {
+                    states[path] = .unreadable
+                    continue
+                }
+                holds = holdsLines(profile.url, key: key, restoring: base)
             }
             if let name = reading.conflict, profile.wants {
                 states[path] = .conflict(name, holding: holds)
@@ -223,9 +231,9 @@ enum ClaudeCodeEnvironment {
 
     /// Whether this Claude's Claude Code may still be pointed at the relay,
     /// which is what keeps the relay up.
-    static func holdsLines(_ profile: URL, key: Data) -> Bool {
+    static func holdsLines(_ profile: URL, key: Data, restoring: ProfileBase? = nil) -> Bool {
         if scopedCopies(profile, key: key) { return true }
-        return read(profile, wanted: false, key: key)?.holding ?? false
+        return read(profile, wanted: false, key: key, restoring: restoring)?.holding ?? false
     }
 
     /// Claude keeps what a folder's own environment inherited from this one
@@ -244,7 +252,7 @@ enum ClaudeCodeEnvironment {
     /// is theirs and stays where it is. Graft's to do, with the key, and only
     /// with the profile closed under the launch lock.
     @discardableResult
-    static func removeScopedCopies(_ profile: URL, key: Data) -> Bool {
+    static func removeScopedCopies(_ profile: URL, key: Data, base: ProfileBase?) -> Bool {
         guard let scoped = scopedObject(profile, key: key) else { return false }
         let (kept, found) = withoutLines(scoped.object)
         guard found,
@@ -253,7 +261,7 @@ enum ClaudeCodeEnvironment {
               let sealed = ClaudeCredentials.seal(json, key: key)
         else { return false }
         let written = PoolEnvironment.write(sealed, field: PoolEnvironment.scopedField, into: profile,
-                                            replacing: .value(scoped.original))
+                                            replacing: .value(scoped.original), base: base)
         Diagnostics.note("pool.environment scoped copies removed",
                          ["profile": profile.lastPathComponent, "ok": written])
         return written

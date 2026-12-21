@@ -925,6 +925,31 @@ response, payload, went = ask(conn, crowd[7], session="s94", body=first_turn(b"c
 check([w["token"] for w in went] == [crowd[0]], "and an order set over twenty is kept")
 check(len(control({})["members"]) == 20, "the relay reports on all twenty")
 
+def target_pool(age, week, returning=False, lender_five=0.1, **more):
+    home = dict(pushed(now + 86400, age), week=week)
+    spare = dict(pushed(now + 5 * 86400, age), fiveHour=lender_five)
+    control({"configure": dict({"enabled": True, "members": [
+        dict(member("N00", crowd[0], borrows=["N01"]), weeklyTarget=90, limits=home),
+        dict(member("N01", crowd[1]), limits=spare)],
+        "first": ["N00", "N01"], "returnToPreferred": returning}, **more)})
+
+def answers_on(index):
+    response, _, went = ask(conn, crowd[0], session="weekly-target")
+    return response.status == 200 and [w["token"] for w in went] == [crowd[index]]
+
+target_pool(170, 0.89)
+check(answers_on(0), "below the weekly target, the first account in the order answers")
+target_pool(171, 0.90)
+check(answers_on(1), "at the target a lender answers in the same conversation")
+target_pool(172, 0.10)
+check(answers_on(1), "with the default settings a reset leaves the conversation on the lender")
+target_pool(173, 0.10, returning=True)
+check(answers_on(0), "automatic return resumes on the preferred account as soon as it has room")
+target_pool(174, 0.10, returning=True, assignments={"weekly-target": "N01"})
+check(answers_on(1), "a choice for one conversation still comes before automatic return")
+target_pool(175, 0.94, returning=True, lender_five=0.98)
+check(answers_on(0), "the weekly reserve is available if the lender's five-hour window fills")
+
 control({"configure": {"enabled": False, "members": [member("A", "tok-A", borrows=["B", "C"]), member("B", "tok-B")]}})
 response, payload, went = ask(conn, "tok-A", session="s10")
 check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everything as Claude sent it")
@@ -1149,16 +1174,18 @@ os.chmod(copy, 0o755)
 gone_support = os.path.join(gone, "support")
 gone_pool = os.path.join(gone_support, "ClaudeGraft", "pool")
 os.makedirs(gone_pool)
-def claude(name, field):
-    path = os.path.join(gone, name)
+def claude(name, field, parent=gone_support):
+    path = os.path.join(parent, name)
     os.makedirs(path)
     with open(os.path.join(path, "ccd-environment-config.json"), "w") as f: json.dump({"envVars": field, "kept": 1}, f)
     return path
 def environment(path):
     with open(os.path.join(path, "ccd-environment-config.json")) as f: return json.load(f)
 closed_claude, open_claude = claude("Closed", "pooled-1"), claude("Open", "pooled-2")
+unverified = claude("Unrelated", "pooled-3", gone)
 with open(os.path.join(gone_pool, "environment.json"), "w") as f:
     json.dump({"profiles": {closed_claude: {"wanted": True, "plain": "plain-1", "pooled": "pooled-1"},
+                            unverified: {"wanted": True, "plain": "plain-3", "pooled": "pooled-3"},
                             open_claude: {"wanted": True, "pooled": "pooled-2"}}}, f)
 still_open = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--user-data-dir=" + open_claude])
 gone_args = [copy, "--support", gone_support, "--port", str(free_port()), "--socket", "g.sock",
@@ -1178,6 +1205,8 @@ shutil.rmtree(os.path.join(gone_support, "ClaudeGraft"))
 time.sleep(2)
 check(environment(closed_claude) == {"envVars": "plain-1", "kept": 1},
       "once its file has gone, a closed Claude gets back what it held before sharing, from the journal it read last")
+check(environment(unverified) == {"envVars": "pooled-3", "kept": 1},
+      "a journal path outside Application Support cannot authorize an environment write on its own")
 check(environment(open_claude)["envVars"] == "pooled-2" and left.poll() is None,
       "while one still open keeps the lines and the relay keeps answering it")
 check(not os.path.exists(os.path.join(gone_support, "ClaudeGraft")),

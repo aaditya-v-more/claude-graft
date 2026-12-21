@@ -162,7 +162,7 @@ enum SidebarSync {
                 guard code.lastPathComponent == "claude-code-sessions",
                       let account = Graft.account(of: profile),
                       store.deletingLastPathComponent().lastPathComponent == account,
-                      Graft.samePath(profile.deletingLastPathComponent(), Graft.applicationSupport)
+                      Graft.hasProfileParent(profile)
                 else { return nil }
                 return profile
             }

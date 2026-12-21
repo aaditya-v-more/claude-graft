@@ -65,6 +65,8 @@ struct PoolLimits: Codable, Equatable {
     var fiveHourReset: Date?
     var week: Double
     var weekReset: Date?
+    /// False for partial headers with no known week. Older readings always included it.
+    var hasWeek: Bool? = nil
     /// Set when the service said no outright, until the time it named.
     var refusedUntil: Date?
     var observed: Date
@@ -92,7 +94,7 @@ struct PoolLimits: Codable, Equatable {
     /// so the relay learns an account's state from the very requests it sends
     /// there. Nil when the answer carried none, which is any request that
     /// never reached the model.
-    static func parse(_ headers: [(String, String)], now: Date = Date()) -> PoolLimits? {
+    static func parse(_ headers: [(String, String)], now: Date = Date(), keeping prior: PoolLimits? = nil) -> PoolLimits? {
         func value(_ name: String) -> String? {
             headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1
         }
@@ -118,6 +120,24 @@ struct PoolLimits: Codable, Equatable {
         // A week of one model spent leaves the account open to every other.
         if status == "rejected", !PoolPolicy.countsOneModel(value(prefix + "representative-claim")) {
             limits.refusedUntil = date(prefix + "reset") ?? now.addingTimeInterval(60)
+        }
+        // A status-only 429 is not a new reading, and one window can't reset the other.
+        if five == nil, week == nil, var prior {
+            prior.refusedUntil = limits.refusedUntil ?? prior.refusedUntil
+            return prior
+        }
+        if week == nil {
+            limits.hasWeek = prior?.hasWeek ?? (prior != nil)
+            limits.week = prior?.week ?? 0
+            limits.weekReset = prior?.weekReset
+        } else if limits.weekReset == nil, let reset = prior?.weekReset, reset > now {
+            limits.weekReset = reset
+        }
+        if five == nil, let prior {
+            limits.fiveHour = prior.fiveHour
+            limits.fiveHourReset = prior.fiveHourReset
+        } else if limits.fiveHourReset == nil, let reset = prior?.fiveHourReset, reset > now {
+            limits.fiveHourReset = reset
         }
         return limits
     }
@@ -161,6 +181,7 @@ enum PoolPolicy {
     /// account anyway; the margin only saves the round trip.
     static let fiveHourCeiling = 0.98
     static let weekCeiling = 0.99
+    static let weeklyRange = 50...99
 
     struct Account: Equatable {
         var id: String
@@ -170,6 +191,13 @@ enum PoolPolicy {
         /// Said no to the model being asked for, and may yet take another:
         /// its week of that model spent, or a plan without it.
         var shut = false
+        var weeklyTarget: Int? = nil
+
+        func reachedTarget(at now: Date) -> Bool {
+            guard let weeklyTarget, PoolPolicy.weeklyRange.contains(weeklyTarget), let limits,
+                  (limits.weekReset ?? .distantFuture) > now else { return false }
+            return limits.week >= Double(weeklyTarget) / 100
+        }
     }
 
     /// The limits that count one family of models alone, as the service
@@ -248,17 +276,27 @@ enum PoolPolicy {
         for id in (ownFirst ? [own] : []) + prefer.reversed() {
             if let index = ids.firstIndex(of: id) { ids.insert(ids.remove(at: index), at: 0) }
         }
+        // A target saves room, but isn't a refusal. Keep the same order as a
+        // fallback if every account reached its target or the others say no.
+        let deferred = Set(open.filter { $0.reachedTarget(at: now) }.map(\.id))
+        if !deferred.isEmpty {
+            ids = ids.filter { !deferred.contains($0) } + ids.filter { deferred.contains($0) }
+        }
         if !ids.contains(own) { ids.append(own) }
         return ids
     }
 
-    /// Who goes in front of the ranking for a conversation: the account
-    /// somebody chose for it, then the one that answered it last, whatever
-    /// its model and however long it sat. A request only its writer can read,
-    /// with nobody known to have answered, stays with its sender.
-    static func preferred(assigned: String?, holder: String?, bound: Bool, own: String) -> [String] {
-        var prefer = [assigned, holder].compactMap { $0 }
-        if bound, holder == nil { prefer.append(own) }
+    /// A choice for the conversation comes first. Only an explicit return
+    /// order can move it off the account that answered last while it has room.
+    /// With the writer unknown, a bound request stays with its sender.
+    static func preferred(assigned: String?, holder: String?, bound: Bool, own: String,
+                          returnOrder: [String] = []) -> [String] {
+        var prefer = [String]()
+        if let assigned { prefer.append(assigned) }
+        if let holder {
+            prefer += returnOrder
+            if !returnOrder.contains(holder) { prefer.append(holder) }
+        } else if bound { prefer.append(own) }
         return prefer
     }
 
@@ -444,6 +482,7 @@ struct PoolMember: Codable, Equatable {
     /// The members whose accounts may answer this one's Claude Code. Each
     /// Claude has its own list; nobody borrows from an account it was not given.
     var borrowsFrom: [String]?
+    var weeklyTarget: Int? = nil
 }
 
 /// What a session's transcript says of the session that started it.
@@ -511,6 +550,8 @@ struct PoolConfiguration: Codable, Equatable {
     /// The accounts somebody wants used up first, first one first. Any not
     /// named follow in the order of their weekly resets.
     var first: [String]?
+    /// Apply the manual order to existing conversations as well as new ones.
+    var returnToPreferred: Bool?
     /// A new conversation begins on its sender's account while that has room.
     var ownFirst: Bool?
     /// Accounts somebody chose for the next conversation a Claude begins. The

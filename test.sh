@@ -11,6 +11,7 @@ mkdir -p "$BUILD"
 swiftc -swift-version 5 \
     -target "$(uname -m)-apple-macos${MACOS_DEPLOYMENT_TARGET:-13.0}" \
     "$ROOT/Sources/Shared/GraftCore.swift" \
+    "$ROOT/Sources/Shared/ProfileBase.swift" \
     "$ROOT/Sources/Shared/SidebarSync.swift" \
     "$ROOT/Sources/Shared/SidebarStorage.swift" \
     "$ROOT/Sources/Shared/Diagnostics.swift" \
@@ -56,6 +57,7 @@ swiftc -swift-version 5 \
 swiftc -swift-version 5 \
     -target "$(uname -m)-apple-macos${MACOS_DEPLOYMENT_TARGET:-13.0}" \
     "$ROOT/Sources/Shared/GraftCore.swift" \
+    "$ROOT/Sources/Shared/ProfileBase.swift" \
     "$ROOT/Sources/Shared/SidebarSync.swift" \
     "$ROOT/Sources/Shared/SidebarStorage.swift" \
     "$ROOT/Sources/Shared/Diagnostics.swift" \

@@ -956,7 +956,7 @@ do {
         .deletingLastPathComponent().appending(path: "Sources/App/ContentView.swift"), encoding: .utf8)) ?? ""
     check(window.contains("store.deletionRefusal(of: shortcut, deletingProfile: alsoProfile,")
             && window.contains("pendingDeletionIsOpen = Graft.isRunning(profile: shortcut.profileDir)")
-            && window.contains("if !pendingDeletionIsOpen {"),
+            && window.contains("if !pendingDeletionIsOpen, let pendingDeletion, store.shortcut(pendingDeletion)?.profileBase == nil"),
           "the window asks whether the Claude is open before offering to delete its profile, and again before deleting")
 
     try? fm.removeItem(at: cased)
@@ -1279,6 +1279,101 @@ do {
     check(thrown != nil, "a shortcut with a path for a folder cannot be installed")
     check(!fm.fileExists(atPath: support.appending(path: "../Escaped").path),
           "and nothing is created outside Application Support")
+}
+
+section("Custom base folders")
+
+do {
+    let saved = Graft.applicationSupportOverride
+    Graft.applicationSupportOverride = root.appending(path: "custom-support")
+    defer { Graft.applicationSupportOverride = saved }
+    let base = root.appending(path: "New location")
+    try fm.createDirectory(at: base, withIntermediateDirectories: false)
+    let draft = Shortcut(name: "Travel", source: .own)
+    let store = ShortcutStore()
+    store.shortcuts = [draft]
+    let original = store.shortcuts
+    let alias = root.appending(path: "Linked location")
+    try fm.createSymbolicLink(at: alias, withDestinationURL: base)
+    for path in [alias, Graft.applicationSupport, Graft.graftFolder] {
+        check((try? ProfileBase(choosing: path, owner: draft.id)) == nil,
+              "neither a link nor a folder under Application Support is a custom base")
+    }
+    var target = draft
+    let chosen = try ProfileBase(choosing: base, owner: draft.id)
+    target.profileBase = chosen
+    let profile = target.profileDir
+    let config = GraftConfig(profileDir: profile.path)
+    let borrower = GraftConfig(profileDir: draft.profileDir.path, sourceDir: profile.path)
+    check(!config.validForShortcut && !borrower.validForShortcut,
+          "a bundle alone cannot authorize a custom profile or source")
+    try fm.createDirectory(at: profile, withIntermediateDirectories: false)
+    check((try? Installer.install(target, sourceDir: nil)) == nil && Graft.isDirectory(profile),
+          "a custom profile cannot adopt or remove an existing directory")
+    try fm.removeItem(at: profile)
+    let policy = chosen.url.appending(path: draft.folder + "-3p")
+    check((try? chosen.create(policy)) == nil && !Graft.exists(policy),
+          "a custom profile cannot be given the name of another profile's update folder")
+    try fm.createSymbolicLink(at: policy, withDestinationURL: Graft.graftFolder)
+    check((try? Installer.install(target, sourceDir: nil)) == nil && !Graft.exists(profile),
+          "an existing update folder or link prevents custom profile creation")
+    try fm.removeItem(at: policy)
+    try ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile])
+    let refused = try? Installer.install(target, sourceDir: nil, replacing: draft, among: original) { publish in
+        try publish()
+        throw CocoaError(.fileWriteUnknown)
+    }
+    check(refused == nil && !Graft.exists(profile) && !Graft.exists(policy),
+          "failed registration rolls back only the new empty profile and its policy")
+    let bundle = try Installer.install(target, sourceDir: nil, replacing: draft, among: original) { publish in
+        try store.recordInstallation(target, among: original, publish: publish)
+    }
+    guard let installed = store.shortcut(draft.id) else { throw CocoaError(.fileReadUnknown) }
+    check(installed.profileBase == chosen && ShortcutStore().shortcut(draft.id)?.availableProfile == profile
+            && !Graft.exists(draft.profileDir), "the selected base survives a reload without creating a default copy")
+    check(config.validForShortcut && borrower.validForShortcut && Graft.shortcutProfiles().contains(profile),
+          "a registered custom profile can launch, supply chats and receive session records")
+    check((try? ProfileBase(choosing: profile, owner: UUID())) == nil,
+          "a custom profile cannot be used as another profile's base")
+    check(Graft.exists(policy.appending(path: "configLibrary/_meta.json")),
+          "manual updates use the custom profile's own policy library")
+    let moved = root.appending(path: "Original location")
+    try fm.moveItem(at: chosen.url, to: moved)
+    Graft.apply(config)
+    try ManualUpdates.setEnabled(false, profiles: [Graft.mainProfile])
+    try ManualUpdates.release(allBut: [Graft.mainProfile])
+    try ManualUpdates.synchronize([Graft.mainProfile])
+    check(try ManualUpdates.readState().changes.values.map(\.customBase) == [chosen],
+          "an offline policy waits for its drive without blocking unrelated launches or settings")
+    check(!config.validForShortcut && !borrower.validForShortcut && !Graft.exists(chosen.url)
+            && (try? Installer.install(installed, sourceDir: nil, replacing: installed)) == nil,
+          "an unplugged volume is not recreated by a launcher or update")
+    try fm.createSymbolicLink(at: chosen.url, withDestinationURL: moved)
+    check(!config.validForShortcut && installed.availableProfile == nil,
+          "a redirected base is refused even when it leads to the original data")
+    try fm.removeItem(at: chosen.url)
+    try fm.moveItem(at: moved, to: chosen.url)
+    try ManualUpdates.synchronize([profile])
+    check(!Graft.exists(policy), "the pending update policy is restored after the drive returns")
+    try ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile, profile])
+    let oldProfile = chosen.url.appending(path: "Saved profile")
+    try fm.moveItem(at: profile, to: oldProfile)
+    try fm.copyItem(at: oldProfile, to: profile)
+    check(!config.validForShortcut && (try? ManualUpdates.library(for: profile)) == nil,
+          "a substituted folder cannot borrow the old profile's receipt or settings")
+    try fm.removeItem(at: profile)
+    try fm.moveItem(at: oldProfile, to: profile)
+    check(config.validForShortcut, "reconnecting the original folder restores access")
+    let data = profile.appending(path: "keep-me")
+    try Data("mine".utf8).write(to: data)
+    check(store.delete(draft.id, deletingProfile: true) != nil && Graft.exists(bundle),
+          "profile deletion outside Application Support is refused even by a direct request")
+    check(store.delete(draft.id) == nil && !Graft.exists(bundle) && !config.validForShortcut,
+          "removing the shortcut also revokes its launcher")
+    try ManualUpdates.release(allBut: [Graft.mainProfile])
+    check(Graft.exists(data) && !Graft.exists(policy), "the profile survives removal and only its update policy is undone")
+} catch {
+    check(false, "custom profile checks finish: \(error)")
 }
 
 // MARK: - Awkward names
@@ -2308,7 +2403,7 @@ do {
     // that the money has nowhere to go.
     check(![links, site, readme].contains(where: { $0.contains("github.com/sponsors") }),
           "and nothing still offers the sponsor page that cannot take the money")
-    check(read("Sources/App/ShortcutDetail.swift").contains(".frame(width: Self.folderBoxWidth(for: shortcut.folder))"),
+    check(read("Sources/App/ShortcutDetail.swift").contains(".frame(width: Self.folderBoxWidth(for: folderDraft ?? shortcut.folder))"),
           "the folder box grows to show a new Claude's numbered folder whole")
     check(read("Sources/App/ContentView.swift").contains("ViewThatFits(in: .horizontal)")
             && read("Sources/App/Links.swift").contains(".fixedSize()"),
@@ -7705,6 +7800,112 @@ do {
     check(reads == beforeReads, "independent profiles never open the sidebar helper")
 }
 
+section("Weekly switch points and lender activity")
+
+do {
+    let login = Allowance(account: "Login", organization: "Personal")
+    let single = Allowance.names(["main": login, "old": Allowance(account: "login")], forStorage: true)
+    let split = Allowance.names(["main": login, "copy": Allowance(account: "LOGIN", organization: "personal"),
+                                 "work": Allowance(account: "login", organization: "team")], forStorage: true)
+    let key = single["main"]!
+    check(single["old"] == key && split["copy"] == key && split["work"] != key,
+          "a weekly target follows the allowance across aliases and adding another organization")
+    let old = Data(#"{"lenders":{},"assignments":{}}"#.utf8)
+    var sharing = try! JSONDecoder().decode(UsageSharing.self, from: old)
+    check(sharing.weeklyTarget(for: key) == nil, "old settings keep the normal weekly limit")
+    sharing.setWeeklyTarget(90, for: key)
+    sharing.setWeeklyTarget(49, for: key)
+    let saved = try! JSONEncoder().encode(sharing)
+    sharing = try! JSONDecoder().decode(UsageSharing.self, from: saved)
+    check(sharing.weeklyTarget(for: key) == 90 && sharing.weeklyTarget(for: split["work"]!) == nil,
+          "a valid switch point survives a restart and a bad edit without affecting another allowance")
+    sharing.setWeeklyTarget(99, for: key)
+    check(sharing.weeklyTargets == nil, "99 removes the last override")
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let reading = PoolLimits(fiveHourPercent: 76, fiveHourReset: now + 60,
+                             weekPercent: 90, weekReset: now + 600, observed: now)
+    let own = PoolPolicy.Account(id: "own", limits: reading, usable: true, weeklyTarget: 90)
+    var work = PoolPolicy.Account(id: "work", limits: reading, usable: true)
+    func ranked(_ lender: PoolPolicy.Account, at date: Date) -> [String] {
+        PoolPolicy.order(own: "own", accounts: [own, lender], prefer: ["own"], ownFirst: true, family: "opus", now: date)
+    }
+    check(ranked(work, at: now) == ["work", "own"] && ranked(work, at: now + 600) == ["own", "work"],
+          "precisely at the target, another account goes first until the week resets")
+    work.weeklyTarget = 50
+    check(ranked(work, at: now) == ["own", "work"], "if all have reached their targets the usual order still works")
+    work.weeklyTarget = nil
+    work.limits?.models = ["opus": .init(used: 0.99, reset: now + 60)]
+    check(ranked(work, at: now) == ["own"], "a target cannot revive a lender out of the model")
+    work.limits?.models = nil
+    work.limits?.fiveHour = 0.98
+    check(ranked(work, at: now) == ["own"], "nor one out of its five hours")
+    work.limits?.fiveHour = 0
+    work.limits?.week = 0.99
+    check(ranked(work, at: now) == ["own"], "nor one at the normal weekly limit")
+
+    let finished = DispatchSemaphore(value: 0)
+    let answers = OSAllocatedUnfairLock(initialState: [String]())
+    Task.detached {
+        let relay = PoolState()
+        let members = [PoolMember(id: "own", name: "Own", identify: [], limits: reading, borrowsFrom: ["work"]),
+                       PoolMember(id: "work", name: "Work", identify: [], token: "work", limits: reading, weeklyTarget: 90)]
+        var config = PoolConfiguration(enabled: true, members: members, holders: ["chat": "work"], first: ["work"])
+        await relay.configure(config, now: now)
+        let held = await relay.plan(own: "own", session: "chat", pinned: false, now: now)
+        await relay.observe("work", [("anthropic-ratelimit-unified-status", "rejected"),
+                                     ("anthropic-ratelimit-unified-representative-claim", "seven_day_opus")], now: now + 1)
+        await relay.observe("work", [("anthropic-ratelimit-unified-5h-utilization", "0.24")], now: now + 2)
+        let partial = await relay.plan(own: "own", session: "chat", pinned: false, now: now + 2)
+        config.members[0].weeklyTarget = 90
+        config.members[1].weeklyTarget = nil
+        await relay.configure(config, now: now)
+        let bound = await relay.plan(own: "own", session: "unseen", pinned: false, bound: true, now: now)
+        let fresh = await relay.plan(own: "own", session: "new", pinned: false, now: now)
+        answers.withLock { $0 = [held, partial, bound, fresh].compactMap { $0.first?.member } }
+        finished.signal()
+    }
+    check(finished.wait(timeout: .now() + 5) == .success && answers.withLock({ $0 }) == ["own", "own", "own", "work"],
+          "a lender at its target still yields after partial headers, but unknown reasoning stays with its sender")
+
+    var activity = AccountActivity()
+    var reply = PoolMemberStatus(id: "work", limits: reading, served: 1, lastServed: now, tokenRefused: false)
+    activity.record(reply)
+    reply.lastServed = now - 30
+    reply.limits?.week = 0.40
+    reply.limits?.observed = now - 30
+    activity.record(reply)
+    let snapshot = try! JSONEncoder().encode(activity)
+    let restored = try! JSONDecoder().decode(AccountActivity.self, from: snapshot)
+    let first = restored.figures(live: nil, now: now), reset = restored.figures(live: nil, now: now + 60)
+    check(restored.lastUsed == now && first?.fiveHour == 76 && first?.week == 90,
+          "a lender's newest answer and figures survive older readings and a restart")
+    check(reset?.fiveHour == 0 && reset?.fiveHourReset == nil && reset?.week == 90
+            && restored.figures(live: nil, now: now + 600)?.week == 0,
+          "each saved window clears at its own reset even without another answer")
+    let live = Graft.Usage(fiveHour: nil, week: 93, organization: nil, sampled: now + 1)
+    check(restored.figures(live: live, now: now + 2) == live,
+          "a newer local reading wins and an account without a five-hour limit still has none")
+    let rejected = [("anthropic-ratelimit-unified-status", "rejected")]
+    reply.limits = PoolLimits.parse(rejected, now: now + 10)
+    activity.record(reply)
+    check(activity.limits?.week == 0.9 && activity.limits?.observed == now,
+          "a refusal without figures does not replace a saved week with zero")
+    let denial = PoolLimits.parse(rejected, now: now + 10, keeping: reading)
+    check(denial?.refusedUntil == now + 70 && denial?.observed == now && denial?.weekReset == now + 600,
+          "a status-only refusal keeps the original sample, reset and protection")
+    let weekly = PoolLimits.parse([("anthropic-ratelimit-unified-7d-utilization", "0.94")],
+                                  now: now + 1, keeping: reading)
+    check(weekly?.fiveHour == 0.76 && weekly?.fiveHourReset == now + 60 && weekly?.weekReset == now + 600,
+          "a weekly figure alone cannot erase the other window or a known reset")
+    let undated = AccountActivity(lastUsed: now, limits: PoolLimits(
+        fiveHourPercent: 98, fiveHourReset: nil, weekPercent: 82, weekReset: nil, observed: now))
+    let tomorrow = undated.figures(live: nil, now: now + 86_400)
+    check(tomorrow?.fiveHour == 0 && tomorrow?.week == 82
+          && undated.figures(live: nil, now: now + 8 * 86_400) == nil && undated.lastUsed == now,
+          "saved readings without reset dates age out by window without losing the last answer")
+}
+
 // MARK: - Usage pool
 
 section("Usage pool")
@@ -7797,6 +7998,57 @@ do {
           "a request only its writer can read stays with its sender when nobody is known to have answered it")
     check(held(by: nil).isEmpty && order([later, own, soon], prefer: held(by: nil)).first == "soon",
           "and a new conversation goes where the ranking says")
+
+    do {
+        let finished = DispatchSemaphore(value: 0)
+        let answers = OSAllocatedUnfairLock(initialState: [String: String]())
+        Task.detached {
+            let relay = PoolState()
+            let members = [PoolMember(id: "own", name: "Own", identify: [], borrowsFrom: ["work", "other"]),
+                           PoolMember(id: "work", name: "Work", identify: [], token: "work"),
+                           PoolMember(id: "other", name: "Other", identify: [], token: "other")]
+            var config = PoolConfiguration(enabled: true, members: members, first: ["work", "other", "own"])
+            func first(_ session: String = "chat", after seconds: TimeInterval, pinned: Bool = false) async -> String? {
+                await relay.plan(own: "own", session: session, pinned: pinned, bound: true,
+                                 now: now + seconds).first?.member
+            }
+            var result = [String: String]()
+            await relay.configure(config, now: now)
+            await relay.served(by: "other", from: "own", session: "chat", status: 200,
+                               passedOver: [], model: nil, now: now)
+            result["default"] = await first(after: 1)
+            config.returnToPreferred = true
+            await relay.configure(config, now: now + 2)
+            await relay.apply(.exhausted(until: now + 60), to: "work", now: now + 2)
+            result["full"] = await first(after: 59)
+            result["reset"] = await first(after: 61)
+            result["pinned"] = await first(after: 61, pinned: true)
+            result["unknown"] = await first("unknown", after: 61)
+            await relay.served(by: "other", from: "other", session: "mirrored", status: 200,
+                               passedOver: [], model: nil, now: now + 61)
+            result["mirrored"] = await first("mirrored", after: 61)
+            await relay.learn(launchers: ["chat"], of: "side")
+            result["side"] = await first("side", after: 61)
+            config.assignments = ["chat": "own"]
+            await relay.configure(config, now: now + 62)
+            result["chosen"] = await first(after: 62)
+            config.assignments = nil
+            config.first = nil
+            await relay.configure(config, now: now + 63)
+            result["weekly"] = await first(after: 63)
+            answers.withLock { $0 = result }
+            finished.signal()
+        }
+        check(finished.wait(timeout: .now() + 5) == .success, "the relay answers across a reset")
+        let result = answers.withLock { $0 }
+        check(result["default"] == "other" && result["weekly"] == "other",
+              "only an explicit order with return turned on can displace the last answer")
+        check(result["mirrored"] == "other", "a different sender's last answer does not trigger automatic return")
+        check(result["full"] == "other" && result["reset"] == "work" && result["chosen"] == "own",
+              "return waits for room and never outranks a choice for the conversation")
+        check(result["pinned"] == "own" && result["unknown"] == "own" && result["side"] == "other",
+              "return leaves sender-only requests, unknown reasoning and the start of a side chat alone")
+    }
 
     // A side chat's transcript: its conversation's lines, then its own.
     do {
@@ -8469,6 +8721,21 @@ do {
     check(UsagePoolController().lenders(of: pi) == ["second"] && pool.borrowers(of: "second") == [pi]
             && pool.name(of: pi) == "Pi",
           "Pi is given accounts to draw on the same way, under its own name")
+    do {
+        let desktop = Allowance(account: "me", organization: "home")
+        let work = Allowance(account: "me", organization: "work")
+        pool.learnAccounts([main: desktop, cli: work, pi: work])
+        check(pool.everyone == [main, pi], "a standalone borrower has a weekly switch point even without a desktop profile")
+        pool.setWeeklyTarget(85, for: pi)
+        pool.addLender(main, to: cli)
+        check(pool.everyone == [main, cli] && pool.weeklyTarget(of: cli) == 85 && pool.weeklyTarget(of: main) == 99,
+              "two external borrowers on one allowance share a single switch point, not another team's")
+        pool.setWeeklyTarget(99, for: cli)
+        pool.learnAccounts([main: desktop, cli: desktop])
+        check(pool.everyone == [main], "neither an unknown login nor a desktop alias adds a second account row")
+        pool.removeLender(main, from: cli)
+        pool.learnAccounts([:])
+    }
     pool.removeLender("second", from: pi)
     check(pool.sharing.lenders.isEmpty, "and given nothing, Pi has no entry left")
     check(reading("PiView.swift").contains("showPage(ContentView.accountsID)")
@@ -8960,9 +9227,8 @@ do {
             .flatMap { ClaudeCredentials.unseal($0, key: key) } == Data(#"{"A":"1","B":"/x/y"}"#.utf8),
           "variables are written compact and in order, slashes left alone, the way Claude writes them")
 
-    let profiles = support.appending(path: "PoolProfiles")
     func profile(_ name: String, _ object: [String: Any]?) -> URL {
-        let url = profiles.appending(path: name)
+        let url = support.appending(path: "Pool-" + name)
         try? fm.removeItem(at: url)
         try! fm.createDirectory(at: url, withIntermediateDirectories: true)
         if let object {
@@ -9118,6 +9384,48 @@ do {
     check(states[PoolEnvironment.key(for: closed)] == .waiting && variables(field(closed)) == existing,
           "with no relay to send it to, a Claude is not pointed at one")
     _ = ClaudeCodeEnvironment.settle(wanted: [:], key: key, relay: nil, relayReady: false, running: { _ in false })
+
+    do {
+        let previous = Graft.applicationSupportOverride
+        Graft.applicationSupportOverride = root.appending(path: "Custom pool settings")
+        defer { Graft.applicationSupportOverride = previous }
+        let store = ShortcutStore()
+        var item = Shortcut(name: "Portable", source: .own)
+        let location = root.appending(path: "Other drive")
+        try fm.createDirectory(at: location, withIntermediateDirectories: false)
+        let base = try ProfileBase(choosing: location, owner: item.id)
+        item.profileBase = base
+        item.installedName = item.name
+        let portable = item.profileDir
+        try base.create(portable)
+        store.shortcuts = [item]
+        let path = PoolEnvironment.key(for: portable)
+        let environmentFile = PoolEnvironment.file(in: portable)
+        try JSONSerialization.data(withJSONObject: ["envVars": seal(existing)]).write(to: environmentFile)
+        func settlePortable(_ wants: [URL: Bool]) -> ClaudeCodeEnvironment.State? {
+            ClaudeCodeEnvironment.settle(wanted: wants, key: key, relay: nil, relayReady: true, running: { _ in false })[path]
+        }
+        check(settlePortable([portable: true]) == .on && PoolEnvironment.readJournal().profiles[path]?.customBase == base,
+              "sharing keeps the original custom profile's proof with its environment")
+        let pooled = try Data(contentsOf: environmentFile)
+        let moved = base.url.appending(path: "Saved portable profile")
+        try fm.moveItem(at: portable, to: moved)
+        store.shortcuts = []
+        check(settlePortable([:]) == .unreadable && PoolEnvironment.readJournal().profiles[path]?.wanted == false
+                && !Graft.exists(portable), "a missing custom profile keeps its undo entry without being recreated")
+        try fm.copyItem(at: moved, to: portable)
+        PoolEnvironment.settle(beforeOpening: portable) { true }
+        _ = PoolEnvironment.takeOutLines { _ in false }
+        check(settlePortable([:]) == .unreadable && (try? Data(contentsOf: environmentFile)) == pooled,
+              "neither a launcher, uninstall nor a sharing pass changes a substitute profile with a copied receipt")
+        try fm.removeItem(at: portable)
+        try fm.moveItem(at: moved, to: portable)
+        check(settlePortable([:]) == .off && variables(field(portable)) == existing
+                && PoolEnvironment.readJournal().profiles[path] == nil,
+              "only the original profile gets its environment back, even after shortcut removal")
+    } catch {
+        check(false, "custom profile environments finish their round trip: \(error)")
+    }
 
     // A value of the person's own set beside the lines after they went in:
     // the line of Graft's that is left is still Graft's, and still keeps the
@@ -9895,6 +10203,23 @@ do {
     check(UsagePoolController.settled(sharing, taken: ["n0": "s1"]) == sharing,
           "a choice the relay has not given away goes on waiting")
 
+    do {
+        var choices = settled
+        choices.returnToPreferred = true
+        choices.assign("s2", to: "main", now: now)
+        let data = try! JSONEncoder().encode(choices)
+        choices = try! JSONDecoder().decode(UsageSharing.self, from: data)
+        choices.pruneAssignments(known: ["main", "second"], sessions: [], now: now + 172_800)
+        check(choices.returnToPreferred == true && choices.assignments["s2"]?.to == "main"
+                && choices.assignments["s1"] == nil,
+              "a manual choice survives quiet days and a restart; a next-conversation choice still expires")
+        choices.assign("s2", to: nil)
+        check(choices.assignments.isEmpty, "Automatic clears the conversation's manual choice")
+        choices.assign("s2", to: "second", now: now)
+        choices.pruneAssignments(known: ["main"], sessions: nil, now: now)
+        check(choices.assignments.isEmpty, "removing an account also removes its manual choices")
+    }
+
     let ended = UsagePoolController.ended([soon, elsewhere], in: "main", at: now)
     check(ended?.first?.until == now && ended?.first?.id == soon.id && ended?.last == elsewhere,
           "taking a choice back ends it at once, and only that Claude's")
@@ -10012,7 +10337,8 @@ do {
             && pool.contains("watchSleep()")
             && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
           "a choice ends at sleep, and the relay hears so on waking if not before")
-    check(pool.contains("holders: holders, first: first, next: waiting)")
+    check(pool.contains("holders: holders, first: first,")
+            && pool.contains("returnToPreferred: returnToPreferred, next: waiting)")
             && pool.contains("var configured = status != nil && !keyShut")
             && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
             && pool.contains("if self.settleNext() { self.sync() }"),

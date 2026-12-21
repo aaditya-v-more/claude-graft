@@ -412,18 +412,25 @@ public sealed partial class MainPage : Page
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var result = App.SharingResult;
+        var now = DateTimeOffset.Now;
+        var readings = new Dictionary<string, SharingDetails>();
+        SharingDetails Reading(string key)
+        {
+            if (!readings.TryGetValue(key, out var details))
+                readings[key] = details = SharingDetails.Read(key, accounts.FirstOrDefault(a => a.Id == key));
+            return details;
+        }
         foreach (var row in Rows.ToList())
         {
             var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
             row.SetSharing(SharingText.Label(lenders, NameOf),
                 SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem));
-            var own = Allowance.ForProfile(row.ProfileDir);
+            var own = Reading(row.SharingKey);
+            row.SetLastUsed(own.Activity.LastUsedText(now));
             row.SetLenders(lenders.Select((key, index) =>
             {
-                var profile = ProfileOf(key);
-                var account = accounts.FirstOrDefault(a => a.Id == key);
-                var same = own?.Matches(profile is not null ? Allowance.ForProfile(profile)
-                    : Allowance.For(account?.AccountUuid, account?.OrganizationUuid)) == true;
+                var details = Reading(key);
+                var same = own.Identity?.Matches(details.Identity) == true;
                 var state = SharingText.Condition(key, result, same, DateTimeOffset.UtcNow);
                 return new LenderLine
                 {
@@ -431,9 +438,7 @@ public sealed partial class MainPage : Page
                     State = state.Length == 0 ? L10n.Text("Checking its login…") : char.ToUpper(state[0]) + state[1..],
                     Attention = SharingText.Troubled(key, result, same, DateTimeOffset.UtcNow),
                     Icon = PresetIcon(PresetOf(key, accounts)),
-                    Figures = profile is not null && UsageMonitor.Peek(profile)?.Usage is { } usage
-                        ? usage.FiveHour is int five ? L10n.Format("5h {0}% · Week {1}%", five, usage.Week) : L10n.Format("Week {0}%", usage.Week)
-                        : "",
+                    Activity = details.Activity,
                 };
             }).ToList());
         }
@@ -466,17 +471,10 @@ public sealed partial class MainPage : Page
     internal static string? ProfileOf(string key) => key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
         : App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.ProfileDir;
 
-    private void RemoveLender_Click(object sender, RoutedEventArgs e)
+    private async void RemoveLender_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: LenderLine line } || line.Staged) return;
-        try
-        {
-            var next = SharedChats.SetLender(UsageSharing.Read(), line.Claude.SharingKey, line.Key, false);
-            PoolAccounts.SaveSharing(next);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
-        ShowSharing();
-        App.Instance.SyncSharingSoon();
+        await ChangeLender(line.Claude.SharingKey, line.Key, false);
     }
 
     /// Built as it opens, so it lists the Claudes and how each stands now.
@@ -550,6 +548,25 @@ public sealed partial class MainPage : Page
         }
         try
         {
+            if (!on)
+            {
+                var sharing = UsageSharing.Read();
+                if (sharing.Lenders.GetValueOrDefault(borrower)?.Contains(lender) != true) return;
+                var forgetsLogin = PoolAccount.IsAccount(lender) &&
+                    !sharing.Lenders.Any(pair => pair.Key != borrower && pair.Value.Contains(lender));
+                var message = L10n.Format("{0} will stop drawing on this account.", NameOf(borrower));
+                if (forgetsLogin) message += " " + L10n.Text("Its login is deleted from this PC. Signing in again brings it back.");
+                var dialog = new ContentDialog
+                {
+                    Title = L10n.Format("Remove “{0}”?", NameOf(lender)),
+                    Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                    PrimaryButtonText = L10n.Text("Remove"),
+                    CloseButtonText = L10n.Text("Cancel"),
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                PrepareDialog(dialog);
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            }
             var next = SharedChats.SetLender(UsageSharing.Read(), borrower, lender, on);
             PoolAccounts.SaveSharing(next);
         }
