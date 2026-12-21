@@ -146,8 +146,14 @@ public sealed class SharedUsage
 
     public AccountPoll PollOf(string key) => _polled.GetValueOrDefault(key) ?? AccountPoll.None;
 
-    private PoolLimits? PolledLimits(string key, string token, DateTimeOffset now)
+    private PoolLimits? PolledLimits(string key, string token, DateTimeOffset now, IReadOnlyList<string> scopes)
     {
+        // The endpoint refuses a login without the usage scope; its figures come from what the relay hears.
+        if (!scopes.Contains(ClaudeCredentials.UsageScope))
+        {
+            if (_polled.TryRemove(key, out _)) AccountPollChanged?.Invoke();
+            return null;
+        }
         var known = PollOf(key);
         // An account in use is heard on every answer; asking the endpoint as well only earns a 429.
         var heardLately = _heard.TryGetValue(key, out var heard) && now - heard < UsageMonitor.LiveTtl;
@@ -199,7 +205,8 @@ public sealed class SharedUsage
         var now = DateTimeOffset.UtcNow;
         var reads = new List<Task>();
         foreach (var account in PoolAccounts.Load())
-            if (account.CanLendAt(now) && PoolAccounts.Unseal(account.Sealed) is { Length: > 0 } token)
+            if (account.CanLendAt(now) && account.Scopes.Contains(ClaudeCredentials.UsageScope)
+                && PoolAccounts.Unseal(account.Sealed) is { Length: > 0 } token)
                 reads.Add(PollAsync(account.Id, interactive: true, () => fetch(token)));
         return Task.WhenAll(reads);
     }
@@ -230,7 +237,7 @@ public sealed class SharedUsage
                 {
                     Id = key, Name = account.Name, Account = account.AccountUuid, Organization = account.OrganizationUuid,
                     Identify = token is null ? [] : [PoolRequest.Digest(token)], Token = current ? token : null,
-                    Limits = current ? PolledLimits(key, token!, now) : null,
+                    Limits = current ? PolledLimits(key, token!, now, account.Scopes) : null,
                 });
                 continue;
             }

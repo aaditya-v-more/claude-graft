@@ -22,11 +22,19 @@ public static class AccountSignIn
     public const string Authorize = "https://claude.com/cai/oauth/authorize";
     public const string Exchange = "https://platform.claude.com/v1/oauth/token";
     public const string Scope = "user:inference";
+    /// The usage scope rides along so an added account's figures can be read; the narrow login is the fallback.
+    public static readonly string[] Scopes = [Scope, ClaudeCredentials.UsageScope];
     public const int Lifetime = 365 * 24 * 60 * 60;
     /// Long enough to sign in from scratch, two-step verification included.
     public static readonly TimeSpan Patience = TimeSpan.FromMinutes(10);
+    /// A wider login cut shorter than this is worth less than the narrow, year-long one.
+    public static readonly TimeSpan Shortest = TimeSpan.FromDays(30);
 
-    public sealed class Failure(string message) : Exception(message);
+    /// OfTheGrant: what was asked for was refused, so asking for less may succeed.
+    public sealed class Failure(string message, bool ofTheGrant = false) : Exception(message)
+    {
+        public bool OfTheGrant { get; } = ofTheGrant;
+    }
 
     /// The account on success; throws Failure with a sentence for the person,
     /// or OperationCanceledException when they cancelled.
@@ -53,10 +61,11 @@ public static class AccountSignIn
         catch (SocketException) { v6?.Stop(); v6 = null; }
         try
         {
+            var asking = Scopes;
             var verifier = RandomToken();
             var state = RandomToken();
             var redirect = $"http://localhost:{port}/callback";
-            openBrowser(AuthorizeUrl(redirect, verifier, state));
+            openBrowser(AuthorizeUrl(redirect, verifier, state, asking));
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             deadline.CancelAfter(Patience);
@@ -93,8 +102,18 @@ public static class AccountSignIn
                     await Respond(stream, 400, Page(L10n.Text("This sign-in link is out of date. Start again from Claude Graft.")));
                     continue;
                 }
+                // The wider login refused is asked for again as the narrow one, in the same tab:
+                // an account that lends without its figures is worth more than no account.
+                async Task AskNarrowly()
+                {
+                    asking = [Scope];
+                    verifier = RandomToken();
+                    state = RandomToken();
+                    await Redirect(stream, AuthorizeUrl(redirect, verifier, state, asking));
+                }
                 if (query.GetValueOrDefault("code") is not string code)
                 {
+                    if (asking.Length > 1 && query.GetValueOrDefault("error") == "invalid_scope") { await AskNarrowly(); continue; }
                     var reason = query.GetValueOrDefault("error_description") ?? query.GetValueOrDefault("error");
                     var message = reason is null ? L10n.Text("The sign-in was not completed.") : L10n.Format("The sign-in was not completed: {0}", reason);
                     await Respond(stream, 200, Page(message));
@@ -102,7 +121,13 @@ public static class AccountSignIn
                 }
                 try
                 {
-                    var account = await Finish(code, redirect, verifier, state, ownAccount, ownOrganization, cancel, renewing);
+                    PoolAccount account;
+                    try { account = await Finish(code, redirect, verifier, state, asking, ownAccount, ownOrganization, cancel, renewing); }
+                    catch (Failure f) when (f.OfTheGrant && asking.Length > 1 && !cancel.IsCancellationRequested)
+                    {
+                        await AskNarrowly();
+                        continue;
+                    }
                     cancel.ThrowIfCancellationRequested();
                     var message = renewing is not null
                         ? L10n.Text("Return to Claude Graft to check whether the login was renewed.")
@@ -125,7 +150,7 @@ public static class AccountSignIn
     }
 
     private static async Task<PoolAccount> Finish(string code, string redirect, string verifier, string state,
-        string? ownAccount, string? ownOrganization, CancellationToken cancel, PoolAccount? renewing)
+        string[] asked, string? ownAccount, string? ownOrganization, CancellationToken cancel, PoolAccount? renewing)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, object>
         {
@@ -152,7 +177,10 @@ public static class AccountSignIn
         if (response.StatusCode != HttpStatusCode.OK)
         {
             var reason = Str(root, "error_description") ?? (root?.TryGetProperty("error", out var e) == true ? Str(e, "message") : null);
-            throw new Failure(reason is null ? L10n.Format("Anthropic did not accept the sign-in ({0}).", (int)response.StatusCode) : L10n.Format("Anthropic did not accept the sign-in: {0}", reason));
+            // No answer, or the service failing, says nothing about what was asked for.
+            var status = (int)response.StatusCode;
+            var ofTheGrant = status is >= 400 and < 500 and not 408 and not 429;
+            throw new Failure(reason is null ? L10n.Format("Anthropic did not accept the sign-in ({0}).", status) : L10n.Format("Anthropic did not accept the sign-in: {0}", reason), ofTheGrant);
         }
         if (Str(root, "access_token") is not { Length: > 0 } token) throw new Failure(L10n.Text("Anthropic's answer to the sign-in could not be read."));
         JsonElement? account = root?.TryGetProperty("account", out var a) == true ? a : null;
@@ -165,8 +193,10 @@ public static class AccountSignIn
         if (renewing is not null && !renewing.AcceptsRenewal(uuid, org))
             throw new Failure(L10n.Text("Choose the same account and organization to sign in again."));
         var now = DateTimeOffset.UtcNow;
-        if (root is not { } answer || ReadGrant(answer, now) is not { } grant)
+        if (root is not { } answer || ReadGrant(answer, now, asked) is not { } grant)
             throw new Failure(L10n.Text("Anthropic's answer to the sign-in could not be read."));
+        if (asked.Length > 1 && grant.Expires - now < Shortest)
+            throw new Failure(L10n.Text("Anthropic's answer to the sign-in could not be read."), ofTheGrant: true);
         cancel.ThrowIfCancellationRequested();
         var id = uuid is null ? Guid.NewGuid().ToString() : org is null ? uuid : uuid + "/" + org;
         return new PoolAccount
@@ -183,11 +213,11 @@ public static class AccountSignIn
         };
     }
 
-    internal static (string[] Scopes, DateTimeOffset Expires)? ReadGrant(JsonElement answer, DateTimeOffset now)
+    internal static (string[] Scopes, DateTimeOffset Expires)? ReadGrant(JsonElement answer, DateTimeOffset now, string[]? asked = null)
     {
         if (answer.ValueKind != JsonValueKind.Object) return null;
         // Only an omitted scope means the request was granted unchanged.
-        string[] scopes = [Scope];
+        var scopes = asked ?? [Scope];
         if (answer.TryGetProperty("scope", out var value))
         {
             if (value.ValueKind != JsonValueKind.String) return null;
@@ -206,13 +236,13 @@ public static class AccountSignIn
     private static string? Str(JsonElement? e, string name) =>
         e is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    public static string AuthorizeUrl(string redirect, string verifier, string state)
+    public static string AuthorizeUrl(string redirect, string verifier, string state, string[]? scopes = null)
     {
         var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         var query = new (string, string)[]
         {
             ("code", "true"), ("client_id", ClientId), ("response_type", "code"), ("redirect_uri", redirect),
-            ("scope", Scope), ("code_challenge", challenge), ("code_challenge_method", "S256"), ("state", state),
+            ("scope", string.Join(' ', scopes ?? Scopes)), ("code_challenge", challenge), ("code_challenge_method", "S256"), ("state", state),
         };
         return Authorize + "?" + string.Join("&", query.Select(q => q.Item1 + "=" + Uri.EscapeDataString(q.Item2)));
     }
@@ -257,6 +287,13 @@ public static class AccountSignIn
             if (!query.ContainsKey(key)) query[key] = kv.Length > 1 ? Uri.UnescapeDataString(kv[1].Replace('+', ' ')) : "";
         }
         return query;
+    }
+
+    private static async Task Redirect(Stream stream, string url)
+    {
+        var head = $"HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        try { await stream.WriteAsync(Encoding.ASCII.GetBytes(head)); }
+        catch (IOException) { }
     }
 
     private static async Task Respond(Stream stream, int status, string? page)
