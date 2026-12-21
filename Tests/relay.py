@@ -925,6 +925,31 @@ response, payload, went = ask(conn, crowd[7], session="s94", body=first_turn(b"c
 check([w["token"] for w in went] == [crowd[0]], "and an order set over twenty is kept")
 check(len(control({})["members"]) == 20, "the relay reports on all twenty")
 
+def target_pool(age, week, returning=False, lender_five=0.1, **more):
+    home = dict(pushed(now + 86400, age), week=week)
+    spare = dict(pushed(now + 5 * 86400, age), fiveHour=lender_five)
+    control({"configure": dict({"enabled": True, "members": [
+        dict(member("N00", crowd[0], borrows=["N01"]), weeklyTarget=90, limits=home),
+        dict(member("N01", crowd[1]), limits=spare)],
+        "first": ["N00", "N01"], "returnToPreferred": returning}, **more)})
+
+def answers_on(index):
+    response, _, went = ask(conn, crowd[0], session="weekly-target")
+    return response.status == 200 and [w["token"] for w in went] == [crowd[index]]
+
+target_pool(170, 0.89)
+check(answers_on(0), "below the weekly target, the first account in the order answers")
+target_pool(171, 0.90)
+check(answers_on(1), "at the target a lender answers in the same conversation")
+target_pool(172, 0.10)
+check(answers_on(1), "with the default settings a reset leaves the conversation on the lender")
+target_pool(173, 0.10, returning=True)
+check(answers_on(0), "automatic return resumes on the preferred account as soon as it has room")
+target_pool(174, 0.10, returning=True, assignments={"weekly-target": "N01"})
+check(answers_on(1), "a choice for one conversation still comes before automatic return")
+target_pool(175, 0.94, returning=True, lender_five=0.98)
+check(answers_on(0), "the weekly reserve is available if the lender's five-hour window fills")
+
 control({"configure": {"enabled": False, "members": [member("A", "tok-A", borrows=["B", "C"]), member("B", "tok-B")]}})
 response, payload, went = ask(conn, "tok-A", session="s10")
 check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everything as Claude sent it")
