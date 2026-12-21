@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using ClaudeGraft.Core;
 using Xunit;
 
