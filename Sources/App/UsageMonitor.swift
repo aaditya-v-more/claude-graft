@@ -395,7 +395,9 @@ final class UsageMonitor: ObservableObject {
             (name: "Claude", profile: Graft.mainProfile, shortcut: nil)
         ]
         for shortcut in store.shortcuts where shortcut.installedName != nil {
-            targets.append((name: shortcut.name, profile: shortcut.profileDir, shortcut: shortcut.id))
+            if let profile = shortcut.availableProfile {
+                targets.append((name: shortcut.name, profile: profile, shortcut: shortcut.id))
+            }
         }
 
         let asking = prompting ?? (interactive ? .yes : (mayPromptUnasked ? .onceIfShut : .no))

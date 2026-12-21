@@ -316,7 +316,7 @@ final class DictationController: ObservableObject {
     }
 
     private func dial(for recording: Recording) {
-        var profiles = [Graft.mainProfile] + Shared.store.shortcuts.map(\.profileDir)
+        var profiles = [Graft.mainProfile] + Shared.store.shortcuts.compactMap(\.availableProfile)
         if let front = Shared.frontmost.profile { profiles.insert(front, at: 0) }
         let accounts = Shared.usagePool.accounts
         let language = DictationWire.language(preferred: Locale.preferredLanguages)

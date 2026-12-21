@@ -94,6 +94,7 @@ struct Shortcut: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
     var folder: String
+    var profileBase: ProfileBase?
     var source: Source = .main
     var iconPreset: IconPreset = .original
     /// Name the bundle was last installed under, so a rename can clean up.
@@ -114,7 +115,7 @@ struct Shortcut: Codable, Identifiable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, folder, source, iconPreset, installedName
+        case id, name, folder, profileBase, source, iconPreset, installedName
         case stopAskingChatsFor
     }
 
@@ -123,6 +124,12 @@ struct Shortcut: Codable, Identifiable, Hashable {
         id = try values.decode(UUID.self, forKey: .id)
         name = try values.decode(String.self, forKey: .name)
         folder = try values.decode(String.self, forKey: .folder)
+        profileBase = try values.decodeIfPresent(ProfileBase.self, forKey: .profileBase)
+        if let base = profileBase, base.owner != id || Graft.validateFolder(folder) != nil
+            || !base.path.hasPrefix("/") || base.path.contains("\0") {
+            throw DecodingError.dataCorruptedError(forKey: .profileBase, in: values,
+                                                    debugDescription: "Invalid custom profile location")
+        }
         source = try values.decodeIfPresent(Source.self, forKey: .source) ?? .main
         iconPreset = try values.decodeIfPresent(IconPreset.self, forKey: .iconPreset) ?? .original
         installedName = try values.decodeIfPresent(String.self, forKey: .installedName)
@@ -139,7 +146,13 @@ struct Shortcut: Codable, Identifiable, Hashable {
         return "Claude-" + (cleaned.isEmpty ? "Profile" : cleaned)
     }
 
-    var profileDir: URL { Graft.applicationSupport.appending(path: folder) }
+    var profileDir: URL { (profileBase?.url ?? Graft.applicationSupport).appending(path: folder) }
+
+    /// An unplugged or replaced custom folder is not an empty profile.
+    var availableProfile: URL? {
+        if let base = profileBase, base.owner != id || !base.owns(profileDir) { return nil }
+        return profileDir
+    }
 }
 
 extension Graft {
@@ -244,6 +257,7 @@ final class ShortcutStore: ObservableObject {
             var next = shortcuts
             next[index].name = target.name
             next[index].folder = target.folder
+            next[index].profileBase = target.profileBase
             next[index].installedName = target.name
             do { try publish() } catch { return error.localizedDescription }
             guard write(next) else { return saveProblem }
@@ -259,11 +273,11 @@ final class ShortcutStore: ObservableObject {
         before.stopAskingChatsFor = current.stopAskingChatsFor
         guard before == current else { return false }
         if case let .shortcut(id) = target.source,
-           original.first(where: { $0.id == id })?.folder != shortcut(id)?.folder { return false }
+           original.first(where: { $0.id == id })?.profileDir != shortcut(id)?.profileDir { return false }
         let previous = Dictionary(original.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for other in shortcuts where other.id != target.id {
             let old = previous[other.id]
-            if old?.folder != other.folder,
+            if old?.profileDir != other.profileDir,
                Graft.isNamed(other.folder, target.folder) || Graft.isNamed(other.folder, current.folder)
                 || Graft.samePath(other.profileDir, target.profileDir) || Graft.samePath(other.profileDir, current.profileDir) {
                 return false
@@ -312,6 +326,9 @@ final class ShortcutStore: ObservableObject {
 
         let invalidFolder = Graft.validateFolder(shortcut.folder)
         let removingFolder = deletingProfile && !sharedWithAnother
+        if removingFolder && shortcut.profileBase != nil {
+            return Graft.ProfileError.outsideApplicationSupport.localizedDescription
+        }
         if removingFolder, let invalidFolder { return invalidFolder }
         let retiringMirrors = !sharedWithAnother && invalidFolder == nil
         var next = shortcuts.filter { $0.id != id }

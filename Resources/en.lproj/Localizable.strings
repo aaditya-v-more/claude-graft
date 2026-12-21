@@ -78,6 +78,14 @@
 "Plan usage" = "Plan usage";
 "Preparing the update…" = "Preparing the update…";
 "Profile folder" = "Profile folder";
+"Choose a writable folder outside Application Support and other profiles, without symbolic links." = "Choose a writable folder outside Application Support and other profiles, without symbolic links.";
+"This location already contains that folder or its update settings. Choose a new folder name." = "This location already contains that folder or its update settings. Choose a new folder name.";
+"Graft could not verify the custom profile. Reconnect its drive or restore the original folder." = "Graft could not verify the custom profile. Reconnect its drive or restore the original folder.";
+"Only the shortcut will be removed. Your custom profile and chats will stay at %@." = "Only the shortcut will be removed. Your custom profile and chats will stay at %@.";
+"Base folder… (Beta)" = "Base folder… (Beta)";
+"Use Default" = "Use Default";
+"Beta — use at your own risk. Choose a private local folder for this new profile. Graft won’t move existing data or delete this profile when you remove the shortcut. Keep the drive connected while Claude is open." = "Beta — use at your own risk. Choose a private local folder for this new profile. Graft won’t move existing data or delete this profile when you remove the shortcut. Keep the drive connected while Claude is open.";
+"Check the profile and chat source folders. Both must be available and cannot be symbolic links." = "Check the profile and chat source folders. Both must be available and cannot be symbolic links.";
 "Quit Claude Graft" = "Quit Claude Graft";
 "Reads chats from" = "Reads chats from";
 "Reads each account's limits from Anthropic. macOS asks once for keychain access." = "Reads each account's limits from Anthropic. macOS asks once for keychain access.";
@@ -299,7 +307,6 @@
 "This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft." = "This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft.";
 "Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Restore %@ as shortcuts.json and reopen Graft before changing profiles.";
 "Restore %@ as mirrored-chats.json and reopen Graft before changing profiles." = "Restore %@ as mirrored-chats.json and reopen Graft before changing profiles.";
-"Choose a profile and source directly inside Application Support, without symbolic links." = "Choose a profile and source directly inside Application Support, without symbolic links.";
 "Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft could not read %@. Restore the file and reopen Graft to edit this list.";
 "Graft could not save %@. Check the folder and try again." = "Graft could not save %@. Check the folder and try again.";
 "Graft could not lock the shared chat data. Try again in a moment." = "Graft could not lock the shared chat data. Try again in a moment.";

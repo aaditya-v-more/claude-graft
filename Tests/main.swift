@@ -1281,6 +1281,91 @@ do {
           "and nothing is created outside Application Support")
 }
 
+section("Custom base folders")
+
+do {
+    let saved = Graft.applicationSupportOverride
+    Graft.applicationSupportOverride = root.appending(path: "custom-support")
+    defer { Graft.applicationSupportOverride = saved }
+    let base = root.appending(path: "New location")
+    try fm.createDirectory(at: base, withIntermediateDirectories: false)
+    let draft = Shortcut(name: "Travel", source: .own)
+    let store = ShortcutStore()
+    store.shortcuts = [draft]
+    let original = store.shortcuts
+    let alias = root.appending(path: "Linked location")
+    try fm.createSymbolicLink(at: alias, withDestinationURL: base)
+    for path in [alias, Graft.applicationSupport, Graft.graftFolder] {
+        check((try? ProfileBase(choosing: path, owner: draft.id)) == nil,
+              "neither a link nor a folder under Application Support is a custom base")
+    }
+    var target = draft
+    let chosen = try ProfileBase(choosing: base, owner: draft.id)
+    target.profileBase = chosen
+    let profile = target.profileDir
+    let config = GraftConfig(profileDir: profile.path)
+    let borrower = GraftConfig(profileDir: draft.profileDir.path, sourceDir: profile.path)
+    check(!config.validForShortcut && !borrower.validForShortcut,
+          "a bundle alone cannot authorize a custom profile or source")
+    try fm.createDirectory(at: profile, withIntermediateDirectories: false)
+    check((try? Installer.install(target, sourceDir: nil)) == nil && Graft.isDirectory(profile),
+          "a custom profile cannot adopt or remove an existing directory")
+    try fm.removeItem(at: profile)
+    let policy = chosen.url.appending(path: draft.folder + "-3p")
+    try fm.createSymbolicLink(at: policy, withDestinationURL: Graft.graftFolder)
+    check((try? Installer.install(target, sourceDir: nil)) == nil && !Graft.exists(profile),
+          "an existing update folder or link prevents custom profile creation")
+    try fm.removeItem(at: policy)
+    try ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile])
+    let refused = try? Installer.install(target, sourceDir: nil, replacing: draft, among: original) { publish in
+        try publish()
+        throw CocoaError(.fileWriteUnknown)
+    }
+    check(refused == nil && !Graft.exists(profile) && !Graft.exists(policy),
+          "failed registration rolls back only the new empty profile and its policy")
+    let bundle = try Installer.install(target, sourceDir: nil, replacing: draft, among: original) { publish in
+        try store.recordInstallation(target, among: original, publish: publish)
+    }
+    guard let installed = store.shortcut(draft.id) else { throw CocoaError(.fileReadUnknown) }
+    check(installed.profileBase == chosen && ShortcutStore().shortcut(draft.id)?.availableProfile == profile
+            && !Graft.exists(draft.profileDir), "the selected base survives a reload without creating a default copy")
+    check(config.validForShortcut && borrower.validForShortcut && Graft.shortcutProfiles().contains(profile),
+          "a registered custom profile can launch, supply chats and receive session records")
+    check((try? ProfileBase(choosing: profile, owner: UUID())) == nil,
+          "a custom profile cannot be used as another profile's base")
+    check(Graft.exists(policy.appending(path: "configLibrary/_meta.json")),
+          "manual updates use the custom profile's own policy library")
+    let moved = root.appending(path: "Original location")
+    try fm.moveItem(at: chosen.url, to: moved)
+    Graft.apply(config)
+    check(!config.validForShortcut && !borrower.validForShortcut && !Graft.exists(chosen.url)
+            && (try? Installer.install(installed, sourceDir: nil, replacing: installed)) == nil,
+          "an unplugged volume is not recreated by a launcher or update")
+    try fm.createSymbolicLink(at: chosen.url, withDestinationURL: moved)
+    check(!config.validForShortcut && installed.availableProfile == nil,
+          "a redirected base is refused even when it leads to the original data")
+    try fm.removeItem(at: chosen.url)
+    try fm.moveItem(at: moved, to: chosen.url)
+    let oldProfile = chosen.url.appending(path: "Saved profile")
+    try fm.moveItem(at: profile, to: oldProfile)
+    try fm.copyItem(at: oldProfile, to: profile)
+    check(!config.validForShortcut && (try? ManualUpdates.library(for: profile)) == nil,
+          "a substituted folder cannot borrow the old profile's receipt or settings")
+    try fm.removeItem(at: profile)
+    try fm.moveItem(at: oldProfile, to: profile)
+    check(config.validForShortcut, "reconnecting the original folder restores access")
+    let data = profile.appending(path: "keep-me")
+    try Data("mine".utf8).write(to: data)
+    check(store.delete(draft.id, deletingProfile: true) != nil && Graft.exists(bundle),
+          "profile deletion outside Application Support is refused even by a direct request")
+    check(store.delete(draft.id) == nil && !Graft.exists(bundle) && !config.validForShortcut,
+          "removing the shortcut also revokes its launcher")
+    try ManualUpdates.release(allBut: [Graft.mainProfile])
+    check(Graft.exists(data) && !Graft.exists(policy), "the profile survives removal and only its update policy is undone")
+} catch {
+    check(false, "custom profile checks finish: \(error)")
+}
+
 // MARK: - Awkward names
 
 section("Awkward names")

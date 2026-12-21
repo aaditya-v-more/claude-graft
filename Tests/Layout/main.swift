@@ -556,6 +556,8 @@ for page in pages {
                           "\(place): the folder button says it shows the folder, not “Move”")
                     check(element(scope + "folder", in: tree)?.name == L10n.text("Profile folder"),
                           "\(place): the profile folder is read out under its own name")
+                    check((element(scope + "choose-base", in: tree) != nil) == (page.profile == draft.profileDir),
+                          "\(place): only a new shortcut can choose a custom base folder")
                     check(element(scope + "open", in: tree)?.role == kAXButtonRole,
                           "\(place): Open can be asked for by the profile it opens")
                     if page.listsClaudes {

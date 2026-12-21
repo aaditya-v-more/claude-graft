@@ -37,6 +37,7 @@ enum ProfileOpener {
 
     static func destination(profile: URL, shortcut: Shortcut?,
                             among shortcuts: [Shortcut] = []) throws -> Destination {
+        if let shortcut, shortcut.availableProfile == nil { throw ProfileBase.Problem.unavailable }
         if let shortcut, GraftConfig(profileDir: shortcut.profileDir.path).validForShortcut,
            Graft.samePath(shortcut.profileDir, profile),
            let bundle = bundle(for: shortcut, among: shortcuts),

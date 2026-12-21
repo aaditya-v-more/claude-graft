@@ -78,6 +78,14 @@
 "Plan usage" = "Использование тарифа";
 "Preparing the update…" = "Подготовка обновления…";
 "Profile folder" = "Папка профиля";
+"Choose a writable folder outside Application Support and other profiles, without symbolic links." = "Выберите доступную для записи папку вне Application Support и других профилей, без символических ссылок.";
+"This location already contains that folder or its update settings. Choose a new folder name." = "Здесь уже есть такая папка или её настройки обновлений. Выберите другое имя папки.";
+"Graft could not verify the custom profile. Reconnect its drive or restore the original folder." = "Не удалось проверить профиль в выбранной папке. Подключите диск или восстановите исходную папку.";
+"Only the shortcut will be removed. Your custom profile and chats will stay at %@." = "Будет удалён только ярлык. Ваш профиль и чаты останутся в папке %@.";
+"Base folder… (Beta)" = "Базовая папка… (Бета)";
+"Use Default" = "По умолчанию";
+"Beta — use at your own risk. Choose a private local folder for this new profile. Graft won’t move existing data or delete this profile when you remove the shortcut. Keep the drive connected while Claude is open." = "Бета — используйте на свой риск. Выберите личную папку на локальном диске для нового профиля. Graft не перенесёт существующие данные и не удалит профиль при удалении ярлыка. Не отключайте диск, пока открыт Claude.";
+"Check the profile and chat source folders. Both must be available and cannot be symbolic links." = "Проверьте папки профиля и источника чатов. Обе должны быть доступны и не могут быть символическими ссылками.";
 "Quit Claude Graft" = "Завершить Claude Graft";
 "Reads chats from" = "Источник чатов";
 "Reads each account's limits from Anthropic. macOS asks once for keychain access." = "Получает лимиты каждой учётной записи из Anthropic. macOS один раз запросит доступ к Связке ключей.";
@@ -299,7 +307,6 @@
 "This shortcut's chat source is invalid. Check %@ and update the shortcut in Claude Graft." = "Источник чатов этого ярлыка недействителен. Проверьте %@ и обновите ярлык в Claude Graft.";
 "Restore %@ as shortcuts.json and reopen Graft before changing profiles." = "Восстановите файл %@ под именем shortcuts.json и снова откройте Graft, прежде чем менять профили.";
 "Restore %@ as mirrored-chats.json and reopen Graft before changing profiles." = "Восстановите файл %@ под именем mirrored-chats.json и снова откройте Graft, прежде чем менять профили.";
-"Choose a profile and source directly inside Application Support, without symbolic links." = "Выберите профиль и источник непосредственно в Application Support, без символических ссылок.";
 "Graft could not read %@. Restore the file and reopen Graft to edit this list." = "Graft не удалось прочитать %@. Чтобы изменить список, восстановите файл и перезапустите Graft.";
 "Graft could not save %@. Check the folder and try again." = "Graft не удалось сохранить %@. Проверьте папку и попробуйте снова.";
 "Graft could not lock the shared chat data. Try again in a moment." = "Graft не удалось заблокировать общие данные чатов. Повторите попытку чуть позже.";

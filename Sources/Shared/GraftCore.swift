@@ -28,14 +28,18 @@ struct GraftConfig: Codable, Equatable {
     var sourceDir: String?
 
     // A shortcut launched from the Dock reads its own copy, which can predate the editor's checks.
-    var validForShortcut: Bool {
+    var validForShortcut: Bool { validForInstallation(pending: nil) }
+
+    func validForInstallation(pending: ProfileBase?) -> Bool {
         func profile(_ path: String, canBeMain: Bool) -> URL? {
-            guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+            guard path.hasPrefix("/"), !path.contains("\0"),
+                  !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else { return nil }
             let url = URL(fileURLWithPath: path)
-            guard Graft.samePath(url.deletingLastPathComponent(), Graft.applicationSupport),
+            let standard = Graft.isStandardProfile(url)
+            guard standard || (canBeMain ? nil : pending)?.owns(url) == true || Graft.customBase(for: url) != nil,
                   !Graft.isSymlink(url),
                   Graft.validateFolder(url.lastPathComponent) == nil
-                    || (canBeMain && Graft.isNamed(url.lastPathComponent, "Claude"))
+                    || (standard && canBeMain && Graft.isNamed(url.lastPathComponent, "Claude"))
             else { return nil }
             return url
         }
@@ -75,9 +79,7 @@ enum Graft {
         return system
     }
 
-    /// A profile folder name has to be one plain component sitting directly in
-    /// Application Support. Anything else could send a graft, or a delete, at
-    /// somebody else's data.
+    /// The base is chosen separately. A folder name can never redirect a graft or a delete.
     static func validateFolder(_ folder: String) -> String? {
         let trimmed = folder.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty { return L10n.text("The profile folder needs a name.") }
@@ -901,11 +903,12 @@ enum Graft {
     /// one record gets written down as the place it lives, and a report read
     /// after the fact is worth nothing if that flips between passes.
     static func sessionStoreProfiles() -> [URL] {
-        guard let names = try? fm.contentsOfDirectory(atPath: applicationSupport.path) else { return [] }
-        return names
+        let names = (try? fm.contentsOfDirectory(atPath: applicationSupport.path)) ?? []
+        let standard = names
             .filter { !$0.hasPrefix(".") }
             .sorted()
             .map { applicationSupport.appending(path: $0) }
+        return (standard + registeredProfiles(customOnly: true))
             .filter { isDirectory($0.appending(path: "claude-code-sessions")) }
     }
 
@@ -923,13 +926,7 @@ enum Graft {
     /// doing. It is read rather than decoded into `Shortcut`, which lives in
     /// the app and never reaches a launcher.
     static func shortcutProfiles() -> [URL] {
-        guard let data = try? Data(contentsOf: shortcutsFile),
-              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-        else { return [] }
-        return list
-            .compactMap { $0["folder"] as? String }
-            .filter { validateFolder($0) == nil }
-            .map { applicationSupport.appending(path: $0) }
+        registeredProfiles()
     }
 
     /// The profiles a sweep may write a record into: whatever the caller
@@ -2111,6 +2108,10 @@ enum Graft {
         // Keys already contain resolved paths. A missing organization is allowed, but
         // rebuilding it through a redirected account would write into another profile.
         func unchanged(_ folder: URL) -> Bool {
+            let store = folder.deletingLastPathComponent().deletingLastPathComponent()
+            if chatStores.contains(store.lastPathComponent), !hasProfileParent(store.deletingLastPathComponent()) {
+                return false
+            }
             var parent = folder
             var info = stat()
             while lstat(parent.path, &info) != 0 {
@@ -2269,13 +2270,18 @@ enum Graft {
               let cwd = record["cwd"] as? String,
               let origin = record["originCwd"] as? String else { return nil }
         func suffix(_ path: String) -> String? {
-            let prefix = applicationSupport.standardizedFileURL.path + "/"
-            guard path.hasPrefix(prefix) else { return nil }
-            let parts = String(path.dropFirst(prefix.count)).split(separator: "/").map(String.init)
+            let components = path.split(separator: "/")
+            guard path.hasPrefix("/"), components.count >= 5 else { return nil }
+            let parts = components.suffix(5).map(String.init)
             guard parts.count == 5, parts[1] == "scratch-workspaces",
-                  parts.allSatisfy({ $0 != "." && $0 != ".." }),
+                  components.allSatisfy({ $0 != "." && $0 != ".." }),
                   parts[4].range(of: #"^scratch-\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$"#,
                                  options: .regularExpression) != nil else { return nil }
+            let parent = "/" + components.dropLast(5).joined(separator: "/")
+            if parent != applicationSupport.standardizedFileURL.path {
+                let profile = URL(fileURLWithPath: parent).appending(path: parts[0])
+                guard customBase(for: profile) != nil else { return nil }
+            }
             return parts.dropFirst(2).joined(separator: "/")
         }
         guard let relative = suffix(cwd), suffix(origin) == relative else { return nil }
@@ -2297,7 +2303,7 @@ enum Graft {
         let store = folder.deletingLastPathComponent().deletingLastPathComponent()
         guard store.lastPathComponent == "claude-code-sessions" else { return data }
         let profile = store.deletingLastPathComponent()
-        guard samePath(profile.deletingLastPathComponent(), applicationSupport) else { return data }
+        guard hasProfileParent(profile) else { return data }
         let local = profile.appending(path: "scratch-workspaces").appending(path: scratch.suffix)
         guard scratch.record["originCwd"] as? String != local.path else { return data }
         do {
@@ -3970,7 +3976,7 @@ enum Graft {
     }
 
     static func deleteProfileUnderLocks(_ profile: URL, removing remove: (URL) throws -> Void) throws {
-        guard samePath(profile.deletingLastPathComponent(), applicationSupport),
+        guard isStandardProfile(profile),
               !profile.lastPathComponent.isEmpty
         else { throw ProfileError.outsideApplicationSupport }
         // By name as well as by path. The disk folds case, and a path that
@@ -4215,7 +4221,7 @@ enum Graft {
     private static func launch(profile: URL, inBackground: Bool = false, synchronizeSidebar: Bool,
                                stillCurrent: () -> Bool = { true }) -> Bool {
         SidebarSync.withLaunchLock {
-            guard stillCurrent() else { return false }
+            guard hasProfileParent(profile), stillCurrent() else { return false }
             if isRunning(profile: profile) {
                 if inBackground { return true }
                 return processIdentifier(of: profile).map { reveal(pid: $0) } ?? false
@@ -4229,7 +4235,8 @@ enum Graft {
             }
             do {
                 return try ClaudeUpdateGate.withLaunchPermission {
-                    stillCurrent() && runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
+                    hasProfileParent(profile) && stillCurrent()
+                        && runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
                 }
             } catch {
                 Diagnostics.note("updates.launch-blocked", ["profile": profile.lastPathComponent,
@@ -4279,6 +4286,7 @@ enum Graft {
     /// going to start anything and there is no timer behind it.
     @discardableResult
     static func open(profile: URL, inBackground: Bool = false) -> Bool {
+        guard hasProfileParent(profile) else { return false }
         guard !isRunning(profile: profile) else {
             // A recovery can race Claude's own relaunch. It must neither open
             // a second process nor raise a window the updater kept hidden.
@@ -4370,7 +4378,9 @@ enum Graft {
         defer { leaveStateLock() }
         guard config.validForShortcut else { return }
         let profile = URL(fileURLWithPath: config.profileDir)
-        try? fm.createDirectory(at: profile, withIntermediateDirectories: true)
+        if isStandardProfile(profile) {
+            try? fm.createDirectory(at: profile, withIntermediateDirectories: true)
+        }
         if let source = config.sourceDir, !source.isEmpty {
             graft(from: URL(fileURLWithPath: source), into: profile)
         } else {

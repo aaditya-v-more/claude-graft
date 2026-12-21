@@ -1339,7 +1339,7 @@ final class UsagePoolController: ObservableObject {
 
     func profile(of key: String) -> URL? {
         if key == Self.mainKey { return Graft.mainProfile }
-        return UUID(uuidString: key).flatMap { store?.shortcut($0) }?.profileDir
+        return UUID(uuidString: key).flatMap { store?.shortcut($0) }?.availableProfile
     }
 
     func name(of key: String) -> String {
