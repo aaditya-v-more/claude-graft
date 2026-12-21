@@ -1149,16 +1149,18 @@ os.chmod(copy, 0o755)
 gone_support = os.path.join(gone, "support")
 gone_pool = os.path.join(gone_support, "ClaudeGraft", "pool")
 os.makedirs(gone_pool)
-def claude(name, field):
-    path = os.path.join(gone, name)
+def claude(name, field, parent=gone_support):
+    path = os.path.join(parent, name)
     os.makedirs(path)
     with open(os.path.join(path, "ccd-environment-config.json"), "w") as f: json.dump({"envVars": field, "kept": 1}, f)
     return path
 def environment(path):
     with open(os.path.join(path, "ccd-environment-config.json")) as f: return json.load(f)
 closed_claude, open_claude = claude("Closed", "pooled-1"), claude("Open", "pooled-2")
+unverified = claude("Unrelated", "pooled-3", gone)
 with open(os.path.join(gone_pool, "environment.json"), "w") as f:
     json.dump({"profiles": {closed_claude: {"wanted": True, "plain": "plain-1", "pooled": "pooled-1"},
+                            unverified: {"wanted": True, "plain": "plain-3", "pooled": "pooled-3"},
                             open_claude: {"wanted": True, "pooled": "pooled-2"}}}, f)
 still_open = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--user-data-dir=" + open_claude])
 gone_args = [copy, "--support", gone_support, "--port", str(free_port()), "--socket", "g.sock",
@@ -1178,6 +1180,8 @@ shutil.rmtree(os.path.join(gone_support, "ClaudeGraft"))
 time.sleep(2)
 check(environment(closed_claude) == {"envVars": "plain-1", "kept": 1},
       "once its file has gone, a closed Claude gets back what it held before sharing, from the journal it read last")
+check(environment(unverified) == {"envVars": "pooled-3", "kept": 1},
+      "a journal path outside Application Support cannot authorize an environment write on its own")
 check(environment(open_claude)["envVars"] == "pooled-2" and left.poll() is None,
       "while one still open keeps the lines and the relay keeps answering it")
 check(not os.path.exists(os.path.join(gone_support, "ClaudeGraft")),

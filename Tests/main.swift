@@ -9225,9 +9225,8 @@ do {
             .flatMap { ClaudeCredentials.unseal($0, key: key) } == Data(#"{"A":"1","B":"/x/y"}"#.utf8),
           "variables are written compact and in order, slashes left alone, the way Claude writes them")
 
-    let profiles = support.appending(path: "PoolProfiles")
     func profile(_ name: String, _ object: [String: Any]?) -> URL {
-        let url = profiles.appending(path: name)
+        let url = support.appending(path: "Pool-" + name)
         try? fm.removeItem(at: url)
         try! fm.createDirectory(at: url, withIntermediateDirectories: true)
         if let object {
@@ -9383,6 +9382,48 @@ do {
     check(states[PoolEnvironment.key(for: closed)] == .waiting && variables(field(closed)) == existing,
           "with no relay to send it to, a Claude is not pointed at one")
     _ = ClaudeCodeEnvironment.settle(wanted: [:], key: key, relay: nil, relayReady: false, running: { _ in false })
+
+    do {
+        let previous = Graft.applicationSupportOverride
+        Graft.applicationSupportOverride = root.appending(path: "Custom pool settings")
+        defer { Graft.applicationSupportOverride = previous }
+        let store = ShortcutStore()
+        var item = Shortcut(name: "Portable", source: .own)
+        let location = root.appending(path: "Other drive")
+        try fm.createDirectory(at: location, withIntermediateDirectories: false)
+        let base = try ProfileBase(choosing: location, owner: item.id)
+        item.profileBase = base
+        item.installedName = item.name
+        let portable = item.profileDir
+        try base.create(portable)
+        store.shortcuts = [item]
+        let path = PoolEnvironment.key(for: portable)
+        let environmentFile = PoolEnvironment.file(in: portable)
+        try JSONSerialization.data(withJSONObject: ["envVars": seal(existing)]).write(to: environmentFile)
+        func settlePortable(_ wants: [URL: Bool]) -> ClaudeCodeEnvironment.State? {
+            ClaudeCodeEnvironment.settle(wanted: wants, key: key, relay: nil, relayReady: true, running: { _ in false })[path]
+        }
+        check(settlePortable([portable: true]) == .on && PoolEnvironment.readJournal().profiles[path]?.customBase == base,
+              "sharing keeps the original custom profile's proof with its environment")
+        let pooled = try Data(contentsOf: environmentFile)
+        let moved = base.url.appending(path: "Saved portable profile")
+        try fm.moveItem(at: portable, to: moved)
+        store.shortcuts = []
+        check(settlePortable([:]) == .unreadable && PoolEnvironment.readJournal().profiles[path]?.wanted == false
+                && !Graft.exists(portable), "a missing custom profile keeps its undo entry without being recreated")
+        try fm.copyItem(at: moved, to: portable)
+        PoolEnvironment.settle(beforeOpening: portable) { true }
+        _ = PoolEnvironment.takeOutLines { _ in false }
+        check(settlePortable([:]) == .unreadable && (try? Data(contentsOf: environmentFile)) == pooled,
+              "neither a launcher, uninstall nor a sharing pass changes a substitute profile with a copied receipt")
+        try fm.removeItem(at: portable)
+        try fm.moveItem(at: moved, to: portable)
+        check(settlePortable([:]) == .off && variables(field(portable)) == existing
+                && PoolEnvironment.readJournal().profiles[path] == nil,
+              "only the original profile gets its environment back, even after shortcut removal")
+    } catch {
+        check(false, "custom profile environments finish their round trip: \(error)")
+    }
 
     // A value of the person's own set beside the lines after they went in:
     // the line of Graft's that is left is still Graft's, and still keeps the
