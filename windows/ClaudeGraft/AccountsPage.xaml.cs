@@ -67,7 +67,11 @@ public sealed partial class AccountsPage : Page
             _status = App.SharingResult?.Status?.Members.ToDictionary(m => m.Id);
             var keys = _profiles.Keys.Where(k => Graft.Account(_profiles[k]) != null).Concat(accounts.Select(a => a.Id)).Distinct();
             var now = DateTimeOffset.Now;
-            _order = AccountOrder.Order(keys, sharing.Order, Reset, App.SharingName, now);
+            var details = keys.ToDictionary(k => k, k => SharingDetails.Read(k, accounts.FirstOrDefault(a => a.Id == k)));
+            foreach (var (key, borrower) in AccountOrder.StandaloneBorrowers(sharing,
+                         App.SharingResult?.Borrowers, details.Values.Select(d => d.AccountKey)))
+                details[key] = SharingDetails.Read(key, borrower: borrower);
+            _order = AccountOrder.Order(details.Keys, sharing.Order, Reset, App.SharingName, now);
             Mode.SelectedIndex = sharing.Order.Count == 0 ? 0 : 1;
             Mode.Visibility = _order.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             ReturnSwitch.IsOn = sharing.ReturnToPreferred;
@@ -77,7 +81,6 @@ public sealed partial class AccountsPage : Page
             foreach (var old in Rows.Children.OfType<Panel>())
                 foreach (var kept in _toggles.Values) old.Children.Remove(kept);
             Rows.Children.Clear();
-            var details = _order.ToDictionary(k => k, k => SharingDetails.Read(k, accounts.FirstOrDefault(a => a.Id == k)));
             foreach (var (key, place) in _order.Select((k, i) => (k, i)))
                 Rows.Children.Add(OrderRow(key, place, accounts, sharing, details[key], now));
             OrderCard.Visibility = _order.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -172,7 +175,8 @@ public sealed partial class AccountsPage : Page
 
         if (_order.Count > 1) row.Children.Add(At(MoveButton(key, name, place), 4));
         var account = accounts.FirstOrDefault(a => a.Id == key);
-        AddAutoStart(row, key, name, _profiles.GetValueOrDefault(key) ?? key, account);
+        if (!UsageSharing.IsExternal(key))
+            AddAutoStart(row, key, name, _profiles.GetValueOrDefault(key) ?? key, account);
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var extra = Columns(1, -1);

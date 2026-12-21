@@ -78,6 +78,31 @@ public sealed class SharedAllowanceTests : IDisposable
         Assert.Equal("home", Assert.Single(state.Plan("home", "chat", false, at: Now.AddMinutes(2))).Member);
     }
 
+    [Fact(DisplayName = "a refusal without figures and partial headers cannot erase the weekly target or the other window")]
+    public void PartialHeaders()
+    {
+        const string prefix = "anthropic-ratelimit-unified-";
+        var state = new PoolState();
+        var home = new PoolMember { Id = "home", BorrowsFrom = ["loan"], Limits = Reading(90), WeeklyTarget = 90 };
+        var loan = new PoolMember { Id = "loan", Token = "fixture" };
+        state.Configure(new() { Enabled = true, Order = ["home"], Members = [home, loan] }, Now);
+        PoolLimits Limits() => state.Status("test", 1, Now, Now).Members.Single(m => m.Id == "home").Limits!;
+        state.Observe("home", [(prefix + "status", "rejected"), (prefix + "representative-claim", "seven_day_opus")], Now.AddSeconds(1));
+        Assert.Equal(Now, Limits().Observed);
+        Assert.Equal(.9, Limits().Week);
+        state.Observe("home", [(prefix + "5h-utilization", "0.28")], Now.AddSeconds(2));
+        Assert.Equal(Now.AddDays(1), Limits().WeekReset);
+        Assert.Equal("loan", state.Plan("home", "new", false, at: Now.AddSeconds(2))[0].Member);
+        state.Observe("home", [(prefix + "7d-utilization", "0.92")], Now.AddSeconds(3));
+        Assert.Equal(.28, Limits().FiveHour);
+        Assert.Equal(Now.AddHours(1), Limits().FiveHourReset);
+        Assert.Equal(Now.AddDays(1), Limits().WeekReset);
+        var history = new SharingHistory();
+        state.Observe("loan", [(prefix + "5h-utilization", "0.71")], Now);
+        history.Remember([loan], state.Status("test", 1, Now, Now).Members);
+        Assert.Null(history.Get(loan.AccountKey).Figures);
+    }
+
     [Fact(DisplayName = "falling back over a weekly target never restores a lender at its five-hour, weekly or model limit")]
     public void HardLimitsStillApply()
     {

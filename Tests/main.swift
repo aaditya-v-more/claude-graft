@@ -956,7 +956,7 @@ do {
         .deletingLastPathComponent().appending(path: "Sources/App/ContentView.swift"), encoding: .utf8)) ?? ""
     check(window.contains("store.deletionRefusal(of: shortcut, deletingProfile: alsoProfile,")
             && window.contains("pendingDeletionIsOpen = Graft.isRunning(profile: shortcut.profileDir)")
-            && window.contains("if !pendingDeletionIsOpen {"),
+            && window.contains("if !pendingDeletionIsOpen, let pendingDeletion, store.shortcut(pendingDeletion)?.profileBase == nil"),
           "the window asks whether the Claude is open before offering to delete its profile, and again before deleting")
 
     try? fm.removeItem(at: cased)
@@ -1338,6 +1338,11 @@ do {
     let moved = root.appending(path: "Original location")
     try fm.moveItem(at: chosen.url, to: moved)
     Graft.apply(config)
+    try ManualUpdates.setEnabled(false, profiles: [Graft.mainProfile])
+    try ManualUpdates.release(allBut: [Graft.mainProfile])
+    try ManualUpdates.synchronize([Graft.mainProfile])
+    check(try ManualUpdates.readState().changes.values.map(\.customBase) == [chosen],
+          "an offline policy waits for its drive without blocking unrelated launches or settings")
     check(!config.validForShortcut && !borrower.validForShortcut && !Graft.exists(chosen.url)
             && (try? Installer.install(installed, sourceDir: nil, replacing: installed)) == nil,
           "an unplugged volume is not recreated by a launcher or update")
@@ -1346,6 +1351,9 @@ do {
           "a redirected base is refused even when it leads to the original data")
     try fm.removeItem(at: chosen.url)
     try fm.moveItem(at: moved, to: chosen.url)
+    try ManualUpdates.synchronize([profile])
+    check(!Graft.exists(policy), "the pending update policy is restored after the drive returns")
+    try ManualUpdates.setEnabled(true, profiles: [Graft.mainProfile, profile])
     let oldProfile = chosen.url.appending(path: "Saved profile")
     try fm.moveItem(at: profile, to: oldProfile)
     try fm.copyItem(at: oldProfile, to: profile)
@@ -7843,16 +7851,20 @@ do {
         var config = PoolConfiguration(enabled: true, members: members, holders: ["chat": "work"], first: ["work"])
         await relay.configure(config, now: now)
         let held = await relay.plan(own: "own", session: "chat", pinned: false, now: now)
+        await relay.observe("work", [("anthropic-ratelimit-unified-status", "rejected"),
+                                     ("anthropic-ratelimit-unified-representative-claim", "seven_day_opus")], now: now + 1)
+        await relay.observe("work", [("anthropic-ratelimit-unified-5h-utilization", "0.24")], now: now + 2)
+        let partial = await relay.plan(own: "own", session: "chat", pinned: false, now: now + 2)
         config.members[0].weeklyTarget = 90
         config.members[1].weeklyTarget = nil
         await relay.configure(config, now: now)
         let bound = await relay.plan(own: "own", session: "unseen", pinned: false, bound: true, now: now)
         let fresh = await relay.plan(own: "own", session: "new", pinned: false, now: now)
-        answers.withLock { $0 = [held.first?.member, bound.first?.member, fresh.first?.member].compactMap { $0 } }
+        answers.withLock { $0 = [held, partial, bound, fresh].compactMap { $0.first?.member } }
         finished.signal()
     }
-    check(finished.wait(timeout: .now() + 5) == .success && answers.withLock({ $0 }) == ["own", "own", "work"],
-          "a lender at its target yields even a held chat, but an unknown bound request stays with its sender")
+    check(finished.wait(timeout: .now() + 5) == .success && answers.withLock({ $0 }) == ["own", "own", "own", "work"],
+          "a lender at its target still yields after partial headers, but unknown reasoning stays with its sender")
 
     var activity = AccountActivity()
     var reply = PoolMemberStatus(id: "work", limits: reading, served: 1, lastServed: now, tokenRefused: false)
@@ -7872,6 +7884,24 @@ do {
     let live = Graft.Usage(fiveHour: nil, week: 93, organization: nil, sampled: now + 1)
     check(restored.figures(live: live, now: now + 2) == live,
           "a newer local reading wins and an account without a five-hour limit still has none")
+    let rejected = [("anthropic-ratelimit-unified-status", "rejected")]
+    reply.limits = PoolLimits.parse(rejected, now: now + 10)
+    activity.record(reply)
+    check(activity.limits?.week == 0.9 && activity.limits?.observed == now,
+          "a refusal without figures does not replace a saved week with zero")
+    let denial = PoolLimits.parse(rejected, now: now + 10, keeping: reading)
+    check(denial?.refusedUntil == now + 70 && denial?.observed == now && denial?.weekReset == now + 600,
+          "a status-only refusal keeps the original sample, reset and protection")
+    let weekly = PoolLimits.parse([("anthropic-ratelimit-unified-7d-utilization", "0.94")],
+                                  now: now + 1, keeping: reading)
+    check(weekly?.fiveHour == 0.76 && weekly?.fiveHourReset == now + 60 && weekly?.weekReset == now + 600,
+          "a weekly figure alone cannot erase the other window or a known reset")
+    let undated = AccountActivity(lastUsed: now, limits: PoolLimits(
+        fiveHourPercent: 98, fiveHourReset: nil, weekPercent: 82, weekReset: nil, observed: now))
+    let tomorrow = undated.figures(live: nil, now: now + 86_400)
+    check(tomorrow?.fiveHour == 0 && tomorrow?.week == 82
+          && undated.figures(live: nil, now: now + 8 * 86_400) == nil && undated.lastUsed == now,
+          "saved readings without reset dates age out by window without losing the last answer")
 }
 
 // MARK: - Usage pool
@@ -7992,6 +8022,9 @@ do {
             result["reset"] = await first(after: 61)
             result["pinned"] = await first(after: 61, pinned: true)
             result["unknown"] = await first("unknown", after: 61)
+            await relay.served(by: "other", from: "other", session: "mirrored", status: 200,
+                               passedOver: [], model: nil, now: now + 61)
+            result["mirrored"] = await first("mirrored", after: 61)
             await relay.learn(launchers: ["chat"], of: "side")
             result["side"] = await first("side", after: 61)
             config.assignments = ["chat": "own"]
@@ -8008,6 +8041,7 @@ do {
         let result = answers.withLock { $0 }
         check(result["default"] == "other" && result["weekly"] == "other",
               "only an explicit order with return turned on can displace the last answer")
+        check(result["mirrored"] == "other", "a different sender's last answer does not trigger automatic return")
         check(result["full"] == "other" && result["reset"] == "work" && result["chosen"] == "own",
               "return waits for room and never outranks a choice for the conversation")
         check(result["pinned"] == "own" && result["unknown"] == "own" && result["side"] == "other",
@@ -8685,6 +8719,21 @@ do {
     check(UsagePoolController().lenders(of: pi) == ["second"] && pool.borrowers(of: "second") == [pi]
             && pool.name(of: pi) == "Pi",
           "Pi is given accounts to draw on the same way, under its own name")
+    do {
+        let desktop = Allowance(account: "me", organization: "home")
+        let work = Allowance(account: "me", organization: "work")
+        pool.learnAccounts([main: desktop, cli: work, pi: work])
+        check(pool.everyone == [main, pi], "a standalone borrower has a weekly switch point even without a desktop profile")
+        pool.setWeeklyTarget(85, for: pi)
+        pool.addLender(main, to: cli)
+        check(pool.everyone == [main, cli] && pool.weeklyTarget(of: cli) == 85 && pool.weeklyTarget(of: main) == 99,
+              "two external borrowers on one allowance share a single switch point, not another team's")
+        pool.setWeeklyTarget(99, for: cli)
+        pool.learnAccounts([main: desktop, cli: desktop])
+        check(pool.everyone == [main], "neither an unknown login nor a desktop alias adds a second account row")
+        pool.removeLender(main, from: cli)
+        pool.learnAccounts([:])
+    }
     pool.removeLender("second", from: pi)
     check(pool.sharing.lenders.isEmpty, "and given nothing, Pi has no entry left")
     check(reading("PiView.swift").contains("showPage(ContentView.accountsID)")

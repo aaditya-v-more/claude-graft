@@ -250,16 +250,13 @@ public sealed class PoolState
 
     public void Observe(string member, IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset? at = null, string? allowance = null)
     {
-        if (PoolLimits.Parse(headers, at ?? DateTimeOffset.UtcNow) is not { } parsed) return;
         lock (_gate)
         {
             var key = AccountKey(member);
             if (allowance != null && allowance != key) return;
             var previous = _limits.GetValueOrDefault(key);
-            // A status-only refusal reports no new window figures.
-            _limits[key] = previous != null && parsed.HasFiveHour == null
-                ? previous with { RefusedUntil = parsed.RefusedUntil ?? previous.RefusedUntil }
-                : parsed with { Models = previous?.Models };
+            if (PoolLimits.Parse(headers, at ?? DateTimeOffset.UtcNow, previous) is { } parsed)
+                _limits[key] = parsed with { Models = previous?.Models };
         }
     }
 
@@ -273,7 +270,7 @@ public sealed class PoolState
             switch (outcome)
             {
                 case PoolPolicy.Outcome.Exhausted e:
-                    var known = _limits.GetValueOrDefault(key) ?? new PoolLimits { Observed = now };
+                    var known = _limits.GetValueOrDefault(key) ?? new PoolLimits { HasWeek = false, Observed = now };
                     _limits[key] = known with { RefusedUntil = e.Until };
                     break;
                 case PoolPolicy.Outcome.LoginRefused:

@@ -80,6 +80,7 @@ public sealed class SharingHistory
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
-        static Usage? Reading(PoolLimits? limits) => limits?.HasFiveHour is null ? null : AnsweringAccount.FromLimits(limits);
+        static Usage? Reading(PoolLimits? limits) => limits is { HasWeek: true, HasFiveHour: not null }
+            ? AnsweringAccount.FromLimits(limits) : null;
     }
 }

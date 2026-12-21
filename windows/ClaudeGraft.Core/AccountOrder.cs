@@ -7,6 +7,21 @@ namespace ClaudeGraft.Core;
 /// </summary>
 public static class AccountOrder
 {
+    // A borrower with its own login needs a switch point even without a desktop profile.
+    public static IEnumerable<(string Key, BorrowerAccount Account)> StandaloneBorrowers(
+        UsageSharing sharing, IReadOnlyDictionary<string, SharedUsage.Borrower>? borrowers,
+        IEnumerable<string> listedAllowances)
+    {
+        if (borrowers is null) yield break;
+        var seen = listedAllowances.ToHashSet();
+        foreach (var key in new[] { UsageSharing.CliKey, UsageSharing.PiKey })
+        {
+            if (sharing.Lenders.GetValueOrDefault(key) is not { Count: > 0 } ||
+                borrowers.GetValueOrDefault(key)?.Account is not { } account) continue;
+            if (seen.Add(PoolMember.KeyFor(key, account.Id, account.Organization))) yield return (key, account);
+        }
+    }
+
     public static List<string> Order(IEnumerable<string> keys, List<string> placed,
         Func<string, DateTimeOffset?> resetOf, Func<string, string> nameOf, DateTimeOffset now) =>
         keys.OrderBy(k => placed.IndexOf(k) is var rank && rank >= 0 ? rank : int.MaxValue)

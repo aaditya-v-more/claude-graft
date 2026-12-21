@@ -10,11 +10,12 @@ namespace ClaudeGraft;
 /// Share the reading, not the controls: each row has its own visual parent.
 internal sealed record SharingDetails(string AccountKey, Allowance? Identity, AccountActivity Activity)
 {
-    public static SharingDetails Read(string key, PoolAccount? account = null)
+    public static SharingDetails Read(string key, PoolAccount? account = null, BorrowerAccount? borrower = null)
     {
         var profile = MainPage.ProfileOf(key);
         var disk = profile is null ? null : Graft.UsageOf(profile);
-        var identity = profile is null ? Allowance.For(account?.AccountUuid, account?.OrganizationUuid)
+        var identity = borrower != null ? Allowance.For(borrower.Id, borrower.Organization)
+            : profile is null ? Allowance.For(account?.AccountUuid, account?.OrganizationUuid)
             : Allowance.For(Graft.Account(profile), disk?.Organization);
         var accountKey = PoolMember.KeyFor(key, identity?.Account, identity?.Organization);
         var activity = App.Sharing.History.Get(accountKey);

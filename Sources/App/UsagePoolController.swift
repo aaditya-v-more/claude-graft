@@ -158,7 +158,7 @@ struct AccountActivity: Codable, Equatable {
 
     mutating func record(_ member: PoolMemberStatus) {
         if let date = member.lastServed, date > (lastUsed ?? .distantPast) { lastUsed = date }
-        if let reading = member.limits, reading.observed > (limits?.observed ?? .distantPast) {
+        if let reading = member.limits, reading.hasWeek != false, reading.observed > (limits?.observed ?? .distantPast) {
             limits = reading
             limits?.models = nil
             limits?.refusedUntil = nil
@@ -173,7 +173,9 @@ struct AccountActivity: Codable, Equatable {
             reading = UsagePoolController.usage(from: limits)
         }
         guard var reading else { return nil }
-        if let reset = reading.fiveHourReset, reset <= now {
+        let age = now.timeIntervalSince(reading.sampled)
+        guard age <= 7 * 24 * 60 * 60 else { return nil }
+        if age > 5 * 60 * 60 || (reading.fiveHourReset ?? .distantFuture) <= now {
             if reading.fiveHour != nil { reading.fiveHour = 0 }
             reading.fiveHourReset = nil
         }
@@ -621,8 +623,9 @@ final class UsagePoolController: ObservableObject {
     }
 
     func setWeeklyTarget(_ target: Int, for key: String) {
+        guard let allowance = storageKeys[key] else { return }
         var next = sharing
-        next.setWeeklyTarget(target, for: storageKeys[key] ?? key)
+        next.setWeeklyTarget(target, for: allowance)
         if next != sharing { save(next) }
     }
 
@@ -1029,7 +1032,7 @@ final class UsagePoolController: ObservableObject {
             entry.refreshed = web.fetched
         }
         let answers = [status?.members.first { $0.id == id }?.limits, heard[id]].compactMap { $0 }
-        for limits in answers where limits.observed > (entry.refreshed ?? .distantPast) {
+        for limits in answers where limits.hasWeek != false && limits.observed > (entry.refreshed ?? .distantPast) {
             entry.usage = Self.usage(from: limits, keeping: entry.usage)
             entry.isLive = false
             entry.refreshed = limits.observed
@@ -1154,10 +1157,15 @@ final class UsagePoolController: ObservableObject {
         save(next)
     }
 
-    /// Claudes that exist, then the accounts that are none of them.
+    /// A terminal's own login may not belong to any desktop profile.
     var everyone: [String] {
-        [Self.mainKey] + (store?.shortcuts ?? []).filter { $0.installedName != nil }.map(Self.key(for:))
+        var rows = [Self.mainKey] + (store?.shortcuts ?? []).filter { $0.installedName != nil }.map(Self.key(for:))
             + accountsAlone.map(\.id)
+        var seen = Set(rows.compactMap { storageKeys[$0] })
+        for key in [Self.commandLineKey, Self.piKey] where !lenders(of: key).isEmpty {
+            if let allowance = storageKeys[key], seen.insert(allowance).inserted { rows.append(key) }
+        }
+        return rows
     }
 
     func figures(of key: String) -> Graft.Usage? {
@@ -1168,7 +1176,8 @@ final class UsagePoolController: ObservableObject {
             if let uuid = accountUuid(of: key), let account = accounts.first(where: { accountUuid(of: $0.id) == uuid }) {
                 return figures(of: account.id)
             }
-            return status?.members.first { $0.id == key }?.limits.map { Self.usage(from: $0) }
+            guard let limits = status?.members.first(where: { $0.id == key })?.limits, limits.hasWeek != false else { return nil }
+            return Self.usage(from: limits)
         }
         return key.hasPrefix(Self.accountPrefix) ? entry(forAccount: key)?.usage
             : profile(of: key).flatMap { usage?.entry(for: $0) }?.usage

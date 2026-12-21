@@ -96,6 +96,7 @@ public sealed record PoolLimits
     public bool? HasFiveHour { get; init; }
     public DateTimeOffset? FiveHourReset { get; init; }
     public double Week { get; init; }
+    public bool HasWeek { get; init; } = true;
     public DateTimeOffset? WeekReset { get; init; }
     /// Set when the service said no outright, until the time it named.
     public DateTimeOffset? RefusedUntil { get; init; }
@@ -111,7 +112,7 @@ public sealed record PoolLimits
 
     /// Every answer from /v1/messages carries the account's unified limits;
     /// null when one carried none, which is any that never reached the model.
-    public static PoolLimits? Parse(IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset now)
+    public static PoolLimits? Parse(IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset now, PoolLimits? prior = null)
     {
         string? Value(string name) => headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
         double? Fraction(string name) => Number(Value(Prefix + name)) is double used && used >= 0 && used * 100 <= int.MaxValue
@@ -121,15 +122,22 @@ public sealed record PoolLimits
         var fiveReset = Reset(Value(Prefix + "5h-reset"));
         var status = Value(Prefix + "status");
         if (five is null && week is null && status is null) return null;
+        var refused = status == "rejected" && !PoolPolicy.CountsOneModel(Value(Prefix + "representative-claim"))
+            ? Reset(Value(Prefix + "reset")) ?? now.AddSeconds(60) : (DateTimeOffset?)null;
+        // A status-only 429 is not a new reading, and one window can't reset the other.
+        if (five is null && week is null && prior != null)
+            return prior with { RefusedUntil = refused ?? prior.RefusedUntil };
+        var weekReset = Reset(Value(Prefix + "7d-reset"));
         return new PoolLimits
         {
-            FiveHour = five ?? 0,
-            HasFiveHour = five != null || fiveReset != null ? true : week != null ? false : null,
-            FiveHourReset = fiveReset,
-            Week = week ?? 0,
-            WeekReset = Reset(Value(Prefix + "7d-reset")),
-            RefusedUntil = status == "rejected" && !PoolPolicy.CountsOneModel(Value(Prefix + "representative-claim"))
-                ? Reset(Value(Prefix + "reset")) ?? now.AddSeconds(60) : null,
+            FiveHour = five ?? prior?.FiveHour ?? 0,
+            HasFiveHour = five != null ? true : prior?.HasFiveHour ?? (fiveReset != null ? true : week != null ? false : (bool?)null),
+            FiveHourReset = five == null && prior != null ? prior.FiveHourReset
+                : fiveReset ?? (prior?.FiveHourReset > now ? prior.FiveHourReset : null),
+            Week = week ?? prior?.Week ?? 0,
+            HasWeek = week != null || prior?.HasWeek == true,
+            WeekReset = week == null ? prior?.WeekReset : weekReset ?? (prior?.WeekReset > now ? prior.WeekReset : null),
+            RefusedUntil = refused,
             Observed = now,
         };
     }

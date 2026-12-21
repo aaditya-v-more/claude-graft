@@ -24,6 +24,23 @@ public class AccountOrderTests
         Assert.Equal(["b", "a", "c"], Ordered(["b"], resets, "a", "b", "c"));
     }
 
+    [Fact(DisplayName = "an external borrower gets one switch point unless its allowance is already listed")]
+    public void StandaloneBorrowers()
+    {
+        var sharing = new UsageSharing { Lenders = { ["pi"] = ["main"] } };
+        var work = new BorrowerAccount("user", "work", null, null);
+        var borrowers = new Dictionary<string, SharedUsage.Borrower>
+        {
+            ["cli"] = new(SharedUsage.Lending.Ready, work),
+            ["pi"] = new(SharedUsage.Lending.Ready, work),
+        };
+        Assert.Equal("pi", Assert.Single(AccountOrder.StandaloneBorrowers(sharing, borrowers, ["user/home"])).Key);
+        sharing.Lenders["cli"] = ["main"];
+        Assert.Equal("cli", Assert.Single(AccountOrder.StandaloneBorrowers(sharing, borrowers, [])).Key);
+        Assert.Empty(AccountOrder.StandaloneBorrowers(sharing, borrowers, ["user/work"]));
+        Assert.Empty(AccountOrder.StandaloneBorrowers(sharing, null, []));
+    }
+
     [Fact(DisplayName = "moving an account puts it at the place and shifts the others")]
     public void Moves()
     {

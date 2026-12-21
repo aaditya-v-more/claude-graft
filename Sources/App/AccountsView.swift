@@ -323,6 +323,7 @@ private struct OrderRow: View {
             LastUsedButton(name: name, date: pool.activity(of: key).lastUsed)
                 .identified("order.last-used")
             WeeklyTargetButton(key: key, name: name)
+                .disabled(pool.allowance(of: key) == nil)
             if count > 1 {
                 Menu {
                     Button("Use First") { pool.move(key, to: 0) }.disabled(place == 0)
@@ -338,18 +339,19 @@ private struct OrderRow: View {
                 .help("Change its place in the order")
                 .identified("order.move")
             }
-            // Its label beside it, not as the row's: a switch in a form takes
-            // the whole row for its label and leaves the name none.
-            Text("Auto-start")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-                .accessibilityHidden(true)
-            AutoSessionTimesButton(key: pool.autoStartKey(of: key), name: name)
-            AutoSessionToggle(key: pool.autoStartKey(of: key), name: name)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+            if key != UsagePoolController.commandLineKey && key != UsagePoolController.piKey {
+                // A switch in a form takes the whole row for its label and leaves the name none.
+                Text("Auto-start")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+                AutoSessionTimesButton(key: pool.autoStartKey(of: key), name: name)
+                AutoSessionToggle(key: pool.autoStartKey(of: key), name: name)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
         }
     }
 

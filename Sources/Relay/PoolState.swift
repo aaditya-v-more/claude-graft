@@ -181,7 +181,9 @@ actor PoolState {
             // By default, stay with the last answer to keep its cache and
             // reasoning. Only a known conversation can opt back into the order.
             let existing = (conversations[session]?.servedBy ?? configuration.holders?[session]).flatMap(counted)
-            if existing != nil, configuration.returnToPreferred == true { returnOrder = first }
+            if existing != nil, configuration.returnToPreferred == true, (conversations[session]?.from ?? own) == own {
+                returnOrder = first
+            }
             holder = existing
                 // A side chat carries the conversation it was asked beside,
                 // reasoning and cache with it, so it begins where that one
@@ -252,10 +254,11 @@ actor PoolState {
     func learn(launchers ids: [String], of session: String) { launchers[session] = ids }
 
     func observe(_ member: String, _ headers: [(String, String)], now: Date = Date()) {
-        guard var parsed = PoolLimits.parse(headers, now: now) else { return }
+        let key = accountKey(member)
+        guard var parsed = PoolLimits.parse(headers, now: now, keeping: limits[key]) else { return }
         // An answer's headers say nothing of the windows one model has.
-        parsed.models = limits[accountKey(member)]?.models
-        limits[accountKey(member)] = parsed
+        parsed.models = limits[key]?.models
+        limits[key] = parsed
     }
 
     /// How long a plan found without a model is taken to be without it.
@@ -277,6 +280,7 @@ actor PoolState {
             var known = limits[key]
                 ?? PoolLimits(fiveHour: 0, fiveHourReset: nil, week: 0, weekReset: nil,
                               refusedUntil: nil, observed: now)
+            if limits[key] == nil { known.hasWeek = false }
             known.refusedUntil = until
             limits[key] = known
         case .loginRefused:

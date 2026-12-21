@@ -3976,12 +3976,13 @@ enum Graft {
     }
 
     static func deleteProfileUnderLocks(_ profile: URL, removing remove: (URL) throws -> Void) throws {
+        guard !samePath(profile, mainProfile) else { throw ProfileError.mainProfile }
         guard isStandardProfile(profile),
               !profile.lastPathComponent.isEmpty
         else { throw ProfileError.outsideApplicationSupport }
         // By name as well as by path. The disk folds case, and a path that
         // does not resolve to the spelling on disk compares as another place.
-        guard !samePath(profile, mainProfile), !isNamed(profile.lastPathComponent, "Claude")
+        guard !isNamed(profile.lastPathComponent, "Claude")
         else { throw ProfileError.mainProfile }
         guard !samePath(profile, graftFolder), !isNamed(profile.lastPathComponent, graftFolderName)
         else { throw ProfileError.graftFolder }
@@ -4221,7 +4222,7 @@ enum Graft {
     private static func launch(profile: URL, inBackground: Bool = false, synchronizeSidebar: Bool,
                                stillCurrent: () -> Bool = { true }) -> Bool {
         SidebarSync.withLaunchLock {
-            guard hasProfileParent(profile), stillCurrent() else { return false }
+            guard stillCurrent() else { return false }
             if isRunning(profile: profile) {
                 if inBackground { return true }
                 return processIdentifier(of: profile).map { reveal(pid: $0) } ?? false
@@ -4235,8 +4236,7 @@ enum Graft {
             }
             do {
                 return try ClaudeUpdateGate.withLaunchPermission {
-                    hasProfileParent(profile) && stillCurrent()
-                        && runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
+                    stillCurrent() && runTool("/usr/bin/open", launchArguments(for: profile, inBackground: inBackground)) == 0
                 }
             } catch {
                 Diagnostics.note("updates.launch-blocked", ["profile": profile.lastPathComponent,
@@ -4300,7 +4300,9 @@ enum Graft {
         let prepared = squareUp(filingInto: [profile, mainProfile]) != nil
         // Filing can take long enough for Claude's own relaunch to arrive.
         if inBackground && isRunning(profile: profile) { return true }
-        return launch(profile: profile, inBackground: inBackground, synchronizeSidebar: prepared)
+        return launch(profile: profile, inBackground: inBackground, synchronizeSidebar: prepared) {
+            hasProfileParent(profile)
+        }
     }
 
     /// What a generated shortcut does when clicked.

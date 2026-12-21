@@ -23,6 +23,12 @@ enum ManualUpdates {
         var policyFolder: URL {
             (customBase?.url ?? Graft.applicationSupport).appending(path: folder)
         }
+
+        // One missing drive must not prevent a different profile from opening or restoring its policy.
+        var waitingForDrive: Bool {
+            guard let base = customBase, let name = customProfile, Graft.validateFolder(name) == nil else { return false }
+            return !base.owns(base.url.appending(path: name))
+        }
     }
 
     struct State: Codable {
@@ -125,7 +131,7 @@ enum ManualUpdates {
             for profile in Set(profiles) { try protect(profile, state: &state) }
         } else {
             for key in state.changes.keys.sorted() {
-                guard let change = state.changes[key] else { continue }
+                guard let change = state.changes[key], !change.waitingForDrive else { continue }
                 try restore(change)
                 state.changes[key] = nil
                 try save(state)
@@ -142,7 +148,8 @@ enum ManualUpdates {
         })
         try withState { state in
             for key in state.changes.keys.sorted() {
-                guard let change = state.changes[key], !kept.contains(change.policyFolder.path.lowercased()) else { continue }
+                guard let change = state.changes[key], !change.waitingForDrive,
+                      !kept.contains(change.policyFolder.path.lowercased()) else { continue }
                 try restore(change)
                 state.changes[key] = nil
                 try save(state)
