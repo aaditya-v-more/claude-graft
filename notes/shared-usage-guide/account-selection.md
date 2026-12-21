@@ -277,6 +277,14 @@ delivered; anything else is delivered. Measured: with Claude 2's login swapped f
 request was refused, retried on Claude's own account, and Claude Code saw only
 the answer.
 
+A final limit from a sender already known to be full can hide why the move
+failed. In a desktop session two lenders returned a 400 about tool content,
+then the sender returned its weekly limit. For that request alone the relay
+keeps the first invalid request message mentioning both content and tool.
+A later success still wins. Only a confirmed limit on the last-resort sender
+gives the caller that message as a 400. A busy service keeps its retry delay.
+The relay does not log the message or forward the lender's response headers.
+
 **Some requests never move.** A body naming `"file_id":`, `"container":` or
 `"mcp_servers":` refers to an uploaded file, a code execution container or a
 connector Anthropic runs, and each belongs to one organization; another account

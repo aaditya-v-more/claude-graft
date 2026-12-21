@@ -157,6 +157,7 @@ final class Exchange {
                                         bound: continuing || routing.carriesBoundReasoning,
                                         family: family, begins: begins)
 
+        var toolError: String?
         var passed: [PoolPass] = []
         var index = 0
         var again = true
@@ -223,8 +224,22 @@ final class Exchange {
                                        prompted: routing.startsTurn)
                     return try await deliver(answer, body: missing, method: head.method, keepAlive: head.keepsAlive)
                 }
+                // A lender may explain why the move failed when the sender can only report its limit.
+                if last, attempt.lastResort, status == 429, let toolError,
+                   answer.head.value("anthropic-ratelimit-unified-status") == "rejected" {
+                    await state.apply(outcome, to: member, family: family)
+                    connection?.close()
+                    connection = nil
+                    try await client.send(HTTPMessage.failure(400, "Bad Request", toolError,
+                                                              type: "invalid_request_error"))
+                    return false
+                }
                 if case .modelExhausted = outcome, last { await state.apply(outcome, to: member, family: family) }
                 if outcome != .deliver, !last {
+                    if status == 400, borrowed, door == nil, toolError == nil,
+                       let data = try? await refusalBody(answer, method: head.method) {
+                        toolError = Self.toolValidationMessage(data)
+                    }
                     // A thread it does not hold, or a request it cannot
                     // read, says nothing of whether its plan has the model.
                     let lacking = outcome == .refusedForAccount && !credits && (continuing || status == 400)
@@ -406,6 +421,17 @@ final class Exchange {
             if let status = answer.head.status, (100..<200).contains(status), status != 101 { continue }
             return answer
         }
+    }
+
+    // Keep only the validation message. Headers and account metadata belong to the lender.
+    private static func toolValidationMessage(_ body: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let error = json["error"] as? [String: Any],
+              error["type"] as? String == "invalid_request_error",
+              let message = error["message"] as? String,
+              message.localizedCaseInsensitiveContains("content"),
+              message.localizedCaseInsensitiveContains("tool") else { return nil }
+        return message
     }
 
     /// The body of a refusal, where it can be read: an error is a few hundred
