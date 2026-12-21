@@ -58,6 +58,13 @@ public class TokenReportTests
     [InlineData("gpt-5", "gpt-5")]
     public void ModelNames(string model, string shown) => Assert.Equal(shown, Answer(model).DisplayName);
 
+    [Theory(DisplayName = "Opus 5.6 and Sonnet 5.6 cost what the API charges for them")]
+    [InlineData("claude-opus-5-6", false, 24.2)]
+    [InlineData("claude-opus-5-6", true, 48.4)]
+    [InlineData("claude-sonnet-5-6", false, 12.1)]
+    public void LatestPrices(string model, bool fast, double dollars) =>
+        Assert.Equal((decimal)dollars, (Answer(model) with { Fast = fast, Input = 1_000_000, Output = 1_000_000, Read = 1_000_000 }).ApiCost());
+
     [Theory(DisplayName = "token counts read in compact notation with at most one fraction digit")]
     [InlineData(0, "0")]
     [InlineData(999, "999")]
