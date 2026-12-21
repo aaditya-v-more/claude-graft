@@ -1,4 +1,4 @@
-Claude Graft 2.3.3 brings account ordering, scheduled starts, dictation and
+The next release brings account ordering, scheduled starts, dictation and
 analytics to Windows, and makes changing a shortcut or its shared chats safer.
 
 ## Accounts and conversations
