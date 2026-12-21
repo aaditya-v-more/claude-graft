@@ -12062,6 +12062,10 @@ do {
     func near(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 0.000_1 } ?? false }
     check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(input: million, output: million))), 24),
           "a million tokens in and out of Opus 5.5 cost what the API charges for them")
+    check(near(TokenPricing.cost(of: entry("claude-opus-5-6", TokenCounts(input: million, output: million, cacheRead: million))), 24.2)
+            && near(TokenPricing.cost(of: entry("claude-opus-5-6", TokenCounts(output: million), fast: true)), 40)
+            && near(TokenPricing.cost(of: entry("claude-sonnet-5-6", TokenCounts(input: million, output: million, cacheRead: million))), 12.1),
+          "Opus 5.6 and Sonnet 5.6 cost what 5.5 did, fast mode included")
     check(near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheWrite5m: million))), 5)
             && near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheWrite1h: million))), 8)
             && near(TokenPricing.cost(of: entry("claude-opus-5-5", TokenCounts(cacheRead: million))), 0.2),

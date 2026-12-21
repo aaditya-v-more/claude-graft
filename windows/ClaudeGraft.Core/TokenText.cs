@@ -5,7 +5,7 @@ namespace ClaudeGraft.Core;
 /// <summary>The words and figures of the Analytics page, as the Mac's page writes them.</summary>
 public static class TokenText
 {
-    public static readonly DateTime PricesAsOf = new(2026, 11, 1);
+    public static readonly DateTime PricesAsOf = new(2026, 12, 1);
 
     public static string Explanation => L10n.Format(
         "Counted from the transcripts Claude Code keeps on this PC: the Code tab of every Claude, and Claude Code in a terminal. The Chat tab writes none, so it is not counted.\n\nEach conversation goes under the account that answered it: where Claudes share usage, the one that answered it last; otherwise the account of the Claude whose sidebar lists it; and outside Claude, the account Claude Code is signed in to.\n\nAPI equivalent is what the same tokens would cost at Anthropic's API prices of {0}, not what a plan charges. Other providers' models are counted but not priced.",
