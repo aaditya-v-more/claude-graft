@@ -23,10 +23,12 @@ Mac, clean machine:
    it under System Settings › Privacy & Security as the README says.
    Expect: Graft opens, its menu-bar item appears, About says X.Y.Z, and the
    main Claude shows in its window.
-3. Quit Graft and move it to the Bin. Then point the tap at the staged cask
-   and run the README's command, copied from the README:
-   `brew tap aaditya-v-more/claude-graft && git -C "$(brew --repo aaditya-v-more/claude-graft)" checkout release-X.Y.Z`
-   then `brew install --cask aaditya-v-more/claude-graft/claude-graft`.
+3. Quit Graft and move it to the Bin. Point the tap at the staged cask:
+   `brew tap aaditya-v-more/claude-graft && git -C "$(brew --repo aaditya-v-more/claude-graft)" checkout release-X.Y.Z`.
+   Run the README's command with automatic updates off for this command
+   alone. Otherwise Homebrew can switch the tap back to main and install
+   the previous release:
+   `HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask aaditya-v-more/claude-graft/claude-graft`.
    Expect: brew downloads the disk image without a checksum error and installs
    Claude Graft X.Y.Z, which opens with no Privacy & Security step.
 4. `brew uninstall --cask claude-graft`, then

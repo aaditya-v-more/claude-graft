@@ -2,10 +2,10 @@
 
 ## Mac 2.3.3 · 21 December 2026
 
-Ship the Mac on its own. The [update notes](docs/release-notes/2.3.3.html)
-include the backup warning for 1.0.x. Existing Mac shortcuts pick up the new
-launcher. The [Mac-only list](windows/mac-only.txt) keeps the Windows setup
-and update packages out of this tag. Leave Windows downloads on 2.2.0.
+[Mac 2.3.3](https://github.com/aaditya-v-more/claude-graft/releases/tag/v2.3.3)
+is `db319eb`. The [update notes](docs/release-notes/2.3.3.html) include the
+backup warning for 1.0.x. The [Mac-only list](windows/mac-only.txt) keeps
+Windows packages out of this tag. Leave Windows downloads on 2.2.0.
 
 The application code is unchanged from `1a3c499`. On Mac it passed 2,213 core
 checks on each architecture, 5,069 layout checks in each of English and
@@ -19,10 +19,18 @@ survived a restart and cancelling a sign-in. Removing one left the other able
 to refresh. Both were signed out afterwards. This does not cover paid usage,
 borrowing or the contents of anyone's chats.
 
-Follow the [release guide](notes/updates-and-releases.md) and the Mac half
-of the [install and update case](Tests/manual/release-install.md). Check the
-staged release from a clean Mac and from 2.3.2 before publishing the feed,
-disk image links and cask. An immutable build needs a new number for a fix.
+The [staged checks](https://github.com/aaditya-v-more/claude-graft/actions/runs/50736857956)
+verified the signed archive and disk image checksum. On a clean Mac the
+Safari download opened through Privacy & Security. The staged cask installed,
+opened and uninstalled. Keep the tap on its release branch during that
+[install check](Tests/manual/release-install.md): an automatic update can
+switch it back to main. On a second Mac, 2.3.2 offered and installed 2.3.3.
+The settings and shortcut survived, and the refreshed shortcut opened its
+signed-out profile. The test feed override was removed afterwards.
+
+Next Mac work: follow up the intermittent focus change and finish the
+[signed-in cases](Tests/manual/README.md) on approved test accounts. Follow
+the [release guide](notes/updates-and-releases.md) for the next version.
 
 ## Windows
 
