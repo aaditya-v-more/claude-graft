@@ -26,11 +26,25 @@ library for the main profile, asks the same way, so a profile reached through a
 lower-case path is not refused there.
 
 The launcher checks saved paths too. A shortcut's folder and the folder it
-borrows from must be direct children of the profiles directory. A link or
+borrows from must be direct children of their approved bases. A link or
 junction in place of either folder could send a later open to a different
 account. This check leaves links inside the profile alone. On a Mac, only
 the source may be Claude's main profile. Open checks the source recorded in
 the selected Mac app before sending it a launch request.
+
+**Custom base folders on Mac are optional and for new shortcuts only.**
+Application Support remains the default. A custom base is a writable local
+directory outside Application Support and other profiles. Graft creates a
+new directory there, never adopts an existing one and reserves the `-3p`
+suffix for Claude's update policy. The choice belongs to the shortcut,
+not every profile, and does not move the generated application.
+
+The launcher checks the registration in `shortcuts.json` and a receipt
+inside the profile against the volume UUID and both directory numbers.
+Missing or replaced folders stop the launch rather than starting another
+profile. Removing the shortcut keeps the data. Update and environment
+undo records keep the original location proof so an offline drive can
+come back after its shortcut is gone.
 
 The Mac installer signs a replacement beside its destination. It keeps the
 previous app until the new name and folder are on disk. If saving fails, it

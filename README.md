@@ -57,11 +57,27 @@ and open Claude Graft from Start. More in the [Windows guide](windows/README.md)
 ## Highlights
 
 **A Claude for every account.** New Shortcut opens your Claude Desktop on a
-profile of its own. Sign in once and it stays signed in.
+profile of its own. Sign in once and it stays signed in. On Mac the default
+is still `~/Library/Application Support`. For a new shortcut you can choose
+**Base folder… (Beta) — use at your own risk**. Pick a private local folder
+and keep its drive connected. Graft won’t move existing profiles or erase
+a custom profile when you delete its shortcut.
 
 **Shared usage.** As an account nears its limit, Claude Code carries on with the
 next one in your order, in the same conversation. Only the answers move; your
 chats and files stay where they are.
+
+In Accounts, set a weekly target from 50% to 99% for each account. At 90%,
+for example, Graft tries the others first so there’s room left for scheduled
+work or chats outside Graft. It can still use the remaining allowance if no
+other account has room. The default is 99%. Shared usage shows each lender’s
+five-hour and weekly figures and when it last answered through Graft.
+
+By default, the account that answered keeps the conversation, even after
+another account resets. This preserves the prompt cache and earlier reasoning.
+To switch back on the next turn, turn on **Return to the preferred account**
+under **Accounts → My order**. Choosing an account for one conversation
+overrides the order until you choose **Automatic**. Usage limits still apply.
 
 **Claude Code CLI too.** Claude Code run from a terminal, an editor or an app
 like T3 Code can draw on the same accounts. A second menu bar item lists recent
