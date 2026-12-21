@@ -23,10 +23,13 @@ public sealed record PoolMember
     /// The token lent to others; null leaves a Claude able to borrow but not lend.
     public string? Token { get; init; }
     public PoolLimits? Limits { get; init; }
+    public int? WeeklyTarget { get; init; }
     /// The members whose accounts may answer this one's Claude Code.
     public IReadOnlyList<string>? BorrowsFrom { get; init; }
 
-    public string AccountKey => Account is null ? Id : (Account + "/" + Organization).ToLowerInvariant();
+    public string AccountKey => KeyFor(Id, Account, Organization);
+    public static string KeyFor(string id, string? account, string? organization) =>
+        account is null ? id : (account + "/" + organization).ToLowerInvariant();
 
     public bool SameAllowance(PoolMember other) => Id == other.Id ||
         (Account is not null && Account.Equals(other.Account, StringComparison.OrdinalIgnoreCase)
@@ -38,6 +41,7 @@ public sealed record PoolConfiguration
     public IReadOnlyDictionary<string, ConversationHolder>? Holders { get; init; }
     public bool Enabled { get; init; }
     public IReadOnlyList<string>? Order { get; init; }
+    public bool ReturnToPreferred { get; init; }
     public IReadOnlyList<PoolMember> Members { get; init; } = [];
     /// Conversations somebody moved by hand, by session, to the member that
     /// should answer them.
@@ -152,6 +156,8 @@ public static class PoolPolicy
     /// starts, so the last one in at 99% goes through and the next is refused.
     public const double FiveHourCeiling = 0.98;
     public const double WeekCeiling = 0.99;
+    public const int MinimumWeeklyTarget = 50;
+    public const int DefaultWeeklyTarget = 99;
 
     /// A prompt cache lives on the account that wrote it, five minutes from
     /// last use unless the request asked for an hour.
@@ -161,7 +167,13 @@ public static class PoolPolicy
     public static TimeSpan CacheLifetime(ReadOnlySpan<byte> body) =>
         body.IndexOf("\"ttl\":\"1h\""u8) >= 0 ? LongCache : ShortCache;
 
-    public sealed record Account(string Id, PoolLimits? Limits, bool Usable);
+    public sealed record Account(string Id, PoolLimits? Limits, bool Usable, int? WeeklyTarget = null)
+    {
+        public bool AtTarget(DateTimeOffset now) =>
+            WeeklyTarget is int target && target is >= MinimumWeeklyTarget and < DefaultWeeklyTarget
+            && Limits is { } limits && limits.Week >= target / 100.0
+            && (limits.WeekReset ?? DateTimeOffset.MaxValue) > now;
+    }
 
     /// A reset already past starts the week again on the same weekday.
     public static DateTimeOffset? NextWeekReset(DateTimeOffset? reset, DateTimeOffset now)
@@ -210,14 +222,17 @@ public static class PoolPolicy
             if ((a.Id == own) != (b.Id == own)) return a.Id == own ? -1 : 1;
             return string.CompareOrdinal(a.Id, b.Id);
         });
-        var ids = open.Select(a => a.Id).ToList();
         foreach (var id in (prefer ?? []).Reverse())
         {
-            var index = ids.IndexOf(id);
+            var index = open.FindIndex(a => a.Id == id);
             if (index < 0) continue;
-            ids.RemoveAt(index);
-            ids.Insert(0, id);
+            var preferred = open[index];
+            open.RemoveAt(index);
+            open.Insert(0, preferred);
         }
+        // Reserve room for work outside the relay, not at the cost of a
+        // refusal. Keep the usual order within each group of usable accounts.
+        var ids = open.OrderBy(a => a.AtTarget(now)).Select(a => a.Id).ToList();
         if (!ids.Contains(own)) ids.Add(own);
         return ids;
     }

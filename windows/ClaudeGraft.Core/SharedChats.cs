@@ -94,10 +94,10 @@ public static class SharedChats
     {
         var assignments = new Dictionary<string, UsageSharing.Assignment>(sharing.Assignments);
         if (to is null) assignments.Remove(session);
-        else assignments[session] = new UsageSharing.Assignment(to, now);
-        // A choice outranks the ranking until a day of quiet, then is forgotten.
+        else assignments[session] = new UsageSharing.Assignment(to, now, Pinned: true);
+        // Keep the old expiry for transient choices, but not a manual pin.
         foreach (var (id, a) in assignments.ToList())
-            if (now - a.At > TimeSpan.FromDays(1) && id != session) assignments.Remove(id);
+            if (!a.Pinned && now - a.At > TimeSpan.FromDays(1)) assignments.Remove(id);
         return sharing with { Assignments = assignments };
     }
 

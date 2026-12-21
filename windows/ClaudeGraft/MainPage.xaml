@@ -244,6 +244,7 @@
                                                          AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('manager', Key, 'defaultApps')}" />
                                         <TextBlock local:Localized.Text="No usage reported yet" Visibility="{x:Bind NoUsageVisibility, Mode=OneWay}"
                                                    Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
+                                        <ContentPresenter Content="{x:Bind LastUsedLine, Mode=OneWay}" Visibility="{x:Bind SignedInVisibility, Mode=OneWay}" />
                                         <Grid ColumnSpacing="12" Visibility="{x:Bind SignedInVisibility, Mode=OneWay}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -293,7 +294,7 @@
                                         <Button.Flyout>
                                             <Flyout>
                                                 <TextBlock MaxWidth="360" TextWrapping="Wrap"
-                                                           local:Localized.Text="The Code tab in this Claude can be answered by the accounts added here. New conversations follow the order of use. Each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.&#x0a;&#x0a;A request answered by another account carries the conversation to that account." />
+                                                           local:Localized.Text="The Code tab in this Claude can be answered by the accounts added here. New conversations follow the order of use. By default, each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.&#x0a;&#x0a;A request answered by another account carries the conversation to that account." />
                                             </Flyout>
                                         </Button.Flyout>
                                     </Button>
@@ -324,6 +325,10 @@
                                                 <DataTemplate x:DataType="local:LenderLine">
                                                     <Grid ColumnSpacing="10" Padding="0,10" BorderThickness="{x:Bind Rule}"
                                                           BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="*" />
@@ -347,6 +352,8 @@
                                                                 AutomationProperties.Name="{x:Bind RemoveName}" AutomationProperties.AutomationId="{x:Bind RemoveId}">
                                                             <FontIcon Glyph="&#xE738;" FontSize="14" />
                                                         </Button>
+                                                        <ContentPresenter Grid.Row="1" Grid.ColumnSpan="4" HorizontalContentAlignment="Stretch"
+                                                                          Content="{x:Bind Details}" />
                                                     </Grid>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>

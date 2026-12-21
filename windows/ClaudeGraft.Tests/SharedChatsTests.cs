@@ -72,14 +72,18 @@ public class SharedChatsTests
         Assert.False(before.PassedOver);
     }
 
-    [Fact(DisplayName = "choosing Automatic again forgets the choice, and choices a day old are forgotten")]
+    [Fact(DisplayName = "manual choices survive a restart and quiet days until changed or cleared; older transient choices still expire")]
     public void Assigning()
     {
-        var sharing = SharedChats.Assign(Sharing(), "a", "main", Now);
+        var sharing = SharedChats.Assign(Sharing(new() { ["old"] = "two" }), "a", "main", Now);
+        sharing = JsonSerializer.Deserialize<UsageSharing>(JsonSerializer.Serialize(sharing))!;
         Assert.Equal("main", sharing.Assignments["a"].To);
-        Assert.False(SharedChats.Assign(sharing, "a", null, Now).Assignments.ContainsKey("a"));
         var later = SharedChats.Assign(sharing, "b", "two", Now.AddDays(2));
-        Assert.False(later.Assignments.ContainsKey("a"));
+        Assert.False(later.Assignments.ContainsKey("old"));
+        Assert.Equal("main", later.Assignments["a"].To);
+        later = SharedChats.Assign(later, "a", "two", Now.AddDays(3));
+        Assert.Equal("two", later.Assignments["a"].To);
+        Assert.False(SharedChats.Assign(later, "a", null, Now.AddDays(3)).Assignments.ContainsKey("a"));
     }
 
     [Fact(DisplayName = "a Claude is never its own lender, and an empty list leaves no entry behind")]

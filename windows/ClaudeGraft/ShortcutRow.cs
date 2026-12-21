@@ -491,6 +491,16 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     /// How shared usage knows this Claude: "main", or its shortcut's id.
     public string SharingKey => Shortcut?.Id.ToString() ?? UsageSharing.MainKey;
 
+    private string? _lastUsed;
+    public FrameworkElement? LastUsedLine => _lastUsed == null ? null : SharingDetails.LastUsed(_lastUsed, "manager." + Key);
+
+    public void SetLastUsed(string text)
+    {
+        if (Stage != null || _lastUsed == text) return;
+        _lastUsed = text;
+        Notify(nameof(LastUsedLine));
+    }
+
     private string _sharingLabel = L10n.Text("Shared usage: off");
     private (string Text, bool Attention)? _sharingNote;
 
@@ -548,6 +558,8 @@ public sealed class LenderLine
     public string State { get; init; } = "";
     public bool Attention { get; init; }
     public string Figures { get; init; } = "";
+    public AccountActivity? Activity { get; init; }
+    public FrameworkElement? Details => Activity == null ? null : SharingDetails.Lender(Activity, Id);
     /// Lines go between rows, so the first has none above it and the last none below.
     public bool First { get; init; }
     public Thickness Rule => new(0, First ? 0 : 1, 0, 0);

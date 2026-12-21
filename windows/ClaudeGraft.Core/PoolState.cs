@@ -100,7 +100,6 @@ public sealed class PoolState
         var now = at ?? DateTimeOffset.UtcNow;
         lock (_gate)
         {
-            _configuration = configuration;
             _memberByDigest = new();
             _borrowerDigests = new();
             _lendingDigest = new();
@@ -110,6 +109,11 @@ public sealed class PoolState
                 if (UsageSharing.IsExternal(member.Id)) _borrowerDigests[member.Id] = member.Identify.ToHashSet();
                 else foreach (var digest in member.Identify) _memberByDigest.TryAdd(digest, member.Id);
                 var state = _runtime.GetValueOrDefault(member.Id) ?? new Runtime();
+                if (AccountKey(member.Id) != member.AccountKey)
+                {
+                    state.Served = 0;
+                    state.LastServed = null;
+                }
                 if (member.Token is string token)
                 {
                     var digest = PoolRequest.Digest(token);
@@ -129,6 +133,7 @@ public sealed class PoolState
                     _limits[key] = known with { Models = models };
                 kept[member.Id] = state;
             }
+            _configuration = configuration;
             _runtime = kept;
             var named = configuration.Members.Select(m => m.AccountKey).ToHashSet();
             _limits = _limits.Where(l => named.Contains(l.Key)).ToDictionary();
@@ -186,8 +191,6 @@ public sealed class PoolState
                 m.Token is not null && _runtime.GetValueOrDefault(m.Id)?.RefusedToken != _lendingDigest.GetValueOrDefault(m.Id);
             var candidates = Candidates(sender, configuration.Members, CanLend);
             if (candidates.Count <= 1) return asSent;
-            var accounts = candidates.Select(m => new PoolPolicy.Account(m.Id, _limits.GetValueOrDefault(m.AccountKey),
-                (m.Id == own || CanLend(m)) && (family == null || _modelRefusals.GetValueOrDefault((m.AccountKey, family)) <= now))).ToList();
 
             // One account is one candidate whichever name it came under, so a
             // name the relay did not count stands for the one it did.
@@ -198,13 +201,12 @@ public sealed class PoolState
             }
             var prefer = new List<string>();
             string? holder = null;
+            bool returnToOrder = false;
             if (session is not null)
             {
                 _conversations.TryGetValue(session, out var held);
                 if (configuration.Assignments?.GetValueOrDefault(session) is string chosen && Counted(chosen) is string id)
                     prefer.Add(id);
-                // Reasoning outlives the cache, so a bound conversation stays
-                // until its account has no room, then stays wherever it went.
                 string? Previous(string id)
                 {
                     var saved = _conversations.GetValueOrDefault(id)?.Holder ?? configuration.Holders?.GetValueOrDefault(id);
@@ -221,17 +223,21 @@ public sealed class PoolState
                     _claimed[session] = (own, chosenNext, next.Until);
                     prefer.Add(chosenNext);
                 }
-                if (previous is string last)
-                {
-                    holder = Counted(last);
-                    if (holder is not null) prefer.Add(holder);
-                }
+                // Stay put for the cache and reasoning by default. Even on
+                // opt-in, a new side chat starts with its parent's account.
+                if (previous is string last) holder = Counted(last);
+                returnToOrder = existing != null && configuration.ReturnToPreferred;
+                if (holder is not null && !returnToOrder) prefer.Add(holder);
             }
             // Nothing says where an unseen conversation wrote its reasoning,
             // and the sender's own account is where it began.
             if (bound && holder is null) prefer.Add(own);
             if (configuration.Order is { } order)
                 prefer.AddRange(order.Select(Counted).OfType<string>());
+            if (holder is not null && returnToOrder && !prefer.Contains(holder)) prefer.Add(holder);
+            var accounts = candidates.Select(m => new PoolPolicy.Account(m.Id, _limits.GetValueOrDefault(m.AccountKey),
+                (m.Id == own || CanLend(m)) && (family == null || _modelRefusals.GetValueOrDefault((m.AccountKey, family)) <= now),
+                bound && holder is null && m.Id == own ? null : m.WeeklyTarget)).ToList();
             var ids = PoolPolicy.Order(own, accounts, prefer, now, family);
             // The last word is always the sender's own: whatever the lenders
             // said is about a login Claude Code never sent.

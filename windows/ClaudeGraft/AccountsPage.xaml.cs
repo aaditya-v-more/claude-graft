@@ -33,9 +33,16 @@ public sealed partial class AccountsPage : Page
         if (!_drawing && Mode.SelectedIndex >= 0) Save(Mode.SelectedIndex == 0 ? [] : _order);
     }
 
-    private void Save(List<string> order)
+    private void ReturnSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        try { (UsageSharing.Read() with { Order = order }).Save(); }
+        if (!_drawing) SaveSharing(sharing => sharing with { ReturnToPreferred = ReturnSwitch.IsOn });
+    }
+
+    private void Save(List<string> order) => SaveSharing(sharing => sharing with { Order = order });
+
+    private void SaveSharing(Func<UsageSharing, UsageSharing> change)
+    {
+        try { change(UsageSharing.Read()).Save(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             Draw();
@@ -63,18 +70,22 @@ public sealed partial class AccountsPage : Page
             _order = AccountOrder.Order(keys, sharing.Order, Reset, App.SharingName, now);
             Mode.SelectedIndex = sharing.Order.Count == 0 ? 0 : 1;
             Mode.Visibility = _order.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            ReturnSwitch.IsOn = sharing.ReturnToPreferred;
+            ReturnCard.Visibility = SettingsCard.Shown(_order.Count > 1 && sharing.Order.Count > 0);
 
             // The kept switches leave their old rows first, or adding one to a new row throws.
             foreach (var old in Rows.Children.OfType<Panel>())
                 foreach (var kept in _toggles.Values) old.Children.Remove(kept);
             Rows.Children.Clear();
+            var details = _order.ToDictionary(k => k, k => SharingDetails.Read(k, accounts.FirstOrDefault(a => a.Id == k)));
             foreach (var (key, place) in _order.Select((k, i) => (k, i)))
-                Rows.Children.Add(OrderRow(key, place, accounts));
+                Rows.Children.Add(OrderRow(key, place, accounts, sharing, details[key], now));
             OrderCard.Visibility = _order.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             NoAccounts.Visibility = _order.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             Sections.Children.Clear();
-            foreach (var account in accounts) Sections.Children.Add(AccountSection(account, sharing, accounts, now));
+            foreach (var account in accounts)
+                Sections.Children.Add(AccountSection(account, sharing, accounts, now, details[account.Id].Activity.Current(now)));
         }
         finally { _drawing = false; }
     }
@@ -125,7 +136,8 @@ public sealed partial class AccountsPage : Page
         };
     }
 
-    private UIElement OrderRow(string key, int place, IReadOnlyList<PoolAccount> accounts)
+    private UIElement OrderRow(string key, int place, IReadOnlyList<PoolAccount> accounts,
+        UsageSharing sharing, SharingDetails details, DateTimeOffset now)
     {
         var name = App.SharingName(key);
         var row = Columns(-1, -1, 1, -1, -1, -1, -1, -1);
@@ -152,23 +164,61 @@ public sealed partial class AccountsPage : Page
         AutomationProperties.SetAutomationId(title, Spoken.Id("accounts", key, "name"));
         row.Children.Add(title);
 
-        var week = At(Secondary(WeekLine(key)), 3);
+        var usage = details.Activity.Current(now);
+        var week = At(Secondary(usage == null ? L10n.Text("No usage reported yet")
+            : AccountOrder.WeekLine(usage.Week, usage.WeekReset, now)), 3);
         AutomationProperties.SetAutomationId(week, Spoken.Id("accounts", key, "state"));
         row.Children.Add(week);
 
         if (_order.Count > 1) row.Children.Add(At(MoveButton(key, name, place), 4));
         var account = accounts.FirstOrDefault(a => a.Id == key);
         AddAutoStart(row, key, name, _profiles.GetValueOrDefault(key) ?? key, account);
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var extra = Columns(1, -1);
+        Grid.SetRow(extra, 1);
+        Grid.SetColumnSpan(extra, row.ColumnDefinitions.Count);
+        extra.Children.Add(SharingDetails.LastUsed(details.Activity.LastUsedText(now), "accounts." + key));
+        extra.Children.Add(At(WeeklyButton(key, name, details.AccountKey, sharing.WeeklyTarget(details.AccountKey)), 1));
+        row.Children.Add(extra);
         return row;
     }
 
-    private string WeekLine(string key)
+    private Button WeeklyButton(string key, string name, string accountKey, int target)
     {
-        var now = DateTimeOffset.Now;
-        var limits = _status?.GetValueOrDefault(key)?.Limits;
-        if (limits != null) return AccountOrder.WeekLine((int)Math.Round(limits.Week * 100), limits.WeekReset, now);
-        var usage = _profiles.TryGetValue(key, out var profile) ? UsageMonitor.Peek(profile)?.Usage ?? Graft.UsageOf(profile) : null;
-        return usage == null ? L10n.Text("No usage reported yet") : AccountOrder.WeekLine(usage.Week, usage.WeekReset, now);
+        static string Label(int value) => L10n.Format("Switch at {0}% of the week", value);
+        var content = new StackPanel { Spacing = 8, Width = 300 };
+        var flyout = new Flyout { Content = content };
+        Track(flyout);
+        var title = new TextBlock { Text = Label(target), Style = Resource("BodyStrongTextBlockStyle") };
+        content.Children.Add(title);
+        var slider = new Slider
+        {
+            Minimum = PoolPolicy.MinimumWeeklyTarget, Maximum = PoolPolicy.DefaultWeeklyTarget,
+            StepFrequency = 1, Value = target,
+        };
+        AutomationProperties.SetName(slider, L10n.Format("Weekly usage for {0}, percent", name));
+        AutomationProperties.SetAutomationId(slider, Spoken.Id("accounts", key, "weeklyTarget.percent"));
+        slider.ValueChanged += (_, _) => title.Text = Label((int)Math.Round(slider.Value));
+        content.Children.Add(slider);
+        content.Children.Add(new TextBlock
+        {
+            Text = L10n.Text("At this percentage, Graft tries other shared accounts first until the week resets. If none has room, it can still use this account up to its usual limits. Choose 50–99%. Set it to 99% for the default. Five-hour and model limits don’t change."),
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Themed.Brush("TextFillColorSecondaryBrush"),
+        });
+        var save = new Button { Content = L10n.Text("Save"), HorizontalAlignment = HorizontalAlignment.Right };
+        AutomationProperties.SetAutomationId(save, Spoken.Id("accounts", key, "weeklyTarget.save"));
+        save.Click += (_, _) =>
+        {
+            var value = (int)Math.Round(slider.Value);
+            flyout.Hide();
+            SaveSharing(sharing => sharing.WithWeeklyTarget(accountKey, value));
+        };
+        content.Children.Add(save);
+        var button = new Button { Content = Label(target), Flyout = flyout, FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+        AutomationProperties.SetName(button, name + ", " + Label(target));
+        AutomationProperties.SetAutomationId(button, Spoken.Id("accounts", key, "weeklyTarget"));
+        return button;
     }
 
     private Button MoveButton(string key, string name, int place)
@@ -312,9 +362,9 @@ public sealed partial class AccountsPage : Page
         return button;
     }
 
-    private UIElement AccountSection(PoolAccount account, UsageSharing sharing, IReadOnlyList<PoolAccount> accounts, DateTimeOffset now)
+    private UIElement AccountSection(PoolAccount account, UsageSharing sharing, IReadOnlyList<PoolAccount> accounts,
+        DateTimeOffset now, Usage? figures)
     {
-        var limits = _status?.GetValueOrDefault(account.Id)?.Limits;
         var section = new StackPanel { Spacing = 8 };
 
         var title = account.Title(accounts);
@@ -330,9 +380,9 @@ public sealed partial class AccountsPage : Page
         AutomationProperties.SetName(info, L10n.Format("About {0}", title));
         AutomationProperties.SetAutomationId(info, Spoken.Id("accounts", account.Id, "info"));
         header.Children.Add(info);
-        if (limits != null)
+        if (figures != null)
         {
-            var updated = At(Secondary(L10n.Format("Updated {0} from Anthropic", UsageStatus.Ago(limits.Observed, now))), 3);
+            var updated = At(Secondary(L10n.Format("Updated {0} from Anthropic", UsageStatus.Ago(figures.Sampled, now))), 3);
             AutomationProperties.SetAutomationId(updated, Spoken.Id("accounts", account.Id, "updated"));
             header.Children.Add(updated);
         }
@@ -363,19 +413,7 @@ public sealed partial class AccountsPage : Page
             body.Children.Add(issue);
         }
 
-        if (limits != null)
-        {
-            var usage = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
-            usage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
-            usage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            usage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-            usage.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
-            usage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            usage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            AddMeter(usage, 0, L10n.Text("5 hours"), limits.FiveHour, limits.FiveHourReset, now, account.Id, "fiveHour");
-            AddMeter(usage, 1, L10n.Text("Week"), limits.Week, limits.WeekReset, now, account.Id, "week");
-            body.Children.Add(usage);
-        }
+        if (figures != null) body.Children.Add(SharingDetails.Meters(figures, now, "accounts." + account.Id));
 
         var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(account.Id)).Select(kv => App.SharingName(kv.Key)).ToList();
         var footer = Columns(1, -1, -1, -1);
@@ -403,42 +441,6 @@ public sealed partial class AccountsPage : Page
 
         section.Children.Add(card);
         return section;
-    }
-
-    private static void AddMeter(Grid grid, int row, string label, double fraction, DateTimeOffset? reset, DateTimeOffset now, string key, string id)
-    {
-        // A window whose reset has passed has closed with nothing spent in it.
-        var percent = reset is { } at && at <= now ? 0 : (int)Math.Round(fraction * 100);
-        var bar = new ProgressBar
-        {
-            Style = Resource("UsageMeter"),
-            Maximum = 100,
-            Value = percent,
-            Foreground = Themed.Brush(UsageLevels.For(percent) switch
-            {
-                UsageLevel.Critical => "SystemFillColorCriticalBrush",
-                UsageLevel.Warning => "SystemFillColorCautionBrush",
-                _ => "GraftMeterBrush",
-            }),
-        };
-        AutomationProperties.SetName(bar, L10n.Format("{0} · {1}%", label, percent));
-        AutomationProperties.SetAutomationId(bar, Spoken.Id("accounts", key, id));
-        var left = Secondary(reset is { } r && Graft.Countdown(r, now) is { } text ? text : "");
-        left.TextAlignment = TextAlignment.Right;
-        var cells = new FrameworkElement[]
-        {
-            new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
-            bar,
-            new TextBlock { Text = $"{percent}%", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center },
-            left,
-        };
-        for (var column = 0; column < cells.Length; column++)
-        {
-            Grid.SetRow(cells[column], row);
-            Grid.SetColumn(cells[column], column);
-            if (column > 1) AutomationProperties.SetAccessibilityView(cells[column], AccessibilityView.Raw);
-            grid.Children.Add(cells[column]);
-        }
     }
 
     private async Task Warn(string title, string message)

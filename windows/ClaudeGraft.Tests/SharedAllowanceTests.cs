@@ -1,0 +1,140 @@
+using ClaudeGraft.Core;
+using Xunit;
+
+namespace ClaudeGraft.Tests;
+
+[Collection("GlobalState")]
+public sealed class SharedAllowanceTests : IDisposable
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+    private readonly TempDir _temp = new();
+
+    public SharedAllowanceTests() => GraftPaths.ProfilesRootOverride = _temp.Dir("profiles");
+    public void Dispose() { GraftPaths.ProfilesRootOverride = null; _temp.Dispose(); }
+
+    [Fact(DisplayName = "an older sharing file keeps the usual limits; setting a target follows the allowance, not its name")]
+    public void WeeklySetting()
+    {
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        File.WriteAllText(UsageSharing.File, """{"order":["main"],"lenders":{"main":["other"]}}""");
+        var sharing = UsageSharing.Read();
+        var home = new PoolMember { Id = "main", Account = "User", Organization = "Team" };
+        var alias = new PoolMember { Id = "account:1", Account = "user", Organization = "TEAM" };
+        var other = alias with { Organization = "personal" };
+        Assert.Equal(99, sharing.WeeklyTarget(home.AccountKey));
+        sharing.WithWeeklyTarget(home.AccountKey, 90).WithWeeklyTarget(other.AccountKey, 50).Save();
+        var saved = UsageSharing.Read();
+        Assert.Equal(90, saved.WeeklyTarget(alias.AccountKey));
+        Assert.Equal(50, saved.WeeklyTarget(other.AccountKey));
+        Assert.Equal("other", Assert.Single(saved.Lenders["main"]));
+        Assert.Equal("main", Assert.Single(saved.Order));
+        Assert.DoesNotContain(alias.AccountKey, saved.WithWeeklyTarget(home.AccountKey, 99).WeeklyTargets.Keys);
+        Assert.Throws<ArgumentOutOfRangeException>(() => saved.WithWeeklyTarget(home.AccountKey, 49));
+        Assert.Throws<ArgumentOutOfRangeException>(() => saved.WithWeeklyTarget(home.AccountKey, 100));
+    }
+
+    private static PoolLimits Reading(int week, int? five = 25) =>
+        PoolLimits.FromPercent(five, Now.AddHours(1), week, Now.AddDays(1), Now);
+
+    [Fact(DisplayName = "a weekly target defers the sender or a lender, preserving the order on each side of the target")]
+    public void PreferThoseWithRoom()
+    {
+        var home = new PoolPolicy.Account("home", Reading(90), true, 90);
+        var one = new PoolPolicy.Account("one", Reading(60), true, 55);
+        var two = new PoolPolicy.Account("two", Reading(95), true);
+        var three = new PoolPolicy.Account("three", Reading(94), true, 95);
+        var prefer = new[] { "one", "three", "home", "two" };
+        Assert.Equal(["three", "two", "one", "home"], PoolPolicy.Order("home", [home, one, two, three], prefer, Now));
+        Assert.Equal(["one", "home"], PoolPolicy.Order("home", [home, one], prefer, Now));
+        Assert.Equal(["home"], PoolPolicy.Order("home", [home, one with { Usable = false }], prefer, Now));
+        Assert.Equal(["home", "two"], PoolPolicy.Order("home", [home, two], prefer, Now.AddDays(1)));
+        Assert.Equal(["home", "two"], PoolPolicy.Order("home", [home with { WeeklyTarget = 99 }, two], prefer, Now));
+        Assert.False((home with { Limits = null }).AtTarget(Now));
+    }
+
+    [Fact(DisplayName = "the relay switches at the target without rejecting the sender, pinning unseen reasoning or moving pinned requests")]
+    public void ThroughTheRelay()
+    {
+        var state = new PoolState();
+        var home = new PoolMember { Id = "home", BorrowsFrom = ["loan"], Limits = Reading(89), WeeklyTarget = 90 };
+        var loan = new PoolMember { Id = "loan", Token = "fixture", Limits = Reading(10) };
+        var config = new PoolConfiguration { Enabled = true, Order = ["home", "loan"], Members = [home, loan] };
+        state.Configure(config, Now);
+        Assert.Equal("home", state.Plan("home", "chat", false, at: Now)[0].Member);
+        state.Served("home", "home", "chat", 200, [], null, PoolPolicy.ShortCache, at: Now);
+        state.Observe("home", [("anthropic-ratelimit-unified-7d-utilization", "0.90")], Now);
+        Assert.Equal("loan", state.Plan("home", "chat", false, at: Now)[0].Member);
+        Assert.Equal("home", state.Plan("home", "unknown", false, bound: true, at: Now)[0].Member);
+        Assert.Equal("home", Assert.Single(state.Plan("home", "chat", true, at: Now)).Member);
+        state.Apply(new PoolPolicy.Outcome.ModelExhausted(Now.AddHours(1)), "loan", Now, "opus");
+        Assert.Equal("home", Assert.Single(state.Plan("home", "chat", false, at: Now, family: "opus")).Member);
+        Assert.Equal("loan", state.Plan("home", "chat", false, at: Now, family: "sonnet")[0].Member);
+        state.Apply(new PoolPolicy.Outcome.Exhausted(Now.AddMinutes(1)), "loan", Now);
+        var fallback = Assert.Single(state.Plan("home", "chat", false, at: Now));
+        Assert.Equal("home", fallback.Member);
+        Assert.False(fallback.LastResort);
+        Assert.Equal("loan", state.Plan("home", "chat", false, at: Now.AddMinutes(1))[0].Member);
+        state.Apply(new PoolPolicy.Outcome.LoginRefused(), "loan", Now.AddMinutes(1));
+        Assert.Equal("home", Assert.Single(state.Plan("home", "chat", false, at: Now.AddMinutes(2))).Member);
+    }
+
+    [Fact(DisplayName = "falling back over a weekly target never restores a lender at its five-hour, weekly or model limit")]
+    public void HardLimitsStillApply()
+    {
+        var home = new PoolPolicy.Account("home", Reading(70), true, 65);
+        var model = Reading(10) with { Models = new Dictionary<string, PoolLimits.Window> { ["fable"] = new(.99, Now.AddDays(2)) } };
+        PoolPolicy.Account[] accounts = [home, new("five", Reading(65, 98), true, 55),
+            new("week", Reading(99), true, 80), new("model", model, true, 55)];
+        Assert.Equal(["home"], PoolPolicy.Order("home", accounts, null, Now, "fable"));
+        Assert.Equal(["model", "home"], PoolPolicy.Order("home", accounts, null, Now, "opus"));
+    }
+
+    [Fact(DisplayName = "last answer and readings survive a restart independently, without the login or stale windows")]
+    public void RestoredFigures()
+    {
+        var member = new PoolMember { Id = "loan", Name = "private name", Token = "private token",
+            Account = "user", Organization = "team", Limits = Reading(75, 98) };
+        var history = new SharingHistory();
+        history.Remember([member], [new() { Id = member.Id, LastServed = Now }]);
+        var later = Now.AddMinutes(1);
+        history.Remember([member], [new() { Id = member.Id, LastServed = later,
+            Limits = new PoolLimits { Observed = later, RefusedUntil = later.AddMinutes(1) } }]);
+        var newer = Reading(80, 98) with { Observed = later };
+        history.Remember([member], [new() { Id = member.Id, LastServed = Now, Limits = newer }]);
+        var disk = File.ReadAllText(SharingHistory.FilePath);
+        Assert.DoesNotContain("private", disk);
+        var restored = new SharingHistory().Get(member.AccountKey);
+        Assert.Equal(later, restored.LastUsed);
+        Assert.Equal(98, restored.Current(later)!.FiveHour);
+        Assert.Equal(0, restored.Current(Now.AddHours(1))!.FiveHour);
+        Assert.Equal(80, restored.Current(Now.AddHours(1))!.Week);
+        Assert.Equal(0, restored.Current(Now.AddDays(1))!.Week);
+        Assert.Null(restored.Current(Now.AddDays(8)));
+        Assert.Null(restored.Latest(AnsweringAccount.FromLimits(Reading(81, null) with { Observed = Now.AddHours(1) }))
+            .Current(Now.AddHours(2))!.FiveHour);
+        Assert.Null(new SharingHistory().Get("user/other").LastUsed);
+    }
+
+    [Fact(DisplayName = "changing logins in the same profile does not transfer its last answer")]
+    public void AccountChanged()
+    {
+        var state = new PoolState();
+        var member = new PoolMember { Id = "main", Account = "one" };
+        state.Configure(new() { Enabled = true, Members = [member] }, Now);
+        state.Served("main", "main", null, 200, [], null, PoolPolicy.ShortCache, at: Now);
+        state.Configure(new() { Enabled = true, Members = [member with { Account = "two" }] }, Now);
+        var status = Assert.Single(state.Status("test", 1, Now, Now).Members);
+        Assert.Null(status.LastServed);
+        Assert.Equal(0, status.Served);
+    }
+
+    [Fact(DisplayName = "last used is local to this PC, based on calendar days rather than hours elapsed")]
+    public void LocalDates()
+    {
+        var now = new DateTimeOffset(new DateTime(2026, 12, 4, 0, 15, 0, DateTimeKind.Local));
+        Assert.StartsWith("Last used today,", new AccountActivity(LastUsed: now).LastUsedText(now));
+        Assert.StartsWith("Last used yesterday,", new AccountActivity(LastUsed: now.AddMinutes(-20)).LastUsedText(now));
+        Assert.Contains("2025", new AccountActivity(LastUsed: now.AddYears(-1)).LastUsedText(now));
+        Assert.Equal("Last used: not seen by Graft yet", new AccountActivity().LastUsedText(now));
+    }
+}

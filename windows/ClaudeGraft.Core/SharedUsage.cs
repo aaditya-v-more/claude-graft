@@ -9,11 +9,13 @@ namespace ClaudeGraft.Core;
 public sealed record UsageSharing
 {
     public List<string> Order { get; init; } = [];
+    public bool ReturnToPreferred { get; init; }
     public Dictionary<string, List<string>> Lenders { get; init; } = new();
+    public Dictionary<string, int> WeeklyTargets { get; init; } = new();
     /// Conversations moved to an account by hand, by session.
     public Dictionary<string, Assignment> Assignments { get; init; } = new();
 
-    public sealed record Assignment(string To, DateTimeOffset At);
+    public sealed record Assignment(string To, DateTimeOffset At, bool Pinned = false);
 
     public const string MainKey = "main";
     public const string CliKey = "cli";
@@ -37,12 +39,26 @@ public sealed record UsageSharing
             var data = JsonSerializer.Deserialize<UsageSharing>(System.IO.File.ReadAllText(File), Json);
             if (data?.Order is null || data.Order.Any(key => key is null) || data.Lenders is null ||
                 data.Lenders.Values.Any(l => l is null || l.Any(key => key is null)) ||
-                data.Assignments is null || data.Assignments.Values.Any(a => a?.To is null))
+                data.WeeklyTargets is null || data.Assignments is null || data.Assignments.Values.Any(a => a?.To is null))
                 throw new JsonException();
             return data;
         }
         catch (FileNotFoundException) { return new(); }
         catch (DirectoryNotFoundException) { return new(); }
+    }
+
+    public int WeeklyTarget(string accountKey) => WeeklyTargets.TryGetValue(accountKey, out var value)
+        && value is >= PoolPolicy.MinimumWeeklyTarget and < PoolPolicy.DefaultWeeklyTarget
+            ? value : PoolPolicy.DefaultWeeklyTarget;
+
+    public UsageSharing WithWeeklyTarget(string accountKey, int value)
+    {
+        if (value is < PoolPolicy.MinimumWeeklyTarget or > PoolPolicy.DefaultWeeklyTarget)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        var targets = new Dictionary<string, int>(WeeklyTargets);
+        if (value == PoolPolicy.DefaultWeeklyTarget) targets.Remove(accountKey);
+        else targets[accountKey] = value;
+        return this with { WeeklyTargets = targets };
     }
 
     public void Save()
@@ -86,6 +102,7 @@ public sealed class SharedUsage
     private DateTimeOffset _lastSpawn = DateTimeOffset.MinValue;
     private readonly object _gate = new();
 
+    public SharingHistory History { get; } = new();
     public bool HasExternalPage => _askedCli || _askedPi;
     public void AskAbout(string key)
     {
@@ -283,10 +300,13 @@ public sealed class SharedUsage
             return true;
         }
 
+        if (sharing.WeeklyTargets.Count > 0)
+            members = members.Select(m => m with { WeeklyTarget = sharing.WeeklyTarget(m.AccountKey) }).ToList();
         var configuration = new PoolConfiguration
         {
             Enabled = true, Members = members, Order = sharing.Order,
             Holders = ConversationHolders.Load(),
+            ReturnToPreferred = sharing.ReturnToPreferred,
             Assignments = sharing.Assignments.ToDictionary(a => a.Key, a => a.Value.To),
         };
         var journal = PoolEnvironment.ReadJournal();
@@ -313,6 +333,7 @@ public sealed class SharedUsage
             : new CommandLineEnvironment.State(CommandLineEnvironment.Route.Off);
         var piRoute = pi || PiHarness.WasConfigured ? PiHarness.Settle(pi, status?.Pi == true) : PiHarness.Route.Off;
         ConversationHolders.Remember(configuration.Holders, status?.Sessions ?? [], members);
+        History.Remember(members, status?.Members ?? []);
         foreach (var m in status?.Members ?? [])
             if (m.Limits is { } heard) _heard[m.Id] = heard.Observed;
         return new Result(status, environment, lending, problem) { CommandLine = commandLine, Pi = piRoute, Borrowers = borrowers };
