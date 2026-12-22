@@ -81,6 +81,14 @@ public class TrayLifetimeTests
         InOrder(view[view.IndexOf("public void ReleaseMaterial()", StringComparison.Ordinal)..], "MaterialSurface.SystemBackdrop = null;");
     }
 
+    [Fact(DisplayName = "a tray icon leaves Graft, and every Claude it starts, at normal priority")]
+    public void NormalPriority()
+    {
+        var app = AppSource("App.xaml.cs");
+        Assert.Contains("ForceCreate(enablesEfficiencyMode: false)", app);
+        Assert.DoesNotContain("ForceCreate()", app);
+    }
+
     private static void InOrder(string source, params string[] steps)
     {
         var start = 0;
