@@ -174,6 +174,12 @@ builds, 22 Dec 2026, a Claude opened by Graft had its main process blocked for
 Graft, was blocked for 9 seconds in 31. Both tray icons now pass
 `enablesEfficiencyMode: false`.
 
+That only leaves the priority alone; it does not raise one already Idle. An
+older Graft starts the updater, which starts the new Graft, so the first run
+after an update would inherit Idle once more. Quitting would not clear the
+relay: it outlives Graft, and the next start keeps one of the same build. So
+`Main` sets normal priority itself, before it opens a link or starts anything.
+
 ## Recognising a running Claude
 
 Claude launched the ordinary way carries **no `--user-data-dir` at all**, so the

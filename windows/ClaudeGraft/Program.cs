@@ -21,6 +21,13 @@ public static class Program
             .OnAfterInstallFastCallback(_ => Installed())
             .OnBeforeUninstallFastCallback(_ => Uninstalling())
             .Run();
+        // Updated by a Graft at Idle, this one starts at Idle too, and so would the relay, which outlives a restart.
+        try
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            self.PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal;
+        }
+        catch { }
         RegisterLinks();
 
         // Before the single-instance check: the running Graft may be hidden in the
