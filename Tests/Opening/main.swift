@@ -75,13 +75,22 @@ func stop(_ profile: URL) {
 var first = Shortcut(name: "Opening First", folder: "Claude-Opening-First", source: .own)
 var second = Shortcut(name: "Opening Second", folder: "Claude-Opening-Second", source: .own)
 first.installedName = first.name
-second.installedName = second.name
 let store = ShortcutStore()
 store.shortcuts = [first, second]
 let existing = Graft.processes().filter { Graft.isClaudeProcess($0.command) }.map(\.id)
 defer { try? fm.removeItem(at: temporary) }
 _ = try Installer.install(first, sourceDir: nil)
-let original = try Installer.install(second, sourceDir: nil)
+let custom = temporary.appending(path: "Other profiles")
+try fm.createDirectory(at: custom, withIntermediateDirectories: false)
+let draft = second
+second.profileBase = try ProfileBase(choosing: custom, owner: second.id)
+let list = store.shortcuts
+let original = try Installer.install(second, sourceDir: nil, replacing: draft, among: list) { publish in
+    try store.recordInstallation(second, among: list, publish: publish)
+}
+second.installedName = second.name
+check(second.availableProfile != nil && !Graft.exists(draft.profileDir),
+      "the second profile lives only in the selected custom base")
 let renamed = original.deletingLastPathComponent().appending(path: "STORE Claude.app")
 try fm.moveItem(at: original, to: renamed)
 check(Installer.installedBundle(for: second)?.standardizedFileURL == renamed.standardizedFileURL,

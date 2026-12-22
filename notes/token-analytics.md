@@ -98,7 +98,7 @@ after both: they are one allowance.
 
 ## The API price
 
-`TokenPricing.table` holds Anthropic's published API rates as of November 2026,
+`TokenPricing.table` holds Anthropic's published API rates as of December 2026,
 written into the app rather than fetched: nothing on the page goes out. Cache
 writes are 1.25× the input rate for five minutes and 2× for an hour; reads
 have a rate of their own per model, a tenth of input on most and less on the

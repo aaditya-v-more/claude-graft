@@ -27,9 +27,7 @@ final class ManualUpdateSettings: ObservableObject {
         guard let store else { return }
         changing = true
         let loadProblem = store.loadProblem
-        let profiles = [Graft.mainProfile] + store.shortcuts
-            .filter { $0.installedName != nil }.map(\.profileDir)
-        let everyProfile = [Graft.mainProfile] + store.shortcuts.map(\.profileDir)
+        let shortcuts = store.shortcuts
         queue.async {
             var problem = loadProblem
             // An unreadable list cannot tell us which shortcuts have been deleted.
@@ -37,6 +35,9 @@ final class ManualUpdateSettings: ObservableObject {
                 if loadProblem != nil {
                     try ManualUpdates.synchronize([Graft.mainProfile], protectOnly: true)
                 } else {
+                    let available = shortcuts.filter { $0.availableProfile != nil }
+                    let profiles = [Graft.mainProfile] + available.filter { $0.installedName != nil }.map(\.profileDir)
+                    let everyProfile = [Graft.mainProfile] + available.map(\.profileDir)
                     if let wanted { try ManualUpdates.setEnabled(wanted, profiles: profiles) }
                     else { try ManualUpdates.synchronize(profiles) }
                     try ManualUpdates.release(allBut: everyProfile)

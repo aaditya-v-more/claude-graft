@@ -9,7 +9,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BUILD/launcher"
 # The launcher uses the normal entry point, with its storage redirected before
 # it runs. No real histories, credentials or shortcut registrations are used.
 sed '/^Graft\.run(config, from: configURL)$/i\
-Graft.applicationSupportOverride = URL(fileURLWithPath: config.profileDir).deletingLastPathComponent()\
+Graft.applicationSupportOverride = URL(fileURLWithPath: config.profileDir).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Application Support")\
 Graft.stateLockPatience = 0.2\
 Graft.claudeProjectsOverride = Graft.applicationSupport.appending(path: "empty-projects")\
 Graft.claudeConfigFileOverride = Graft.applicationSupport.appending(path: "empty-login.json")\

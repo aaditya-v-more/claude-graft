@@ -782,6 +782,78 @@ public sealed class RelayRoutingTests : IDisposable
         Assert.Equal("""{"error":{"details":{"error_code":"credits_required"}}}""", Encoding.UTF8.GetString(result.Payload));
     }
 
+    [Fact(DisplayName = "with its own account off a Claude is answered by the others alone, and told so when none of them can")]
+    public async Task OwnAccountOff()
+    {
+        void Draw(string own, string[] lenders, bool off = true, Dictionary<string, string>? assignments = null)
+        {
+            // The answers' weekly resets must be the ones handed over, or each answer reorders the lenders.
+            PoolMember[] members = lenders.Prepend(own).Select((id, n) =>
+            {
+                lock (_service.Accounts) if (!_service.Accounts.ContainsKey("tok-" + id)) Account("tok-" + id, n + 1);
+                return Member(id, "tok-" + id, borrows: id == own ? lenders : null, limits: Pushed(TimeSpan.FromDays(n + 1))) with { OwnOff = off && id == own };
+            }).ToArray();
+            Assert.NotNull(Control(new RelayRequest { Configure = new PoolConfiguration { Enabled = true, Order = [own], Members = members, Assignments = assignments } }));
+        }
+        async Task<(int Status, HttpHead Head, byte[] Payload, List<string> Went)> Asked(string own, string session, string body = Plain)
+        {
+            using var conn = await Connection();
+            return await Ask(conn, "tok-" + own, body, session: session, extra: ("Accept-Encoding", "gzip"));
+        }
+        void ToldNobody((int Status, HttpHead Head, byte[] Payload, List<string> Went) answer, params string[] went)
+        {
+            Assert.Equal(went, answer.Went);
+            var said = System.Text.Json.JsonDocument.Parse(answer.Payload).RootElement.GetProperty("error");
+            Assert.Equal((400, "invalid_request_error"), (answer.Status, said.GetProperty("type").GetString()));
+            Assert.Contains("Use own account is off", said.GetProperty("message").GetString());
+        }
+
+        Draw("OA", ["OB", "OC"], assignments: new() { ["o2"] = "OA" });
+        Assert.Equal("200 tok-OB", Route(await Asked("OA", "o1")));
+        Assert.Equal("200 tok-OB", Route(await Asked("OA", "o2")));
+        Assert.Equal("200 tok-OA", Route(await Asked("OA", "o3", """{"model":"x","messages":[],"container":"c1"}""")));
+        _service.Accounts["tok-OB"].Reject = true;
+        Assert.Equal("200 tok-OB,tok-OC", Route(await Asked("OA", "o4")));
+        _service.Accounts["tok-OC"].Reject = true;
+        var full = await Asked("OA", "o5");
+        Assert.Equal("429 tok-OC", Route(full));
+        Assert.Equal("rejected", full.Head.Value("anthropic-ratelimit-unified-status"));
+        Assert.Equal((_now + TimeSpan.FromMinutes(30)).ToUnixTimeSeconds().ToString(), full.Head.Value("anthropic-ratelimit-unified-reset"));
+        full = await Asked("OA", "o6");
+        Assert.Equal(429, full.Status);
+        Assert.NotEqual("tok-OA", Assert.Single(full.Went));
+        Draw("OA", ["OB", "OC"], off: false);
+        Assert.Equal("200 tok-OA", Route(await Asked("OA", "o7")));
+
+        foreach (var refusal in new[] { 401, 403 })
+        {
+            Account("tok-OE" + refusal, 2).Refuse = refusal;
+            Draw("OD" + refusal, ["OE" + refusal]);
+            ToldNobody(await Asked("OD" + refusal, "o" + refusal), "tok-OE" + refusal);
+            // A login refused is not asked again until it is renewed.
+            if (refusal == 401) ToldNobody(await Asked("OD401", "o402"));
+        }
+
+        Account("tok-OG", 2).Refuse = 403;
+        Draw("OF", ["OG", "OH"]);
+        Assert.Equal("200 tok-OG,tok-OH", Route(await Asked("OF", "o10")));
+        Account("tok-OJ", 2).Refuse = 404;
+        Draw("OI", ["OJ"]);
+        Assert.Equal("404 tok-OJ", Route(await Asked("OI", "o11")));
+        Draw("OM", []);
+        Assert.Equal("200 tok-OM", Route(await Asked("OM", "o12")));
+
+        Draw("OK", ["OL"], off: false);
+        Assert.Equal("200 tok-OK", Route(await Asked("OK", "o13", Threaded("create"))));
+        _service.Threads["m20"] = "tok-OK";
+        Draw("OK", ["OL"]);
+        var moved = await Asked("OK", "o13", Threaded("continue", "m20"));
+        Assert.Equal("404 tok-OL", Route(moved));
+        Assert.Contains("thread_not_found", Encoding.UTF8.GetString(moved.Payload));
+        Assert.Equal("200 tok-OL", Route(await Asked("OK", "o13", Threaded("create"))));
+        Assert.Equal("OL", Control()!.Sessions.First(s => s.Id == "o13").ServedBy);
+    }
+
     [Fact(DisplayName = "a busy service detours one turn without moving the conversation's holder")]
     public async Task BusyDetourLeavesHolder()
     {

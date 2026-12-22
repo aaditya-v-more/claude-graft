@@ -57,12 +57,10 @@ final class SessionRecords: ObservableObject {
         guard !inFlight else { askedAgain = true; return }
         inFlight = true
 
-        var filing: [URL] = [Graft.mainProfile]
-        for shortcut in store.shortcuts where shortcut.installedName != nil {
-            filing.append(shortcut.profileDir)
-        }
+        let installed = store.shortcuts.filter { $0.installedName != nil }
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
+            let filing = [Graft.mainProfile] + installed.compactMap(\.availableProfile)
             // The only pass that covers Claude opened straight from the
             // Dock, which runs no launcher and asks Graft nothing.
             // A global queue drains only when its thread retires, and every

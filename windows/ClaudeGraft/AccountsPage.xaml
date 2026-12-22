@@ -43,6 +43,15 @@
             <Border x:Name="OrderCard" Style="{StaticResource Card}">
                 <StackPanel x:Name="Rows" />
             </Border>
+            <local:SettingsCard x:Name="ReturnCard" Visibility="Collapsed" Glyph="&#xE8AB;"
+                                local:Localized.Header="Return to the preferred account"
+                                local:Localized.Description="When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.">
+                <Grid Width="40">
+                    <ToggleSwitch x:Name="ReturnSwitch" Style="{StaticResource CardSwitch}" Toggled="ReturnSwitch_Toggled"
+                                  local:Localized.AutomationName="Return to the preferred account"
+                                  AutomationProperties.AutomationId="order.return" />
+                </Grid>
+            </local:SettingsCard>
 
             <TextBlock x:Name="NoAccounts" local:Localized.Text="No accounts are signed in. Add one from a Claude's Shared usage."
                        TextWrapping="Wrap" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"

@@ -70,6 +70,7 @@ actor PoolState {
     }
 
     func configure(_ new: PoolConfiguration, now: Date = Date()) {
+        let previous = configuration
         configuration = new
         memberByDigest = [:]
         piDigests.removeAll(keepingCapacity: true)
@@ -81,6 +82,9 @@ actor PoolState {
                 memberByDigest[digest] = member.id
             }
             var state = runtime[member.id] ?? Runtime()
+            if previous?.members.first(where: { $0.id == member.id })?.account != member.account {
+                state.lastServed = nil
+            }
             if let token = member.token {
                 let digest = UsagePool.digest(token)
                 lendingDigest[member.id] = digest
@@ -146,7 +150,8 @@ actor PoolState {
     /// conversation can take as it stands: one carrying reasoning that account
     /// wrote (`PoolRequest.carriesBoundReasoning`), or continuing a thread
     /// stored there (`PoolRequest.continuesThread`). `begins` is a request
-    /// with no answer in it yet (`PoolRequest.startsConversation`).
+    /// with no answer in it yet (`PoolRequest.startsConversation`). Empty when
+    /// the sender's own account is turned off and no other can be asked.
     func plan(own: String, session: String?, pinned: Bool, bound: Bool = false,
               family: String? = nil, begins: Bool = false, now: Date = Date()) -> [Attempt] {
         let asSent = [Attempt(member: own, token: nil)]
@@ -157,13 +162,8 @@ actor PoolState {
             member.token != nil && runtime[member.id]?.refusedToken != lendingDigest[member.id]
         }
         let candidates = Self.candidates(for: sender, in: configuration.members, canLend: canLend)
-        guard candidates.count > 1 else { return asSent }
-        let accounts = candidates.map { member in
-            let key = member.account ?? member.id
-            return PoolPolicy.Account(id: member.id, limits: limits[key],
-                                      usable: member.id == own || canLend(member),
-                                      shut: family.flatMap { shut[key]?[$0] }.map { $0 > now } ?? false)
-        }
+        let ownOff = sender.ownOff == true && sender.borrowsFrom?.isEmpty == false
+        guard candidates.count > 1 || ownOff else { return asSent }
         // One account is one candidate whichever name it came under, so a
         // name the relay did not count stands for the one it did: a choice
         // made in the dropdown, and equally the name that last answered, once
@@ -175,14 +175,18 @@ actor PoolState {
         }
         var chosen: String?
         var holder: String?
+        let first = (configuration.first ?? []).compactMap(counted)
+        var returnOrder = [String]()
         if let session {
             chosen = configuration.assignments?[session].flatMap(counted)
                 ?? chosenNext(for: session, own: own, begins: begins, bound: bound, now: now, counted: counted)
-            // A conversation stays with the account that answered it until
-            // that account has no room, then stays wherever it went: its
-            // cache and its reasoning are lost once rather than on every
-            // move. A relay started since is told where by Graft.
-            holder = (conversations[session]?.servedBy ?? configuration.holders?[session]).flatMap(counted)
+            // By default, stay with the last answer to keep its cache and
+            // reasoning. Only a known conversation can opt back into the order.
+            let existing = (conversations[session]?.servedBy ?? configuration.holders?[session]).flatMap(counted)
+            if existing != nil, configuration.returnToPreferred == true, (conversations[session]?.from ?? own) == own {
+                returnOrder = first
+            }
+            holder = existing
                 // A side chat carries the conversation it was asked beside,
                 // reasoning and cache with it, so it begins where that one
                 // is answered.
@@ -191,13 +195,27 @@ actor PoolState {
                         ?? configuration.assignments?[origin]).flatMap(counted)
                 }.first
         }
-        // Nothing says where a conversation nobody remembers wrote its
-        // reasoning, and the sender's own account is where it began.
-        let prefer = PoolPolicy.preferred(assigned: chosen, holder: holder, bound: bound, own: own)
+        let accounts = candidates.map { member in
+            let key = member.account ?? member.id
+            // Unknown bound reasoning may belong to the sender. A target
+            // alone isn't reason to switch it to a different account.
+            let keepSender = member.id == own && bound && holder == nil
+            return PoolPolicy.Account(id: member.id, limits: limits[key],
+                                      usable: member.id == own ? !ownOff : canLend(member),
+                                      shut: family.flatMap { shut[key]?[$0] }.map { $0 > now } ?? false,
+                                      weeklyTarget: keepSender ? nil : member.weeklyTarget)
+        }
+        let prefer = PoolPolicy.preferred(assigned: chosen, holder: holder, bound: bound, own: own,
+                                          returnOrder: returnOrder)
         var ids = PoolPolicy.order(own: own, accounts: accounts, prefer: prefer,
-                                   first: (configuration.first ?? []).compactMap(counted),
+                                   first: first,
                                    ownFirst: configuration.ownFirst ?? false,
                                    family: family, now: now)
+        if ownOff {
+            ids.removeAll { $0 == own }
+            if ids.isEmpty, let soonest = PoolPolicy.soonest(accounts, family: family, now: now) { ids = [soonest] }
+            return ids.map { id in Attempt(member: id, token: candidates.first { $0.id == id }?.token) }
+        }
         // The last word is always the sender's own account, asked again if it
         // was asked already: whatever the lent accounts answered last — a
         // refused login, a plan without the model, a limit with their own
@@ -243,10 +261,11 @@ actor PoolState {
     func learn(launchers ids: [String], of session: String) { launchers[session] = ids }
 
     func observe(_ member: String, _ headers: [(String, String)], now: Date = Date()) {
-        guard var parsed = PoolLimits.parse(headers, now: now) else { return }
+        let key = accountKey(member)
+        guard var parsed = PoolLimits.parse(headers, now: now, keeping: limits[key]) else { return }
         // An answer's headers say nothing of the windows one model has.
-        parsed.models = limits[accountKey(member)]?.models
-        limits[accountKey(member)] = parsed
+        parsed.models = limits[key]?.models
+        limits[key] = parsed
     }
 
     /// How long a plan found without a model is taken to be without it.
@@ -268,6 +287,7 @@ actor PoolState {
             var known = limits[key]
                 ?? PoolLimits(fiveHour: 0, fiveHourReset: nil, week: 0, weekReset: nil,
                               refusedUntil: nil, observed: now)
+            if limits[key] == nil { known.hasWeek = false }
             known.refusedUntil = until
             limits[key] = known
         case .loginRefused:

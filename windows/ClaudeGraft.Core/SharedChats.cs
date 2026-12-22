@@ -32,7 +32,7 @@ public static class SharedChats
         /// The account chosen had no room, so another answered in its place.
         public bool PassedOver { get; init; }
         public DateTimeOffset LastAt { get; init; }
-        /// The sender first, then what it may draw on.
+        /// The sender first unless turned off, then what it may draw on.
         public IReadOnlyList<string> Choices { get; init; } = [];
     }
 
@@ -60,12 +60,12 @@ public static class SharedChats
         var chats = new List<Chat>();
         foreach (var session in status.Sessions)
         {
-            if (sharing.Lenders.GetValueOrDefault(session.From) is not { Count: > 0 } lenders) continue;
+            if (sharing.Lenders.GetValueOrDefault(session.From) is not { Count: > 0 }) continue;
             var found = UsageSharing.IsExternal(session.From) && externalRecord is not null ? externalRecord(session) : record(session.Id);
             if (session.From == UsageSharing.CliKey && externalRecord is not null && found is null) continue;
             // Put away, it leaves the list as it leaves the sidebar.
             if (found?.Archived == true || found?.CarriedOn == true) continue;
-            var assignment = sharing.Assignments.GetValueOrDefault(session.Id);
+            var assignment = sharing.Chosen(session.Id, session.From);
             var assigned = assignment?.To;
             chats.Add(new Chat
             {
@@ -80,7 +80,7 @@ public static class SharedChats
                 PassedOver = assignment is not null && session.ServedBy is not null && session.ServedBy != assigned
                     && session.LastAt > assignment.At,
                 LastAt = session.LastAt,
-                Choices = lenders.Prepend(session.From).Distinct().ToList(),
+                Choices = sharing.Choices(session.From),
             });
         }
         return chats
@@ -100,7 +100,7 @@ public static class SharedChats
     {
         if (status is null) return null;
         return Build(status, sharing, _ => null, claude, session).FirstOrDefault(c => c.Id == session) is { } chat
-            ? AnsweringKey(chat) : sharing.Assignments.GetValueOrDefault(session)?.To;
+            ? AnsweringKey(chat) : sharing.Chosen(session, claude)?.To;
     }
 
     /// Moving a conversation by hand; null leaves it to the ranking again.
@@ -108,10 +108,10 @@ public static class SharedChats
     {
         var assignments = new Dictionary<string, UsageSharing.Assignment>(sharing.Assignments);
         if (to is null) assignments.Remove(session);
-        else assignments[session] = new UsageSharing.Assignment(to, now);
-        // A choice outranks the ranking until a day of quiet, then is forgotten.
+        else assignments[session] = new UsageSharing.Assignment(to, now, Pinned: true);
+        // Keep the old expiry for transient choices, but not a manual pin.
         foreach (var (id, a) in assignments.ToList())
-            if (now - a.At > TimeSpan.FromDays(1) && id != session) assignments.Remove(id);
+            if (!a.Pinned && now - a.At > TimeSpan.FromDays(1)) assignments.Remove(id);
         return sharing with { Assignments = assignments };
     }
 

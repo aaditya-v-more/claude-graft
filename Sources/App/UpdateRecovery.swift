@@ -236,7 +236,7 @@ final class UpdateRecoveryMonitor: ObservableObject {
             if Graft.samePath(profile, Graft.mainProfile) { return defaults }
             return Set(claudes.filter { Graft.carriesDataDir($0.command, profile) }.map(\.id))
         }
-        let samples = targets.filter { Graft.isDirectory($0.profile) }.map { target in
+        let samples = targets.filter { Graft.hasProfileParent($0.profile) && Graft.isDirectory($0.profile) }.map { target in
             UpdateRecovery.Sample(name: target.name, profile: target.profile,
                                   pids: pids(target.profile),
                                   marker: UpdateRelaunchMarker.read(from: target.profile),

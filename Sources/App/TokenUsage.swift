@@ -393,7 +393,7 @@ struct TokenPrice: Equatable {
 /// Anthropic's published API prices, as of the date below. Cache writes are
 /// 1.25× input for five minutes and 2× for an hour; reads differ by model.
 enum TokenPricing {
-    static let asOf = DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 11, day: 1).date!
+    static let asOf = DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 12, day: 1).date!
 
     private static func standard(_ input: Double, _ output: Double, read: Double) -> TokenPrice {
         TokenPrice(input: input, output: output, write5m: input * 1.25, write1h: input * 2, read: read)
@@ -405,10 +405,10 @@ enum TokenPricing {
         put(["fable-5-2", "mythos-5-2"], standard(8, 40, read: 0.20))
         put(["fable-5-1", "mythos-5-1"], standard(10, 50, read: 0.25))
         put(["fable-5", "mythos-5"], standard(10, 50, read: 1.00))
-        put(["opus-5-5"], standard(4, 20, read: 0.20))
+        put(["opus-5-6", "opus-5-5"], standard(4, 20, read: 0.20))
         put(["opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"], standard(5, 25, read: 0.50))
         put(["opus-4-1", "opus-4"], standard(15, 75, read: 1.50))
-        put(["sonnet-5-5"], standard(2, 10, read: 0.10))
+        put(["sonnet-5-6", "sonnet-5-5"], standard(2, 10, read: 0.10))
         put(["sonnet-5"], standard(2, 10, read: 0.20))
         put(["sonnet-4-6", "sonnet-4-5", "sonnet-4", "sonnet-3-7"], standard(3, 15, read: 0.30))
         put(["haiku-5-5"], standard(0.10, 0.50, read: 0.01))
@@ -418,7 +418,7 @@ enum TokenPricing {
     }()
 
     /// Fast mode, where it has a price of its own: twice the standard one.
-    static let fastModels: Set<String> = ["opus-5-5", "opus-5", "opus-4-8", "fable-5-2", "mythos-5-2"]
+    static let fastModels: Set<String> = ["opus-5-6", "opus-5-5", "opus-5", "opus-4-8", "fable-5-2", "mythos-5-2"]
 
     /// `claude-opus-5-5`, `claude-haiku-4-5-20251001`, `us.anthropic.claude-sonnet-4-5-v1:0`,
     /// `claude-opus-4-6@20260101` and `claude-sonnet-4-6[1m]` all come down

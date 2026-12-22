@@ -104,7 +104,7 @@ struct ContentView: View {
                                                  set: { if !$0 { pendingDeletion = nil } }),
                             titleVisibility: .visible) {
             Button("Delete Shortcut Only") { delete(alsoProfile: false) }
-            if !pendingDeletionIsOpen {
+            if !pendingDeletionIsOpen, let pendingDeletion, store.shortcut(pendingDeletion)?.profileBase == nil {
                 Button("Delete Shortcut and Profile", role: .destructive) { delete(alsoProfile: true) }
             }
             Button("Cancel", role: .cancel) { pendingDeletion = nil }
@@ -233,6 +233,9 @@ struct ContentView: View {
 
     private var deletionMessage: String {
         guard let pendingDeletion, let shortcut = store.shortcut(pendingDeletion) else { return "" }
+        if shortcut.profileBase != nil {
+            return L10n.format("Only the shortcut will be removed. Your custom profile and chats will stay at %@.", shortcut.profileDir.path)
+        }
         return L10n.format("""
             The app is removed from %@ either way.
 

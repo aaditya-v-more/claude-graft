@@ -3,6 +3,48 @@
     <channel>
         <title>Claude Graft</title>
         <item>
+            <title>2.3.3</title>
+            <pubDate>Mon, 21 Dec 2026 11:06:22 +0530</pubDate>
+            <link>https://github.com/aaditya-v-more/claude-graft</link>
+            <sparkle:version>2.3.3</sparkle:version>
+            <sparkle:shortVersionString>2.3.3</sparkle:shortVersionString>
+            <sparkle:minimumAutoupdateVersion>1.1.0</sparkle:minimumAutoupdateVersion>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<h2>Shortcuts and shared chats</h2>
+
+<p>A shortcut checks that it still points to the right profile before opening
+Claude. If saving an update fails, Graft puts the previous shortcut back. If
+a profile is busy, you can try removing it again once it is free.</p>
+
+<p>When you change where a profile reads chats from, Graft returns edits to
+the previous source first. If it cannot read the whole history or save the
+change, the switch waits. If a sidebar sync stops partway through, Graft
+rolls back its earlier changes without overwriting a newer edit.</p>
+
+<h2>Accounts and dictation</h2>
+
+<p>Signing in again checks the account, organization and permissions before
+replacing a working login. A crowded menu bar dropdown leaves room for its
+controls and Quit. Deleting a dictation while it is being corrected no longer
+lets the correction put it back in History.</p>
+
+<h2>Projects, Artifacts and Search Chats</h2>
+
+<p>When there is just one project, artifact or search result, its label now
+uses the singular. If an artifact export fails, the file you were replacing
+stays intact.</p>
+
+<h3>Upgrading from 1.0.x</h3>
+
+<p>Shared profiles merge their chat histories the next time you launch them.
+Returning to a profile's own chats preserves what it brought. Copies already
+merged into the source stay there. To keep a copy from before the merge, back
+up your Claude profile folders in <code>~/Library/Application Support</code>
+before upgrading.</p>
+]]></description>
+            <enclosure url="https://github.com/aaditya-v-more/claude-graft/releases/download/v2.3.3/ClaudeGraft-2.3.3.zip" length="10895168" type="application/octet-stream" sparkle:edSignature="OOBNSC163BDCozZfCUV97YpONhLTiWO3RVBUtcCMkZtvQoWYpgSP5/XNmsqdjY3nWQj0oBbtgWLOSfDFdYIBCg=="/>
+        </item>
+        <item>
             <title>2.3.2</title>
             <pubDate>Wed, 02 Dec 2026 18:06:48 +0530</pubDate>
             <link>https://github.com/aaditya-v-more/claude-graft</link>

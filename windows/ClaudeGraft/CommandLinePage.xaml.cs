@@ -24,6 +24,7 @@ public sealed partial class CommandLinePage : Page
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required;
         SharingExplanation.Text = key == UsageSharing.PiKey ? PiExplanation : ExternalBorrowerView.Explanation;
+        AutomationProperties.SetName(OwnSwitch, Spoken.UsesOwn(App.SharingName(key)));
         if (key == UsageSharing.PiKey) ForPi();
         Loaded += (_, _) =>
         {
@@ -36,7 +37,7 @@ public sealed partial class CommandLinePage : Page
         Unloaded += (_, _) => App.SharingChanged -= Draw;
     }
 
-    private static string PiExplanation => L10n.Text("Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and stays on that account until it has no room left.")
+    private static string PiExplanation => L10n.Text("Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and by default stays on that account until it has no room left.")
         + "\n\n" + L10n.Text("Graft puts claude-graft.ts in the extensions folder of Pi's agent folder and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running.");
 
     private void ForPi()
@@ -55,6 +56,8 @@ public sealed partial class CommandLinePage : Page
         AutomationProperties.SetAutomationId(SharingAbout, "pi.sharing.about");
         AutomationProperties.SetAutomationId(TermsButton, "pi.sharing.terms");
         AutomationProperties.SetAutomationId(AddLender, "pi.sharing.lender");
+        AutomationProperties.SetAutomationId(OwnInfo, "pi.sharing.ownInfo");
+        AutomationProperties.SetAutomationId(OwnSwitch, "pi.sharing.own");
         AutomationProperties.SetAutomationId(RouteNote, "pi.sharing.status");
         AutomationProperties.SetAutomationId(OrderPanel, "pi.order");
         AutomationProperties.SetAutomationId(ChangeButton, "pi.order.change");
@@ -82,6 +85,14 @@ public sealed partial class CommandLinePage : Page
 
     private void ChangeOrder_Click(object sender, RoutedEventArgs e) => ChangeOrder?.Invoke();
 
+    private void OwnSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        OwnWord.Text = SettingsCard.OnOff(OwnSwitch.IsOn);
+        if (KeepWarmSwitch.ToSave(OwnSwitch.IsOn, UsageSharing.Load().UsesOwn(_key)) is not bool on) return;
+        Manager?.SetUsesOwn(_key, on);
+        Draw();
+    }
+
     private void Draw()
     {
         var sharing = UsageSharing.Load();
@@ -95,17 +106,25 @@ public sealed partial class CommandLinePage : Page
         var own = ExternalBorrowerView.OwnOf(_key);
         var accounts = PoolAccounts.Load();
         Lenders.Children.Clear();
+        var stuck = 0;
         foreach (var (key, index) in lenders.Select((k, i) => (k, i)))
         {
             var state = SharingText.Condition(key, result, ExternalBorrowerView.IsOwn(key, own), DateTimeOffset.UtcNow);
             var troubled = SharingText.Troubled(key, result, ExternalBorrowerView.IsOwn(key, own), DateTimeOffset.UtcNow);
+            if (troubled) stuck++;
             Lenders.Children.Add(LenderRow(key, index, accounts,
                 state.Length == 0 ? L10n.Text("Checking its login…") : char.ToUpper(state[0]) + state[1..], troubled));
         }
         NoLenders.Visibility = lenders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AddLenderText.Text = lenders.Count == 0 ? L10n.Text("Add an Account") : L10n.Text("Add Another Account");
         AutomationProperties.SetName(AddLender, AddLenderText.Text);
-        RouteNote.Text = ExternalBorrowerView.RouteText(_key, result);
+        var usesOwn = sharing.UsesOwn(_key);
+        OwnAccount.Visibility = lenders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        OwnSwitch.IsOn = usesOwn;
+        OwnWord.Text = SettingsCard.OnOff(usesOwn);
+        var nobody = !usesOwn && stuck == lenders.Count;
+        RouteNote.Text = nobody ? SharingText.Nobody : ExternalBorrowerView.RouteText(_key, result);
+        RouteNote.Foreground = Themed.Brush(nobody ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
         RouteNote.Visibility = lenders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -166,28 +185,22 @@ public sealed partial class CommandLinePage : Page
         ToolTipService.SetToolTip(remove, L10n.Text("Stop drawing on this account"));
         AutomationProperties.SetName(remove, L10n.Format("Stop drawing on {0}", name));
         AutomationProperties.SetAutomationId(remove, Spoken.Id(_id, key, "lender.remove"));
-        remove.Click += (_, _) => RemoveLender(key);
+        remove.Click += async (_, _) =>
+        {
+            if (Manager is null) return;
+            await Manager.ChangeLender(_key, key, false);
+            Draw();
+        };
         Grid.SetColumn(remove, 2);
         row.Children.Add(remove);
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var details = SharingDetails.Read(key, accounts.FirstOrDefault(a => a.Id == key));
+        var panel = SharingDetails.Lender(details.Activity, Spoken.Id(_id, key, "lender"));
+        Grid.SetRow(panel, 1);
+        Grid.SetColumnSpan(panel, 3);
+        row.Children.Add(panel);
         return row;
-    }
-
-    private async void RemoveLender(string key)
-    {
-        try
-        {
-            var next = SharedChats.SetLender(UsageSharing.Read(), _key, key, false);
-            PoolAccounts.SaveSharing(next);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            var dialog = new ContentDialog { Title = L10n.Text("Shared usage was left as it was"), Content = ex.Message, CloseButtonText = L10n.Text("OK") };
-            Dialogs.Prepare(dialog, XamlRoot);
-            await dialog.ShowAsync();
-            return;
-        }
-        Draw();
-        App.Instance.SyncSharingSoon();
     }
 
     private void LenderMenu_Opening(object sender, object e) =>

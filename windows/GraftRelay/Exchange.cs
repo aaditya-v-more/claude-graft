@@ -13,6 +13,7 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
     private const int HeadLimit = 64 * 1024;
     /// Far beyond any conversation with a few images in it.
     private const long BodyLimit = 256L * 1024 * 1024;
+    private const string NobodyLeft = "None of the accounts under Shared usage in Claude Graft can answer right now, and Use own account is off there.";
 
     private Wire? _connection;
     /// The error type of the last refusal read and found not to be a missing
@@ -37,8 +38,8 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
         _connection = null;
     }
 
-    private Task Fail(int status, string reason, string message) =>
-        client.Send(HttpMessage.Failure(status, reason, message)).ContinueWith(_ => { });
+    private Task Fail(int status, string reason, string message, string type = "api_error") =>
+        client.Send(HttpMessage.Failure(status, reason, message, type)).ContinueWith(_ => { });
 
     /// False when the connection should close after this request.
     private async Task<bool> ServeOne((HttpHead Head, byte[] Raw)? first = null)
@@ -151,7 +152,10 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                     return await Deliver(answer, head.Method, head.KeepsAlive);
                 }
                 if (last && outcome is PoolPolicy.Outcome.ModelExhausted) state.Apply(outcome, member, family: family, allowance: attempt.Allowance);
-                if (outcome is not PoolPolicy.Outcome.Deliver && !last)
+                // Claude Code meets either with "Please run /login", which would
+                // sign in again an account that was never asked.
+                var misleads = borrowed && status is 401 or 403;
+                if (outcome is not PoolPolicy.Outcome.Deliver && (!last || misleads))
                 {
                     var scoped = credits || !continuing && status is 403 or 404 || outcome is PoolPolicy.Outcome.ModelExhausted;
                     state.Apply(outcome, member, family: scoped ? family : null, token: attempt.Token, allowance: attempt.Allowance);
@@ -171,11 +175,10 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                             index++;
                             break;
                         default:
-                            // The sender gets the next attempt unless it has no room.
+                            // The sender gets the next attempt unless it has no room or is turned off.
                             passed.Add(new PoolPass(member, PoolPassReason.Refused));
                             var home = attempts.FindIndex(index + 1, a => a.Token is null);
-                            if (home < 0) home = attempts.Count - 1;
-                            var full = attempts[home].LastResort || passed.Any(p => p.Id == own && p.Reason == PoolPassReason.Full);
+                            var full = home < 0 || attempts[home].LastResort || passed.Any(p => p.Id == own && p.Reason == PoolPassReason.Full);
                             index = full ? index + 1 : home;
                             break;
                     }
@@ -192,6 +195,10 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
             }
             return await Deliver(answer, head.Method, head.KeepsAlive);
         }
+        // Only with the sender's own account turned off. A 400 is the refusal
+        // Claude Code shows as it is written and does not send again.
+        Diagnostics.Note("relay.nobody-left", new Dictionary<string, object?> { ["from"] = own, ["passedOver"] = passed.Count });
+        await Fail(400, "Bad Request", NobodyLeft, "invalid_request_error");
         return false;
     }
 

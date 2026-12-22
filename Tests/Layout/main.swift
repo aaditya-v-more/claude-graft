@@ -72,7 +72,7 @@ try JSONEncoder().encode(UsageSharing(lenders: [
     UsagePoolController.key(for: shortcut): [UsagePoolController.mainKey, lentAccount.id],
     UsagePoolController.commandLineKey: [UsagePoolController.mainKey, lentAccount.id],
     UsagePoolController.piKey: [lentAccount.id],
-])).write(to: UsagePool.settingsFile)
+], ownOff: [UsagePoolController.key(for: shortcut)])).write(to: UsagePool.settingsFile)
 Shared.usagePool.attach(store: Shared.store, usage: Shared.usage)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -473,6 +473,11 @@ let pageTokens: TokenUsageCenter = {
     return TokenUsageCenter(sample: TokenReport.make(answers, since: nil, attribution: attribution))
 }()
 
+func checkOwnAccount(_ toggle: Seen?, on: Bool, _ place: String) {
+    check(toggle?.name == L10n.text("Use own account") && toggle?.pressable == true && toggle?.value == (on ? "1" : "0"),
+          "\(place): the account signed in there can be turned \(on ? "off" : "on again") by name (\(toggle?.described ?? "missing") \(toggle?.value ?? ""))")
+}
+
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
     try JSONSerialization.data(withJSONObject: [
@@ -556,6 +561,8 @@ for page in pages {
                           "\(place): the folder button says it shows the folder, not “Move”")
                     check(element(scope + "folder", in: tree)?.name == L10n.text("Profile folder"),
                           "\(place): the profile folder is read out under its own name")
+                    check((element(scope + "choose-base", in: tree) != nil) == (page.profile == draft.profileDir),
+                          "\(place): only a new shortcut can choose a custom base folder")
                     check(element(scope + "open", in: tree)?.role == kAXButtonRole,
                           "\(place): Open can be asked for by the profile it opens")
                     if page.listsClaudes {
@@ -574,6 +581,8 @@ for page in pages {
                               "\(place): adding an account can be asked for by name")
                         check(element(scope + "shared-usage-info.caution", in: tree)?.pressable == true,
                               "\(place): the caution about plan terms sits beside the heading and opens")
+                        checkOwnAccount(element(scope + "shared-usage.own", in: tree),
+                                        on: page.profile != shortcut.profileDir, place)
                     }
                     if page.selection == ContentView.mainProfileID {
                         let lent = scope + "lender.\(shortcut.profileDir.lastPathComponent)"
@@ -588,6 +597,9 @@ for page in pages {
                             .map { $0.name + $0.value } ?? ""
                         check(lentFigures.contains(L10n.format("Week %ld%%", 63)) && lentFigures.contains("("),
                               "\(place): an account signed in here shows what it has used and when that starts again (\(lentFigures))")
+                        check(element(lent + ".last-used", in: tree)?.pressable == true
+                                && element(scope + "lender.lent-account.last-used", in: tree)?.pressable == true,
+                              "\(place): the last answer can be inspected for either kind of lender")
                     }
                 }
                 if !page.listsClaudes {
@@ -626,6 +638,7 @@ for page in pages {
                           "\(place): the command line's page says whose login it runs on, or that it has none")
                     check(element("window.shared-usage.add", in: tree) != nil,
                           "\(place): adding an account for the command line can be asked for by name")
+                    checkOwnAccount(element("window.shared-usage.own", in: tree), on: true, place)
                     check(element("window.command-line.order.change", in: tree)?.pressable == true,
                           "\(place): the order of use is one press away, on the Accounts page")
                 } else if page.selection == ContentView.piID {
@@ -653,6 +666,7 @@ for page in pages {
                     }
                     check(element("window.shared-usage.add", in: tree) != nil,
                           "\(place): adding an account for Pi can be asked for by name")
+                    checkOwnAccount(element("window.shared-usage.own", in: tree), on: true, place)
                     check(element("window.pi.order.change", in: tree)?.pressable == true,
                           "\(place): Pi's order of use is one press away too")
                 }
@@ -734,6 +748,10 @@ for page in pages {
                         let move = element("window.\(profile).order.move", in: tree)
                         check(move?.name == L10n.format("Move %@", name),
                               "\(place): moving \(name) in the order says which account moves \(move?.described ?? "missing")")
+                        let target = element("window.\(profile).order.weekly-target", in: tree)
+                        check(target?.name == L10n.format("Weekly switch point for %@", name) && target?.pressable == true
+                                && element("window.\(profile).order.last-used", in: tree)?.pressable == true,
+                              "\(place): \(name) has its own weekly switch point and last answer")
                     }
                     check(element("window.Claude-3.auto-session", in: tree) == nil,
                           "\(place): a shortcut not created yet has no sessions to start")

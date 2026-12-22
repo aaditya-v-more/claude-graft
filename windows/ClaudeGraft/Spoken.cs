@@ -19,4 +19,6 @@ public static class Spoken
     public static string RefreshFor(string name) => L10n.Format("Refresh Usage for {0}", name);
 
     public static string KeepWarm(string name) => L10n.Format("Keep {0}'s 5-hour window open automatically", name);
+
+    public static string UsesOwn(string name) => L10n.Format("Use {0}'s own account", name);
 }

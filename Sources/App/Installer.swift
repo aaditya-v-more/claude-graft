@@ -276,10 +276,27 @@ enum Installer {
             throw InstallError.nameInUse(holder: owner.name.trimmingCharacters(in: .whitespacesAndNewlines),
                                          app: bundle.lastPathComponent)
         }
+        // A custom location is picked once. Reopening or renaming must never recreate a missing drive.
+        let base = shortcut.profileBase
+        var reserved = false
+        if let base {
+            guard base.owner == shortcut.id else { throw ProfileBase.Problem.unavailable }
+            if shortcut.installedName == nil && previous?.installedName == nil {
+                try base.create(shortcut.profileDir)
+                reserved = true
+            } else {
+                guard base.owns(shortcut.profileDir), Graft.customBase(for: shortcut.profileDir) == base else {
+                    throw ProfileBase.Problem.unavailable
+                }
+            }
+        } else if previous?.profileBase != nil {
+            throw ProfileBase.Problem.unavailable
+        }
+        defer { if reserved { base?.undoCreation(shortcut.profileDir) } }
         let config = GraftConfig(profileDir: shortcut.profileDir.path,
                                  sourceDir: sourceDir?.path)
-        guard config.validForShortcut else {
-            throw InstallError.badFolder(L10n.text("Choose a profile and source directly inside Application Support, without symbolic links."))
+        guard config.validForInstallation(pending: base) else {
+            throw InstallError.badFolder(L10n.text("Check the profile and chat source folders. Both must be available and cannot be symbolic links."))
         }
         // Render and sign beside the destination before replacing anything.
         // A missing icon or failed conversion must leave a working shortcut,
@@ -316,13 +333,13 @@ enum Installer {
             var published = false
             var createdFolder = false
             func publish() throws {
-                guard !published, config.validForShortcut else {
-                    throw InstallError.badFolder(L10n.text("Choose a profile and source directly inside Application Support, without symbolic links."))
+                guard !published, config.validForInstallation(pending: base) else {
+                    throw InstallError.badFolder(L10n.text("Check the profile and chat source folders. Both must be available and cannot be symbolic links."))
                 }
                 if let original, !isGraftBundle(bundle) || (try? identity(of: bundle)) != original {
                     throw InstallError.nameTaken(bundle.path)
                 }
-                if !Graft.exists(shortcut.profileDir) {
+                if base == nil && !Graft.exists(shortcut.profileDir) {
                     try fm.createDirectory(at: shortcut.profileDir, withIntermediateDirectories: false)
                     createdFolder = true
                 }
@@ -336,10 +353,11 @@ enum Installer {
                 published = true
             }
             do {
-                try ManualUpdates.whileInstalling(shortcut.profileDir) {
+                try ManualUpdates.whileInstalling(shortcut.profileDir, base: base) {
                     try commit(publish)
                     guard published else { throw CocoaError(.fileWriteUnknown) }
                 }
+                reserved = false
             } catch {
                 if published, (try? identity(of: bundle)) != staged || renamex_np(bundle.path, replacement.path, flags) != 0 {
                     keepBackup = replacing

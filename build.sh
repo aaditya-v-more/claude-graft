@@ -68,6 +68,7 @@ compile() {
 echo "building launcher"
 compile "$APP/Contents/Resources/graft-launch" \
     "$ROOT/Sources/Shared/GraftCore.swift" \
+    "$ROOT/Sources/Shared/ProfileBase.swift" \
     "$ROOT/Sources/Shared/SidebarSync.swift" \
     "$ROOT/Sources/Shared/SidebarStorage.swift" \
     "$ROOT/Sources/Shared/Diagnostics.swift" \
@@ -90,6 +91,7 @@ echo "building app"
 compile "$APP/Contents/MacOS/ClaudeGraft" \
     -F "$ROOT/vendor" -framework Sparkle \
     "$ROOT/Sources/Shared/GraftCore.swift" \
+    "$ROOT/Sources/Shared/ProfileBase.swift" \
     "$ROOT/Sources/Shared/SidebarSync.swift" \
     "$ROOT/Sources/Shared/SidebarStorage.swift" \
     "$ROOT/Sources/Shared/Diagnostics.swift" \

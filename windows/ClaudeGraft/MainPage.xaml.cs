@@ -412,18 +412,23 @@ public sealed partial class MainPage : Page
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         var result = App.SharingResult;
+        var now = DateTimeOffset.Now;
+        var readings = new Dictionary<string, SharingDetails>();
+        SharingDetails Reading(string key)
+        {
+            if (!readings.TryGetValue(key, out var details))
+                readings[key] = details = SharingDetails.Read(key, accounts.FirstOrDefault(a => a.Id == key));
+            return details;
+        }
         foreach (var row in Rows.ToList())
         {
             var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
-            row.SetSharing(SharingText.Label(lenders, NameOf),
-                SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem));
-            var own = Allowance.ForProfile(row.ProfileDir);
-            row.SetLenders(lenders.Select((key, index) =>
+            var own = Reading(row.SharingKey);
+            row.SetLastUsed(own.Activity.LastUsedText(now));
+            var lines = lenders.Select((key, index) =>
             {
-                var profile = ProfileOf(key);
-                var account = accounts.FirstOrDefault(a => a.Id == key);
-                var same = own?.Matches(profile is not null ? Allowance.ForProfile(profile)
-                    : Allowance.For(account?.AccountUuid, account?.OrganizationUuid)) == true;
+                var details = Reading(key);
+                var same = own.Identity?.Matches(details.Identity) == true;
                 var state = SharingText.Condition(key, result, same, DateTimeOffset.UtcNow);
                 return new LenderLine
                 {
@@ -431,11 +436,15 @@ public sealed partial class MainPage : Page
                     State = state.Length == 0 ? L10n.Text("Checking its login…") : char.ToUpper(state[0]) + state[1..],
                     Attention = SharingText.Troubled(key, result, same, DateTimeOffset.UtcNow),
                     Icon = PresetIcon(PresetOf(key, accounts)),
-                    Figures = profile is not null && UsageMonitor.Peek(profile)?.Usage is { } usage
-                        ? usage.FiveHour is int five ? L10n.Format("5h {0}% · Week {1}%", five, usage.Week) : L10n.Format("Week {0}%", usage.Week)
-                        : "",
+                    Activity = details.Activity,
                 };
-            }).ToList());
+            }).ToList();
+            var usesOwn = sharing.UsesOwn(row.SharingKey);
+            row.SetSharing(SharingText.Label(lenders, NameOf),
+                SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem,
+                    nobody: !usesOwn && lines.Count > 0 && lines.All(l => l.Attention)));
+            row.SetLenders(lines);
+            row.SetUsesOwn(usesOwn);
         }
     }
 
@@ -466,17 +475,10 @@ public sealed partial class MainPage : Page
     internal static string? ProfileOf(string key) => key == UsageSharing.MainKey ? GraftPaths.DefaultProfile
         : App.Store.Shortcuts.FirstOrDefault(s => s.Id.ToString() == key)?.ProfileDir;
 
-    private void RemoveLender_Click(object sender, RoutedEventArgs e)
+    private async void RemoveLender_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: LenderLine line } || line.Staged) return;
-        try
-        {
-            var next = SharedChats.SetLender(UsageSharing.Read(), line.Claude.SharingKey, line.Key, false);
-            PoolAccounts.SaveSharing(next);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
-        ShowSharing();
-        App.Instance.SyncSharingSoon();
+        await ChangeLender(line.Claude.SharingKey, line.Key, false);
     }
 
     /// Built as it opens, so it lists the Claudes and how each stands now.
@@ -550,12 +552,53 @@ public sealed partial class MainPage : Page
         }
         try
         {
+            if (!on)
+            {
+                var sharing = UsageSharing.Read();
+                if (sharing.Lenders.GetValueOrDefault(borrower)?.Contains(lender) != true) return;
+                var forgetsLogin = PoolAccount.IsAccount(lender) &&
+                    !sharing.Lenders.Any(pair => pair.Key != borrower && pair.Value.Contains(lender));
+                var message = L10n.Format("{0} will stop drawing on this account.", NameOf(borrower));
+                if (forgetsLogin) message += " " + L10n.Text("Its login is deleted from this PC. Signing in again brings it back.");
+                var dialog = new ContentDialog
+                {
+                    Title = L10n.Format("Remove “{0}”?", NameOf(lender)),
+                    Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                    PrimaryButtonText = L10n.Text("Remove"),
+                    CloseButtonText = L10n.Text("Cancel"),
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                PrepareDialog(dialog);
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            }
             var next = SharedChats.SetLender(UsageSharing.Read(), borrower, lender, on);
             PoolAccounts.SaveSharing(next);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { await Warn(L10n.Text("Shared usage was left as it was"), ex.Message); return; }
         ShowSharing();
         App.Instance.SyncSharingSoon();
+    }
+
+    private void UsesOwn_Toggled(object sender, RoutedEventArgs e)
+    {
+        FollowSwitch(sender);
+        if (sender is not ToggleSwitch { DataContext: ShortcutRow row } box) return;
+        if (KeepWarmSwitch.ToSave(box.IsOn, row.UsesOwn) is not bool on) return;
+        if (!SetUsesOwn(row.SharingKey, on)) box.IsOn = !on;
+    }
+
+    /// False when the choice could not be saved, for the switch to go back.
+    internal bool SetUsesOwn(string borrower, bool on)
+    {
+        try { UsageSharing.Read().WithOwn(borrower, on).Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message);
+            return false;
+        }
+        ShowSharing();
+        App.Instance.SyncSharingSoon();
+        return true;
     }
 
     /// An account with no Claude here, signed in through the browser so this
@@ -660,9 +703,7 @@ public sealed partial class MainPage : Page
     /// click, so a focus check threw that click away. See KeepWarmSwitch.
     private void KeepWarm_Toggled(object sender, RoutedEventArgs e)
     {
-        // The word beside it follows the switch itself, which runs ahead of the saved row.
-        if (sender is ToggleSwitch { Parent: FrameworkElement { Parent: StackPanel { Children: [TextBlock words, ..] } } } moved)
-            words.Text = SettingsCard.OnOff(moved.IsOn);
+        FollowSwitch(sender);
         if (sender is not ToggleSwitch { DataContext: ShortcutRow row } box) return;
         if (KeepWarmSwitch.ToSave(box.IsOn, row.KeepWarm) is not bool on) return;
         if (row.Shortcut is Shortcut shortcut)
@@ -680,6 +721,13 @@ public sealed partial class MainPage : Page
             App.Settings.KeepMainWarm = on;
             App.Settings.Save();
         }
+    }
+
+    // The word beside a switch follows the switch itself, which runs ahead of the saved row.
+    private static void FollowSwitch(object sender)
+    {
+        if (sender is ToggleSwitch { Parent: FrameworkElement { Parent: StackPanel { Children: [TextBlock words, ..] } } } moved)
+            words.Text = SettingsCard.OnOff(moved.IsOn);
     }
 
     // A tick's drawing follows its icon's progress through an expression that sleep
@@ -1095,6 +1143,11 @@ public sealed partial class MainPage : Page
         Installer.Uninstall(shortcut);
         if (previousLink is not null && (previousLink.Name != shortcut.Name || previousLink.Folder != shortcut.Folder))
             Installer.Uninstall(previousLink);
+        // Left in the lists that name it, it would lend nothing and stand
+        // there as an account that never answers.
+        try { UsageSharing.Read().Without(shortcut.Id.ToString()).Save(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        App.Instance.SyncSharingSoon();
         Reload();
 
         if (problem is not null) await Warn(L10n.Text("The profile folder was kept"), problem);

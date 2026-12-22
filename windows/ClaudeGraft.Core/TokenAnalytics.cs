@@ -75,10 +75,10 @@ public sealed record TokenAnswer(string Id, string Request, string Session, stri
             "fable-5-2" or "mythos-5-2" => (8, 40, .2m),
             "fable-5-1" or "mythos-5-1" => (10, 50, .25m),
             "fable-5" or "mythos-5" => (10, 50, 1),
-            "opus-5-5" => (4, 20, .2m),
+            "opus-5-6" or "opus-5-5" => (4, 20, .2m),
             "opus-5" or "opus-4-8" or "opus-4-7" or "opus-4-6" or "opus-4-5" => (5, 25, .5m),
             "opus-4-1" or "opus-4" => (15, 75, 1.5m),
-            "sonnet-5-5" => (2, 10, .1m),
+            "sonnet-5-6" or "sonnet-5-5" => (2, 10, .1m),
             "sonnet-5" => (2, 10, .2m),
             "sonnet-4-6" or "sonnet-4-5" or "sonnet-4" or "sonnet-3-7" => (3, 15, .3m),
             "haiku-5-5" => (.1m, .5m, .01m),
@@ -87,7 +87,7 @@ public sealed record TokenAnswer(string Id, string Request, string Session, stri
             _ => null
         };
         if (rate is not { } r) return null;
-        var factor = Fast && model is ("opus-5-5" or "opus-5" or "opus-4-8" or "fable-5-2" or "mythos-5-2") ? 2 : 1;
+        var factor = Fast && model is ("opus-5-6" or "opus-5-5" or "opus-5" or "opus-4-8" or "fable-5-2" or "mythos-5-2") ? 2 : 1;
         if (model == "haiku-5-5" && Total - Output > 100_000) factor *= 5;
         return factor * ((Input + 1.25m * Write5m + 2m * Write1h) * r.input + Output * r.output + Read * r.read) / 1_000_000m;
     }

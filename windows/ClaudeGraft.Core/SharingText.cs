@@ -7,7 +7,7 @@ namespace ClaudeGraft.Core;
 public static class SharingText
 {
     public static string Explanation => L10n.Text(
-        "The Code tab in this Claude can be answered by the other Claudes chosen here. New conversations follow the order of use. Each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account.");
+        "The Code tab in this Claude can be answered by the other Claudes chosen here. New conversations follow the order of use. By default, each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account.");
 
     public static string Label(IReadOnlyList<string> lenders, Func<string, string> nameOf) =>
         lenders.Count == 0 ? L10n.Text("Shared usage: off") : L10n.Format("Draws on {0}", string.Join(", ", lenders.Select(nameOf)));
@@ -39,11 +39,17 @@ public static class SharingText
         return (reported is { Served: > 0 } ? L10n.Format("ready · answered {0}", reported.Served) : L10n.Text("ready"), false);
     }
 
+    /// For a Claude whose own account is turned off while none of the others
+    /// can stand in, so that every request there fails.
+    public static string Nobody => L10n.Text("No account here can answer, and the signed-in one is turned off");
+
     /// The most pressing thing to say under the card, if anything: something
     /// wrong first, then what this Claude is waiting on.
-    public static (string Text, bool Attention)? Note(IReadOnlyList<string> lenders, ClaudeCodeEnvironment.State? environment, string? problem)
+    public static (string Text, bool Attention)? Note(IReadOnlyList<string> lenders, ClaudeCodeEnvironment.State? environment, string? problem,
+        bool nobody = false)
     {
         if (lenders.Count > 0 && problem is not null) return (problem, true);
+        if (nobody) return (Nobody, true);
         return environment switch
         {
             ClaudeCodeEnvironment.State.Conflict c => (L10n.Format("Not shared: this Claude already sets {0}", c.Name), true),

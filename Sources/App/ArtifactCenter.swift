@@ -967,7 +967,7 @@ final class ArtifactCenter: ObservableObject {
         let main = (Graft.mainProfile, "Claude")
         let saved = (try? Data(contentsOf: Graft.shortcutsFile))
             .flatMap { try? JSONDecoder().decode([Shortcut].self, from: $0) } ?? []
-        let shortcuts = saved.map { ($0.profileDir, $0.name) }
+        let shortcuts = saved.compactMap { shortcut in shortcut.availableProfile.map { ($0, shortcut.name) } }
         return ([main] + shortcuts).compactMap { profile, name in
             Graft.account(of: profile).map {
                 ClaudeHere(name: name, account: $0, organization: Graft.usage(of: profile)?.organization)

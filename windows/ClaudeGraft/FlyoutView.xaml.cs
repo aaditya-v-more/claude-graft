@@ -633,9 +633,10 @@ public sealed partial class FlyoutView : UserControl
 
     private static void AddNextChoices(StackPanel target, UsageSharing sharing, SharedChats.Source source)
     {
-        foreach (var (sender, lenders) in sharing.Lenders.Where(p => p.Value.Count > 0))
+        foreach (var sender in sharing.Lenders.Keys)
         {
-            if (!SharedChats.Includes(source, sender)) continue;
+            var choices = sharing.Choices(sender);
+            if (choices.Count < 2 || !SharedChats.Includes(source, sender)) continue;
             var waiting = App.SharingResult?.Status?.Next.FirstOrDefault(n => n.Sender == sender && n.Until > DateTimeOffset.Now);
             var menu = new MenuFlyout();
             // Marked as it opens, from the choice as it stands then: a radio item set before it is in a
@@ -652,7 +653,7 @@ public sealed partial class FlyoutView : UserControl
                 menu.Items.Add(item);
             }
             Choice(L10n.Text("Automatic"), null);
-            foreach (var key in lenders.Prepend(sender).Distinct()) Choice(NameOf(key), key);
+            foreach (var key in choices) Choice(NameOf(key), key);
             // Inset as a conversation's card is, so the icons stand in one column.
             var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 0, 0, 0) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

@@ -119,6 +119,34 @@
             <Border Style="{StaticResource Card}" Padding="16,4">
                 <StackPanel>
                     <StackPanel x:Name="Lenders" />
+                    <Grid x:Name="OwnAccount" ColumnSpacing="12" Padding="0,10" Visibility="Collapsed"
+                          BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock local:Localized.Text="Use own account" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                            <Button x:Name="OwnInfo" Style="{StaticResource InfoGlyphButton}"
+                                    local:Localized.ToolTip="About using its own account" local:Localized.AutomationName="About using its own account"
+                                    AutomationProperties.AutomationId="command-line.sharing.ownInfo">
+                                <FontIcon Glyph="&#xE946;" FontSize="14" />
+                                <Button.Flyout>
+                                    <Flyout>
+                                        <TextBlock MaxWidth="340" TextWrapping="Wrap"
+                                                   local:Localized.Text="Off, only the accounts added here answer, and nothing does while all of them are full. Chats, artifacts and connectors stay with the signed-in account, and a request tied to a file or a tool kept there still goes to it." />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                            <TextBlock x:Name="OwnWord" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                            <Grid Width="40">
+                                <ToggleSwitch x:Name="OwnSwitch" Style="{StaticResource CardSwitch}" Toggled="OwnSwitch_Toggled"
+                                              AutomationProperties.AutomationId="command-line.sharing.own" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
                     <TextBlock x:Name="NoLenders" local:Localized.Text="No accounts added" Margin="0,8"
                                Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
                     <TextBlock x:Name="RouteNote" Margin="0,8" TextWrapping="Wrap" Visibility="Collapsed"

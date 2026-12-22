@@ -12,7 +12,9 @@ closed. Nothing lent yet: Test A's "Shared usage" lists no accounts.
 2. Select Claude and add Test A under its Shared usage while Claude is open
    (open Claude first if it is closed).
    Expect: "Starts the next time this Claude opens." Remove it again with the
-   minus button; the row goes. Claude is not closed or restarted by this.
+   minus button. Cancel once, then confirm.
+   Expect: cancelling keeps the row and its usage bars. Confirming removes
+   the row. Claude is not closed or restarted by this.
 3. Open Test A from Graft.
    Expect: it opens on its own account, as before.
 4. In Test A's Code tab start a new session in an empty scratch folder and
