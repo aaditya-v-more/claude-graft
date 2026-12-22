@@ -68,7 +68,8 @@ public sealed record UsageSharing
     public UsageSharing Without(string key) => this with
     {
         Order = Order.Where(id => id != key).ToList(),
-        Lenders = Lenders.Where(p => p.Key != key).ToDictionary(p => p.Key, p => p.Value.Where(id => id != key).ToList()),
+        Lenders = Lenders.Where(p => p.Key != key && p.Value.Any(id => id != key))
+            .ToDictionary(p => p.Key, p => p.Value.Where(id => id != key).ToList()),
         Assignments = Assignments.Where(p => p.Value.To != key).ToDictionary(),
     };
 

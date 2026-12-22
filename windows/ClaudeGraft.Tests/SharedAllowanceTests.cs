@@ -63,8 +63,8 @@ public sealed class SharedAllowanceTests : IDisposable
     {
         var sharing = new UsageSharing
         {
-            Order = ["gone", "main"], Lenders = new() { ["main"] = ["gone", "work"], ["gone"] = ["main"] },
-            Assignments = new() { ["a"] = new("gone", Now), ["b"] = new("work", Now) }, OwnOff = ["main", "gone"],
+            Order = ["gone", "main"], Lenders = new() { ["main"] = ["gone", "work"], ["gone"] = ["main"], ["cli"] = ["gone"] },
+            Assignments = new() { ["a"] = new("gone", Now), ["b"] = new("work", Now) }, OwnOff = ["main", "gone", "cli"],
         };
         sharing.Without("gone").Save();
         var saved = UsageSharing.Read();

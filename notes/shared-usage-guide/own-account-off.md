@@ -41,10 +41,11 @@ attention.
 
 **What still goes to the own account.** Everything that never moves: the Chat
 tab, a request naming an uploaded file, a container or a server-side connector,
-an encoded body, and a request from Pi without its billing line. And everything
-while nothing is shared: a Claude not reopened since sharing began, or a relay
-that Graft has not yet told whose login a request carries, as just after a
-restart or while the keychain is shut.
+an encoded body, and a request from Pi without its billing line. Start Session
+and Auto-start too, since Graft sends those itself to open that account's own
+window. And everything while nothing is shared: a Claude not reopened since
+sharing began, or a relay that Graft has not yet told whose login a request
+carries, as just after a restart or while the keychain is shut.
 
 **Turned off in the middle of a conversation,** a thread stored with the own
 account is asked for at the next one, which answers `thread_not_found`, and
