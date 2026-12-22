@@ -16,6 +16,7 @@ public sealed class StandaloneSessionTests : IDisposable
     private readonly TempDir _temp = new();
     private readonly Clock _clock = new();
     private readonly List<string> _sent = [];
+    private string? _problem;
     public StandaloneSessionTests() => GraftPaths.ProfilesRootOverride = _temp.Dir("profiles");
     public void Dispose() { GraftPaths.ProfilesRootOverride = null; _temp.Dispose(); }
 
@@ -31,7 +32,7 @@ public sealed class StandaloneSessionTests : IDisposable
         {
             Assert.True(AutoStarter.CooldownUntil(a.Id) > _clock.Now);
             _sent.Add(a.Id);
-            return Task.FromResult<string?>(null);
+            return Task.FromResult(_problem);
         });
 
     [Fact(DisplayName = "an added time opts in only its standalone account and a renewed login keeps the schedule")]
@@ -115,6 +116,47 @@ public sealed class StandaloneSessionTests : IDisposable
         Assert.Empty(_sent);
     }
 
+    [Fact(DisplayName = "a failed start's warning goes once a session is open, even on a full account, and a refused login's stays")]
+    public async Task WarningGoesOnceOpen()
+    {
+        var account = Account("warned") with { KeepWarm = true };
+        PoolAccounts.Save([account]);
+        var closed = new PoolMemberStatus { Id = account.Id, Limits = PoolLimits.FromPercent(0, null, 1, null, _clock.Now) };
+        PoolMemberStatus Open() => closed with
+        {
+            Limits = PoolLimits.FromPercent(0, _clock.Now.AddHours(4), 99, null, _clock.Now) with { RefusedUntil = _clock.Now.AddHours(1) },
+        };
+        _problem = "it did not start";
+        await Tick(closed);
+        await Tick(closed);
+        Assert.Equal(_problem, AutoStarter.Problem(account.Id));
+        await Tick(Open());
+        Assert.Null(AutoStarter.Problem(account.Id));
+
+        _clock.Now = _clock.Now.AddHours(6);
+        _problem = AccountSession.RenewLogin;
+        await Tick(closed);
+        await Tick(Open());
+        Assert.Equal(_problem, AutoStarter.Problem(account.Id));
+        Assert.Equal([account.Id, account.Id], _sent);
+    }
+
+    [Fact(DisplayName = "a start the client gave up on leaves the client's own reason in the diagnostics log")]
+    public async Task ClientFailureIsLogged()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var account = Account("logged") with { KeepWarm = true, Sealed = PoolAccounts.Seal("fixture-login") };
+        PoolAccounts.Save([account]);
+        var path = Path.Combine(_temp.Path, "claude.exe");
+        File.WriteAllText(path, "fixture");
+        Task<(int, string)> Run(ProcessStartInfo command) => Task.FromResult(command.FileName == path
+            ? (1, """{"type":"result","subtype":"success","is_error":true,"result":"API Error: over the limit"}""") : (0, ""));
+        Assert.NotNull(await AccountSession.StartAsync(account, path, Run));
+        var log = File.ReadAllText(Diagnostics.LogFile);
+        Assert.Contains("API Error: over the limit", log);
+        Assert.DoesNotContain("fixture-login", log);
+    }
+
     [Fact(DisplayName = "only the verified client gets the selected login, in a private run with no tools or saved conversation")]
     public async Task ClientGetsOnlyTheSelectedLogin()
     {
@@ -137,6 +179,7 @@ public sealed class StandaloneSessionTests : IDisposable
         Assert.Equal(path, client.FileName);
         Assert.Equal("fixture-login", client.Environment["CLAUDE_CODE_OAUTH_TOKEN"]);
         Assert.DoesNotContain("fixture-login", client.ArgumentList);
+        Assert.Equal("0", client.Environment["MAX_THINKING_TOKENS"]);
         Assert.False(client.Environment.ContainsKey("ANTHROPIC_API_KEY"));
         Assert.False(client.Environment.ContainsKey("HTTPS_PROXY"));
         Assert.Equal(client.WorkingDirectory, client.Environment["CLAUDE_CONFIG_DIR"]);

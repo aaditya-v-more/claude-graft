@@ -94,6 +94,18 @@ against each. The switches and the last attempts are kept by the pool's keys in
 removed takes its switch with it. The suite holds the one caller, the absence
 of `interactive: true` from that file, and `due` and `next` case by case.
 
+On Windows a signed-in account is started through Claude Code itself, one
+short message with its answer held to 32 tokens. Thinking counts against that
+limit, and once Haiku thought first the client answered "exceeded the 32
+output token maximum" for a window it had just opened: 21 of 22 starts in
+December 2026 were called failures, five hours apart as only an opened window
+leaves them. So `AccountSession` turns thinking off for that message, and what
+the client says when it gives up goes to the log as `autostart.client`. The
+warning on the Accounts page also outlived its cause, since only a later start
+that worked took it away. An open window clears it now, before the waits for a
+cooldown or a full account; a refused login's stays, as a window opened under
+another name says nothing about that login.
+
 An account can be given times of day instead, asked for by the owner on 27
 November 2026 so that a window can be made to end when the next is wanted.
 With times, `due` must still hold and one of the times must be `called`: it
