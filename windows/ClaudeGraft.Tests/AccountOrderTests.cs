@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ClaudeGraft.Core;
 using Xunit;
 
@@ -56,6 +57,39 @@ public class AccountOrderTests
         Assert.Equal(["a", "b"], AccountOrder.Moved(["a", "b"], "x", 0));
     }
 
+    [Fact(DisplayName = "a redraw waits for a drag, a drop saves the order of the cards, and the menu still moves one without a pointer")]
+    public void ReordersCards()
+    {
+        var page = AppSource("AccountsPage.xaml.cs");
+        Assert.Contains("OrderList.DragItemsStarting += OrderDragStarting;", page);
+        Assert.Contains("OrderList.DragItemsCompleted += OrderDragCompleted;", page);
+        var draw = page[page.IndexOf("private void Draw()", StringComparison.Ordinal)..
+            page.IndexOf("private DateTimeOffset? Reset", StringComparison.Ordinal)];
+        Assert.Contains("if (_flyoutsOpen > 0 || _drag is not null) { _stale = true; return; }", draw);
+        Assert.Contains("item.ContextFlyout = canReorder ? MoveMenu(key, place) : null;", draw);
+
+        var completion = page[page.IndexOf("private void OrderDragCompleted", StringComparison.Ordinal)..
+            page.IndexOf("private void ScrollAtEdge", StringComparison.Ordinal)];
+        var start = 0;
+        foreach (var step in new[]
+        {
+            "DispatcherQueue.TryEnqueue", "if (!ReferenceEquals(_drag, token)) return;",
+            "OrderList.Items.Cast<ListViewItem>().Select(item => (string)item.Tag).ToList()",
+            "_drag = null;", "if (!keys.SequenceEqual(_order)) Save(keys);",
+        })
+        {
+            var at = completion.IndexOf(step, start, StringComparison.Ordinal);
+            Assert.True(at >= 0, $"missing or out of order: {step}");
+            start = at + step.Length;
+        }
+
+        var menu = page[page.IndexOf("private MenuFlyout MoveMenu", StringComparison.Ordinal)..
+            page.IndexOf("private readonly Dictionary<string, ToggleSwitch>", StringComparison.Ordinal)];
+        Assert.Contains("Item(L10n.Text(\"Use First\")", menu);
+        Assert.Contains("Item(L10n.Text(\"Move Up\")", menu);
+        Assert.Contains("Item(L10n.Text(\"Move Down\")", menu);
+    }
+
     [Fact(DisplayName = "a removed account leaves every Claude's list and the order, and a Claude left with none has no list")]
     public void Removed()
     {
@@ -76,4 +110,7 @@ public class AccountOrderTests
         Assert.Equal("Week 20%", AccountOrder.WeekLine(20, Now.AddMinutes(-1), Now));
         Assert.Equal("Week 20%", AccountOrder.WeekLine(20, null, Now));
     }
+
+    private static string AppSource(string file, [CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "ClaudeGraft", file));
 }

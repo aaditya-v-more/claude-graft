@@ -15,7 +15,8 @@
         </Style>
     </Page.Resources>
 
-    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
+    <ScrollViewer x:Name="Scroller" AllowDrop="True" HorizontalScrollMode="Disabled"
+                  HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
         <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
@@ -40,9 +41,28 @@
                 </ComboBox>
             </Grid>
 
-            <Border x:Name="OrderCard" Style="{StaticResource Card}">
-                <StackPanel x:Name="Rows" />
-            </Border>
+            <ListView x:Name="OrderList" SelectionMode="None" IsItemClickEnabled="False"
+                      TabFocusNavigation="Local" Padding="0" Margin="0,0,0,-8"
+                      ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                      local:Localized.AutomationName="Order of use" AutomationProperties.AutomationId="order.list">
+                <ListView.Resources>
+                    <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                    <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="SubtleFillColorTransparentBrush" />
+                </ListView.Resources>
+                <ListView.ItemContainerTransitions>
+                    <!-- CardGlide moves the cards, and a theme transition would pull against it. -->
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
             <local:SettingsCard x:Name="ReturnCard" Visibility="Collapsed" Glyph="&#xE8AB;"
                                 local:Localized.Header="Return to the preferred account"
                                 local:Localized.Description="When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.">

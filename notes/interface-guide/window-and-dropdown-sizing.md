@@ -69,6 +69,15 @@ row to fit instead, down to 24 pixels, and dropped all three headings at
 once. Opening the Claudes in an ordinary window did both, and the sidebar
 looked broken.
 
+Since December 2026, Windows account cards in Order of use have been draggable.
+Each card keeps its move menu for keyboard and Narrator users. Redraws reuse
+the list items so a usage refresh keeps card focus and moves nothing. The
+page's ScrollViewer handles scrolling at the drag edges because it scrolls both
+the order cards and the account sections below. With only the
+list's reorder transition they did not move smoothly, so `CardGlide` gives
+each an implicit animation on `Offset`: every move layout makes is a glide, and
+the list has no transitions of its own to pull against it.
+
 CI found the next row nobody had counted. Its runner has no Claude.app, and
 the "Claude.app was not found." notice was a section of its own, 46 points
 that put that page 40 over; on this machine, with Claude installed, the page
