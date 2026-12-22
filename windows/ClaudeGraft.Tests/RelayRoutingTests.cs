@@ -830,9 +830,9 @@ public sealed class RelayRoutingTests : IDisposable
             Account("tok-OE" + refusal, 2).Refuse = refusal;
             Draw("OD" + refusal, ["OE" + refusal]);
             ToldNobody(await Asked("OD" + refusal, "o" + refusal), "tok-OE" + refusal);
+            // A login refused is not asked again until it is renewed.
+            if (refusal == 401) ToldNobody(await Asked("OD401", "o402"));
         }
-        Draw("OD401", ["OE401"]);
-        ToldNobody(await Asked("OD401", "o402"));
 
         Account("tok-OG", 2).Refuse = 403;
         Draw("OF", ["OG", "OH"]);

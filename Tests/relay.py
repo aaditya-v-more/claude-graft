@@ -997,8 +997,9 @@ for refusal in (401, 403):
     response, payload, went = asked(own, "o%d" % refusal)
     check(told_nobody(response, payload) and went == [lender],
           "a lent login answered %d is not passed on as the sender's own login refused" % refusal)
-response, payload, went = asked("OD401", "o402")
-check(told_nobody(response, payload) and went == [], "and one refused is not asked again until it is renewed")
+    if refusal == 401:
+        response, payload, went = asked(own, "o402")
+        check(told_nobody(response, payload) and went == [], "and one refused is not asked again until it is renewed")
 
 refuses("OG", 403)
 own_off("OF", ["OG", "OH"], 183)
