@@ -26,6 +26,8 @@ public sealed record PoolMember
     public int? WeeklyTarget { get; init; }
     /// The members whose accounts may answer this one's Claude Code.
     public IReadOnlyList<string>? BorrowsFrom { get; init; }
+    /// Its own account answers none of its requests that another could take.
+    public bool OwnOff { get; init; }
 
     public string AccountKey => KeyFor(Id, Account, Organization);
     public static string KeyFor(string id, string? account, string? organization) =>
@@ -175,7 +177,8 @@ public static class PoolPolicy
     public static TimeSpan CacheLifetime(ReadOnlySpan<byte> body) =>
         body.IndexOf("\"ttl\":\"1h\""u8) >= 0 ? LongCache : ShortCache;
 
-    public sealed record Account(string Id, PoolLimits? Limits, bool Usable, int? WeeklyTarget = null)
+    /// Shut is one that said no to the model being asked for and may yet take another.
+    public sealed record Account(string Id, PoolLimits? Limits, bool Usable, int? WeeklyTarget = null, bool Shut = false)
     {
         public bool AtTarget(DateTimeOffset now) =>
             WeeklyTarget is int target && target is >= MinimumWeeklyTarget and < DefaultWeeklyTarget
@@ -204,21 +207,31 @@ public static class PoolPolicy
         return true;
     }
 
-    public static DateTimeOffset? FullUntil(PoolLimits limits, DateTimeOffset now)
+    public static DateTimeOffset? FullUntil(PoolLimits limits, DateTimeOffset now, string? family = null)
     {
         var closed = new List<DateTimeOffset?>();
         if (limits.RefusedUntil > now) closed.Add(limits.RefusedUntil);
         if (limits.FiveHour >= FiveHourCeiling && (limits.FiveHourReset ?? DateTimeOffset.MaxValue) > now) closed.Add(limits.FiveHourReset);
         if (limits.Week >= WeekCeiling && (limits.WeekReset ?? DateTimeOffset.MaxValue) > now) closed.Add(limits.WeekReset);
+        if (family != null && limits.Models?.GetValueOrDefault(family) is { } window
+            && window.Used >= WeekCeiling && (window.Reset ?? DateTimeOffset.MaxValue) > now) closed.Add(window.Reset);
         return closed.Contains(null) ? null : closed.Max();
     }
+
+    /// Whom to ask when nobody has room and the sender's own account is turned
+    /// off: the one with room again soonest, whose refusal says when that is.
+    /// One that only lacks this model has no time to give, so it comes last.
+    public static string? Soonest(IEnumerable<Account> accounts, DateTimeOffset now, string? family = null) =>
+        accounts.Where(a => a.Usable).OrderBy(a => a.Shut)
+            .ThenBy(a => (a.Limits is { } limits ? FullUntil(limits, now, family) : null) ?? DateTimeOffset.MaxValue)
+            .ThenBy(a => a.Id, StringComparer.Ordinal).FirstOrDefault()?.Id;
 
     /// Best first. The sender is in wherever it ranked, or last when it has no
     /// room either. An account not yet heard from goes after every account with
     /// a known reset. prefer goes in front for as long as each still has room.
     public static List<string> Order(string own, IReadOnlyList<Account> accounts, IReadOnlyList<string>? prefer, DateTimeOffset now, string? family = null)
     {
-        var open = accounts.Where(a => a.Usable && HasRoom(a.Limits, now, family)).ToList();
+        var open = accounts.Where(a => a.Usable && !a.Shut && HasRoom(a.Limits, now, family)).ToList();
         open.Sort((a, b) =>
         {
             var ra = NextWeekReset(a.Limits?.WeekReset, now);

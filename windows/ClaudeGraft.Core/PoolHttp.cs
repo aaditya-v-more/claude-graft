@@ -231,9 +231,9 @@ public static class HttpMessage
 
     /// Shaped like the service's own errors, so Claude Code shows the sentence
     /// rather than a parse failure.
-    public static byte[] Failure(int status, string reason, string message)
+    public static byte[] Failure(int status, string reason, string message, string type = "api_error")
     {
-        var body = JsonSerializer.SerializeToUtf8Bytes(new { type = "error", error = new { type = "api_error", message } });
+        var body = JsonSerializer.SerializeToUtf8Bytes(new { type = "error", error = new { type, message } });
         var head = $"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
         return [.. Encoding.ASCII.GetBytes(head), .. body];
     }

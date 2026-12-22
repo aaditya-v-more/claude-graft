@@ -149,6 +149,73 @@ public class PoolPolicyTests
         Assert.Equal("other", state.Plan("own", "chat", false, at: Now + Hour)[0].Member);
     }
 
+    [Fact(DisplayName = "with every account full the one with room again soonest is asked, and one lacking only this model last")]
+    public void SoonestWithRoomAgain()
+    {
+        var week = new PoolPolicy.Account("week", L(week: 1, weekReset: Day), true);
+        var hours = new PoolPolicy.Account("hours", L(five: 1, fiveReset: Hour), true);
+        var lacks = new PoolPolicy.Account("lacks", L(), true, Shut: true);
+        var spent = L() with { Models = new Dictionary<string, PoolLimits.Window> { ["fable"] = new(1, Now + 2 * Hour) } };
+        string? Soonest(params PoolPolicy.Account[] accounts) => PoolPolicy.Soonest(accounts, Now, "fable");
+        Assert.Equal(Now + 2 * Hour, PoolPolicy.FullUntil(spent, Now, "fable"));
+        Assert.Null(PoolPolicy.FullUntil(spent, Now, "opus"));
+        Assert.Equal("hours", Soonest(week, new("model", spent, true), hours));
+        Assert.Equal("model", Soonest(week, new("model", spent, true)));
+        Assert.Equal("week", Soonest(week, hours with { Usable = false }));
+        Assert.Equal("week", Soonest(lacks, week));
+        Assert.Equal("lacks", Soonest(lacks));
+        Assert.Null(Soonest(week with { Usable = false }));
+    }
+
+    [Fact(DisplayName = "an account turned off is left out of every plan, whatever the order, a choice or the last answer say")]
+    public void OwnAccountOff()
+    {
+        var state = new PoolState();
+        PoolMember Lender(string id, PoolLimits? limits = null, string? account = null, bool lends = true) =>
+            new() { Id = id, Account = account, Token = lends ? id : null, Limits = limits };
+        List<string> Plan(int minute, PoolMember[] lenders, bool off = true, string session = "new", bool pinned = false)
+        {
+            var at = Now.AddMinutes(minute);
+            state.Configure(new PoolConfiguration
+            {
+                Enabled = true, Order = ["own"], Assignments = new Dictionary<string, string> { ["moved"] = "own" },
+                Members = [new() { Id = "own", Account = "mine", Limits = L(), BorrowsFrom = lenders.Select(l => l.Id).ToList(), OwnOff = off },
+                    .. lenders.Select(l => l with { Limits = l.Limits is { } limits ? limits with { Observed = at } : null })],
+            }, at);
+            return state.Plan("own", session, pinned, bound: session == "held", at: at)
+                .Select(a => a.Member + (a.Token is null ? " as sent" : "")).ToList();
+        }
+        PoolMember work = Lender("work"), other = Lender("other");
+        Assert.Equal(["own as sent", "other", "work", "own as sent"], Plan(0, [work, other], off: false));
+        state.Served("own", "own", "held", 200, [], null, PoolPolicy.ShortCache, at: Now);
+        foreach (var session in new[] { "new", "moved", "held" })
+            Assert.Equal(["other", "work"], Plan(0, [work, other], session: session));
+        Assert.Equal(["own as sent"], Plan(0, [work, other], pinned: true));
+        Assert.Equal(["other"], Plan(1, [Lender("work", L(week: 1, weekReset: Day)), other]));
+        Assert.Equal(["other"], Plan(2, [Lender("work", L(week: 1, weekReset: Day)), Lender("other", L(five: 1, fiveReset: Hour))]));
+        Assert.Empty(Plan(3, [Lender("work", lends: false)]));
+        Assert.Empty(Plan(4, [Lender("twin", account: "mine")]));
+        Assert.Equal(["own as sent"], Plan(5, []));
+    }
+
+    [Fact(DisplayName = "the next conversation cannot be given to an account turned off, nor wait for one turned off since")]
+    public void NextSkipsTheOneTurnedOff()
+    {
+        var state = new PoolState();
+        void Configure(bool off) => state.Configure(new() { Enabled = true, Members = [
+            new() { Id = "own", BorrowsFrom = ["other"], OwnOff = off }, new() { Id = "other", Token = "test" }] }, Now);
+        List<string> Next() => state.Status("test", 1, Now, Now).Next.Select(n => n.Account).ToList();
+        Configure(off: false);
+        state.ChooseNext("own", "own", Now);
+        Assert.Equal(["own"], Next());
+        Configure(off: true);
+        Assert.Empty(Next());
+        state.ChooseNext("own", "own", Now);
+        Assert.Empty(Next());
+        state.ChooseNext("own", "other", Now);
+        Assert.Equal(["other"], Next());
+    }
+
     [Fact(DisplayName = "an optional return waits for a reset, behind a manual choice and without moving unknown or pinned requests")]
     public void ReturnsToManualOrder()
     {

@@ -953,14 +953,14 @@ check(answers_on(0), "the weekly reserve is available if the lender's five-hour 
 # The sender's own account turned off: only what it draws on answers, and with
 # nobody left Claude Code is told so rather than asked to sign in again.
 def own_off(own, lenders, observed, off=True, **more):
-    for id in [own] + lenders:
-        accounts.setdefault("tok-" + id, {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False})
+    for n, id in enumerate([own] + lenders):
+        accounts.setdefault("tok-" + id, {"5h": 0.1, "7d": 0.1, "7d-reset": now + (n + 1) * 86400, "reject": False})
+    def limits(id): return pushed(accounts["tok-" + id]["7d-reset"], observed)
     control({"configure": dict({"enabled": True, "members": [
-        dict(member(own, "tok-" + own, borrows=lenders), limits=pushed(now + 3600, observed), ownOff=off)]
-        + [dict(member(id, "tok-" + id), limits=pushed(now + (n + 2) * 86400, observed))
-           for n, id in enumerate(lenders)]}, **more)})
+        dict(member(own, "tok-" + own, borrows=lenders), limits=limits(own), ownOff=off)]
+        + [dict(member(id, "tok-" + id), limits=limits(id)) for id in lenders]}, **more)})
 def refuses(id, status):
-    accounts["tok-" + id] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False, "refuse": status}
+    accounts["tok-" + id] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 3600, "reject": False, "refuse": status}
 def asked(own, session, body=None):
     response, payload, went = ask(conn, "tok-" + own, session=session, body=body or first_turn(b"claude-opus-5-5"))
     return response, payload, [w["token"][4:] for w in went]

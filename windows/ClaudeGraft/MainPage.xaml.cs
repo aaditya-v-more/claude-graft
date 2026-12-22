@@ -423,11 +423,9 @@ public sealed partial class MainPage : Page
         foreach (var row in Rows.ToList())
         {
             var lenders = sharing.Lenders.GetValueOrDefault(row.SharingKey) ?? [];
-            row.SetSharing(SharingText.Label(lenders, NameOf),
-                SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem));
             var own = Reading(row.SharingKey);
             row.SetLastUsed(own.Activity.LastUsedText(now));
-            row.SetLenders(lenders.Select((key, index) =>
+            var lines = lenders.Select((key, index) =>
             {
                 var details = Reading(key);
                 var same = own.Identity?.Matches(details.Identity) == true;
@@ -440,7 +438,13 @@ public sealed partial class MainPage : Page
                     Icon = PresetIcon(PresetOf(key, accounts)),
                     Activity = details.Activity,
                 };
-            }).ToList());
+            }).ToList();
+            var usesOwn = sharing.UsesOwn(row.SharingKey);
+            row.SetSharing(SharingText.Label(lenders, NameOf),
+                SharingText.Note(lenders, result?.Environment.GetValueOrDefault(row.SharingKey), result?.Problem,
+                    nobody: !usesOwn && lines.Count > 0 && lines.All(l => l.Attention)));
+            row.SetLenders(lines);
+            row.SetUsesOwn(usesOwn);
         }
     }
 
@@ -575,6 +579,28 @@ public sealed partial class MainPage : Page
         App.Instance.SyncSharingSoon();
     }
 
+    private void UsesOwn_Toggled(object sender, RoutedEventArgs e)
+    {
+        FollowSwitch(sender);
+        if (sender is not ToggleSwitch { DataContext: ShortcutRow row } box) return;
+        if (KeepWarmSwitch.ToSave(box.IsOn, row.UsesOwn) is not bool on) return;
+        if (!SetUsesOwn(row.SharingKey, on)) box.IsOn = !on;
+    }
+
+    /// False when the choice could not be saved, for the switch to go back.
+    internal bool SetUsesOwn(string borrower, bool on)
+    {
+        try { UsageSharing.Read().WithOwn(borrower, on).Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _ = Warn(L10n.Text("Shared usage was left as it was"), ex.Message);
+            return false;
+        }
+        ShowSharing();
+        App.Instance.SyncSharingSoon();
+        return true;
+    }
+
     /// An account with no Claude here, signed in through the browser so this
     /// Claude can draw on it. Explained first, as adding a Claude is.
     internal async Task SignInToLend(string borrower, string? own, string? organization = null)
@@ -677,9 +703,7 @@ public sealed partial class MainPage : Page
     /// click, so a focus check threw that click away. See KeepWarmSwitch.
     private void KeepWarm_Toggled(object sender, RoutedEventArgs e)
     {
-        // The word beside it follows the switch itself, which runs ahead of the saved row.
-        if (sender is ToggleSwitch { Parent: FrameworkElement { Parent: StackPanel { Children: [TextBlock words, ..] } } } moved)
-            words.Text = SettingsCard.OnOff(moved.IsOn);
+        FollowSwitch(sender);
         if (sender is not ToggleSwitch { DataContext: ShortcutRow row } box) return;
         if (KeepWarmSwitch.ToSave(box.IsOn, row.KeepWarm) is not bool on) return;
         if (row.Shortcut is Shortcut shortcut)
@@ -697,6 +721,13 @@ public sealed partial class MainPage : Page
             App.Settings.KeepMainWarm = on;
             App.Settings.Save();
         }
+    }
+
+    // The word beside a switch follows the switch itself, which runs ahead of the saved row.
+    private static void FollowSwitch(object sender)
+    {
+        if (sender is ToggleSwitch { Parent: FrameworkElement { Parent: StackPanel { Children: [TextBlock words, ..] } } } moved)
+            words.Text = SettingsCard.OnOff(moved.IsOn);
     }
 
     // A tick's drawing follows its icon's progress through an expression that sleep
@@ -1112,6 +1143,11 @@ public sealed partial class MainPage : Page
         Installer.Uninstall(shortcut);
         if (previousLink is not null && (previousLink.Name != shortcut.Name || previousLink.Folder != shortcut.Folder))
             Installer.Uninstall(previousLink);
+        // Left in the lists that name it, it would lend nothing and stand
+        // there as an account that never answers.
+        try { UsageSharing.Read().Without(shortcut.Id.ToString()).Save(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        App.Instance.SyncSharingSoon();
         Reload();
 
         if (problem is not null) await Warn(L10n.Text("The profile folder was kept"), problem);

@@ -39,11 +39,17 @@ public static class SharingText
         return (reported is { Served: > 0 } ? L10n.Format("ready · answered {0}", reported.Served) : L10n.Text("ready"), false);
     }
 
+    /// For a Claude whose own account is turned off while none of the others
+    /// can stand in, so that every request there fails.
+    public static string Nobody => L10n.Text("No account here can answer, and the signed-in one is turned off");
+
     /// The most pressing thing to say under the card, if anything: something
     /// wrong first, then what this Claude is waiting on.
-    public static (string Text, bool Attention)? Note(IReadOnlyList<string> lenders, ClaudeCodeEnvironment.State? environment, string? problem)
+    public static (string Text, bool Attention)? Note(IReadOnlyList<string> lenders, ClaudeCodeEnvironment.State? environment, string? problem,
+        bool nobody = false)
     {
         if (lenders.Count > 0 && problem is not null) return (problem, true);
+        if (nobody) return (Nobody, true);
         return environment switch
         {
             ClaudeCodeEnvironment.State.Conflict c => (L10n.Format("Not shared: this Claude already sets {0}", c.Name), true),
