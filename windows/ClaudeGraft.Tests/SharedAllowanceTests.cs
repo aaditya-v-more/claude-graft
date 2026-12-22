@@ -58,6 +58,34 @@ public sealed class SharedAllowanceTests : IDisposable
         Assert.ThrowsAny<System.Text.Json.JsonException>(() => UsageSharing.Read());
     }
 
+    [Fact(DisplayName = "a conversation is compacted by Haiku until Sonnet is chosen or compacting is turned off")]
+    public void CompactingSetting()
+    {
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        File.WriteAllText(UsageSharing.File, """{"lenders":{"main":["work"]}}""");
+        Assert.Equal("claude-haiku-5-5", PoolCompaction.Model(UsageSharing.Read().CompactWith));
+        (UsageSharing.Read() with { CompactWith = PoolCompaction.Sonnet }).Save();
+        Assert.Equal("claude-sonnet-5-6", PoolCompaction.Model(UsageSharing.Read().CompactWith));
+        (UsageSharing.Read() with { CompactWith = PoolCompaction.Off }).Save();
+        Assert.Null(PoolCompaction.Model(UsageSharing.Read().CompactWith));
+        Assert.Equal("claude-haiku-5-5", PoolCompaction.Model("a later one"));
+    }
+
+    [Fact(DisplayName = "a conversation's length is its text, and a summary asked of another model keeps every character of it")]
+    public void CompactingRequest()
+    {
+        static byte[] B(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+        var picture = $$$"""{"messages":[{"content":[{"source":{"data":"{{{new string('A', 4000)}}}"}},{"type":"text","text":"{{{new string('é', 400)}}}"},{"signature":"{{{new string('B', 4000)}}}"}]}],"system":"{{{new string('C', 4000)}}}"}""";
+        Assert.InRange(PoolCompaction.Length(B(picture)), 100, 120);
+        Assert.Equal(0, PoolCompaction.Length(B("[1]")));
+        Assert.Null(PoolCompaction.SummaryRequest(B("no"), "m"));
+        var asked = System.Text.Json.JsonDocument.Parse(PoolCompaction.SummaryRequest(B("""{"model":"a","max_tokens":5,"messages":[{"content":"a/b \u00e9 😀"}]}"""), "m")!).RootElement;
+        Assert.Equal("m", asked.GetProperty("model").GetString());
+        Assert.Equal(5, asked.GetProperty("max_tokens").GetInt32());
+        Assert.Equal("a/b é 😀", asked.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.False(asked.TryGetProperty("output_config", out _));
+    }
+
     [Fact(DisplayName = "a deleted Claude leaves every list that named it, as a borrower and as a lender")]
     public void DeletedClaude()
     {

@@ -52,6 +52,17 @@
                                   AutomationProperties.AutomationId="order.return" />
                 </Grid>
             </local:SettingsCard>
+            <local:SettingsCard x:Name="CompactCard" Visibility="Collapsed" Glyph="&#xE73F;"
+                                local:Localized.Header="Compact before changing accounts"
+                                local:Localized.Description="This model summarizes a long conversation before another account answers it, so less of that account is used.">
+                <ComboBox x:Name="CompactBox" MinWidth="120" SelectionChanged="CompactBox_SelectionChanged"
+                          local:Localized.AutomationName="Compact before changing accounts"
+                          AutomationProperties.AutomationId="order.compact">
+                    <ComboBoxItem Content="Haiku" />
+                    <ComboBoxItem Content="Sonnet" />
+                    <ComboBoxItem local:Localized.Content="Off" />
+                </ComboBox>
+            </local:SettingsCard>
 
             <TextBlock x:Name="NoAccounts" local:Localized.Text="No accounts are signed in. Add one from a Claude's Shared usage."
                        TextWrapping="Wrap" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"

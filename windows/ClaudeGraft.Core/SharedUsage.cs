@@ -10,6 +10,9 @@ public sealed record UsageSharing
 {
     public List<string> Order { get; init; } = [];
     public bool ReturnToPreferred { get; init; }
+    /// Which model compacts a long conversation before it changes accounts, as
+    /// PoolCompaction names them; null is the first.
+    public string? CompactWith { get; init; }
     public Dictionary<string, List<string>> Lenders { get; init; } = new();
     public Dictionary<string, int> WeeklyTargets { get; init; } = new();
     /// Conversations moved to an account by hand, by session.
@@ -344,6 +347,7 @@ public sealed class SharedUsage
             Enabled = true, Members = members, Order = sharing.Order,
             Holders = ConversationHolders.Load(),
             ReturnToPreferred = sharing.ReturnToPreferred,
+            CompactModel = PoolCompaction.Model(sharing.CompactWith),
             Assignments = sharing.Assignments.ToDictionary(a => a.Key, a => a.Value.To),
         };
         var journal = PoolEnvironment.ReadJournal();

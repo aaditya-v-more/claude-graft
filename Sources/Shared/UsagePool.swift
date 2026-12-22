@@ -576,6 +576,9 @@ struct PoolConfiguration: Codable, Equatable {
     /// first to begin there takes the one not yet over, and no other does. One
     /// that is over is still sent until Graft has seen that it was not taken.
     var next: [PoolNext]?
+    /// The model that writes a long conversation's summary before another
+    /// account answers it. Nil moves it whole.
+    var compactModel: String?
 }
 
 /// A choice of account for one conversation that has not begun yet.

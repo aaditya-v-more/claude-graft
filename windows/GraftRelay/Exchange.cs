@@ -97,6 +97,9 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
         var attempts = state.Plan(own, session, routing.MustStayWithSender, continuing || routing.CarriesBoundReasoning,
             begins: routing.StartsConversation, parents: parents, family: family);
         var cache = PoolPolicy.CacheLifetime(body);
+        var purpose = piSession is null ? PoolCompaction.PurposeOf(head.Value("x-claude-code-request-class")) : PoolCompaction.Purpose.Other;
+        var writer = purpose == PoolCompaction.Purpose.Summary && session != null ? state.SummaryModel(session) : null;
+        var summary = writer is null ? null : PoolCompaction.SummaryRequest(body, writer);
 
         var passed = new List<PoolPass>();
         var detour = false;
@@ -106,7 +109,20 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
             var attempt = attempts[index];
             var last = index == attempts.Count - 1;
             var borrowed = attempt.Token is not null;
-            var request = HttpMessage.Request(head, body, attempt.Token is string t ? "Bearer " + t : null, plainAnswer: !last);
+            // A continued thread carries its newest turn alone. The account it
+            // moves to asks for the rest, and that request is the one to judge.
+            if (purpose == PoolCompaction.Purpose.Turn && !routing.StartsConversation && !continuing && !routing.MustStayWithSender && !detour
+                && session != null && attempt.Member is string next && passed.All(p => p.Reason is PoolPassReason.Full or PoolPassReason.Login)
+                && state.Moves(session, own, next, family, parents)
+                && PoolCompaction.Length(body) is >= PoolCompaction.Worthwhile and var length && PoolCompaction.IsOn())
+            {
+                state.AskedToCompact(session);
+                Diagnostics.Note("relay.asked-to-compact", new Dictionary<string, object?>
+                    { ["session"] = session[..Math.Min(8, session.Length)], ["to"] = next, ["tokens"] = length });
+                await Fail(400, "Bad Request", PoolCompaction.Refusal, "invalid_request_error");
+                return false;
+            }
+            var request = HttpMessage.Request(head, summary ?? body, attempt.Token is string t ? "Bearer " + t : null, plainAnswer: !last);
             (HttpHead Head, byte[] Raw) answer;
             try { answer = await Send(request); }
             catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or OperationCanceledException or System.Security.Authentication.AuthenticationException)
@@ -127,6 +143,20 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
             if (attempt.Member is string member)
             {
                 var outcome = PoolPolicy.OutcomeOf(status, answer.Head.Fields, borrowed, DateTimeOffset.UtcNow);
+                if (summary is not null)
+                {
+                    Diagnostics.Note("relay.summary", new Dictionary<string, object?> { ["member"] = member, ["model"] = writer, ["status"] = status });
+                    var isOut = borrowed && status == 401
+                        || outcome is PoolPolicy.Outcome.Exhausted && answer.Head.Value("anthropic-ratelimit-unified-status") == "rejected";
+                    // Whatever the cheaper model was refused for, the
+                    // conversation's own may still write it here.
+                    if (status >= 400 && !isOut)
+                    {
+                        summary = null;
+                        Drop();
+                        continue;
+                    }
+                }
                 var credits = false;
                 if (status == 429 && !last)
                 {
@@ -189,9 +219,9 @@ public sealed class Exchange(Wire client, PoolState state, Upstream upstream, st
                     Diagnostics.Note("relay.passed-over", noted);
                     continue;
                 }
-                state.Served(member, own, session, status, passed, model, cache,
+                state.Served(member, own, session, status, passed, summary is null ? model : writer, cache,
                     threaded: routing.CarriesThread, starts: routing.StartsConversation,
-                    prompted: routing.StartsTurn, moves: !detour, allowance: attempt.Allowance);
+                    prompted: routing.StartsTurn, moves: !detour, allowance: attempt.Allowance, turn: purpose == PoolCompaction.Purpose.Turn);
             }
             return await Deliver(answer, head.Method, head.KeepsAlive);
         }

@@ -7906,6 +7906,35 @@ do {
           "saved readings without reset dates age out by window without losing the last answer")
 }
 
+section("Compacting before another account answers")
+
+do {
+    let old = Data(#"{"lenders":{"main":["work"]},"assignments":{}}"#.utf8)
+    var sharing = try! JSONDecoder().decode(UsageSharing.self, from: old)
+    check(sharing.compactor == .haiku && sharing.compactor.model == "claude-haiku-5-5",
+          "a conversation is compacted by Haiku until somebody chooses otherwise")
+    sharing.compactor = .sonnet
+    sharing = try! JSONDecoder().decode(UsageSharing.self, from: try! JSONEncoder().encode(sharing))
+    check(sharing.compactor.model == "claude-sonnet-5-6", "Sonnet, once chosen, stays chosen")
+    sharing.compactor = .off
+    check(sharing.compactWith == "off" && sharing.compactor.model == nil, "and turned off, no model is named to the relay")
+    sharing.compactWith = "a later one"
+    check(sharing.compactor == .haiku, "a choice this version does not know reads as the first")
+    sharing.compactor = .haiku
+    check(sharing.compactWith == nil, "and the first is kept as no choice at all")
+
+    let picture = #"{"messages":[{"role":"user","content":[{"type":"image","source":{"data":"\#(String(repeating: "A", count: 4000))"}},{"type":"text","text":"\#(String(repeating: "é", count: 400))"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"\#(String(repeating: "B", count: 4000))"}]}],"system":"\#(String(repeating: "C", count: 4000))"}"#
+    let length = PoolCompaction.length(of: Data(picture.utf8))
+    check((100..<120).contains(length), "a conversation's length is its text, not its pictures, its signatures or the system prompt (\(length))")
+    check(PoolCompaction.length(of: Data("[1]".utf8)) == 0 && PoolCompaction.summaryRequest(Data("no".utf8), by: "m") == nil,
+          "a body that is no request has no length and no summary")
+    let asked = PoolCompaction.summaryRequest(Data(#"{"model":"a","max_tokens":5,"messages":[{"content":"a/b \u00e9 😀"}]}"#.utf8), by: "m")
+    let read = asked.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    check(read?["model"] as? String == "m" && read?["max_tokens"] as? Int == 5 && read?["output_config"] == nil
+            && ((read?["messages"] as? [[String: Any]])?.first?["content"] as? String) == "a/b é 😀",
+          "a summary asked of another model keeps every character, and gains nothing it did not have")
+}
+
 section("A Claude whose own account is turned off")
 
 do {
@@ -10465,7 +10494,7 @@ do {
             && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
           "a choice ends at sleep, and the relay hears so on waking if not before")
     check(pool.contains("holders: holders, first: first,")
-            && pool.contains("returnToPreferred: returnToPreferred, next: waiting)")
+            && pool.contains("returnToPreferred: returnToPreferred, next: waiting,")
             && pool.contains("var configured = status != nil && !keyShut")
             && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
             && pool.contains("if self.settleNext() { self.sync() }"),

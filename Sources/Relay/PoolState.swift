@@ -38,7 +38,12 @@ actor PoolState {
         var threaded = false
         var startedAt: Date?
         var promptedAt: Date?
+        /// Who last answered a turn of the conversation itself. A subagent
+        /// answered by another account takes none of it along.
+        var turnsBy: String?
     }
+
+    private enum Compacting { case asked, writing }
 
     /// Long enough for the menu to go on naming a conversation somebody stepped
     /// away from for the afternoon, short enough that the list stays the day's.
@@ -64,6 +69,12 @@ actor PoolState {
     private var taken: [String: String] = [:]
     private var recent: [PoolRouting] = []
     private var active = 0
+    /// Conversations asked to compact for a move that has not been answered
+    /// yet. Each is asked once, so that one that cannot still moves, whole.
+    private var compacting: [String: Compacting] = [:]
+    /// Claudes whose Claude Code showed the refusal instead of compacting,
+    /// and until when they are left alone.
+    private var unwilling: [String: Date] = [:]
 
     private func accountKey(_ id: String) -> String {
         configuration?.members.first { $0.id == id }?.account ?? id
@@ -260,6 +271,34 @@ actor PoolState {
 
     func learn(launchers ids: [String], of session: String) { launchers[session] = ids }
 
+    /// Whether `member` answering `session` takes it to an account that holds
+    /// none of it and has room, with nobody asked yet to compact it for that.
+    func moves(_ session: String, from own: String, to member: String, family: String?, now: Date = Date()) -> Bool {
+        guard let configuration, configuration.enabled, configuration.compactModel != nil else { return false }
+        // Asked, and here is its next turn with no summary wanted in between.
+        if compacting[session] == .asked, unwilling[own] == nil {
+            unwilling[own] = now.addingTimeInterval(Self.conversationMemory)
+            Diagnostics.note("relay compaction ignored", ["session": String(session.prefix(8)), "from": own])
+        }
+        guard (unwilling[own] ?? .distantPast) <= now, compacting[session] == nil,
+              let holder = conversations[session]?.turnsBy ?? configuration.holders?[session]
+                ?? (launchers[session] == nil ? own : nil) else { return false }
+        unwilling[own] = nil
+        let key = accountKey(member)
+        let refuses = family.flatMap { shut[key]?[$0] }.map { $0 > now } ?? false
+        return accountKey(holder) != key && !refuses && PoolPolicy.hasRoom(limits[key], family: family, now: now)
+    }
+
+    func askedToCompact(_ session: String) { compacting[session] = .asked }
+
+    /// The model to write the summary a conversation was asked for. Only the
+    /// first time: one asked for again goes out as Claude Code wrote it.
+    func summaryModel(for session: String) -> String? {
+        guard compacting[session] == .asked else { return nil }
+        compacting[session] = .writing
+        return configuration?.compactModel
+    }
+
     func observe(_ member: String, _ headers: [(String, String)], now: Date = Date()) {
         let key = accountKey(member)
         guard var parsed = PoolLimits.parse(headers, now: now, keeping: limits[key]) else { return }
@@ -299,7 +338,7 @@ actor PoolState {
     func served(by member: String, from own: String, session: String?, status: Int,
                 passedOver: [PoolPass], model: String?, threaded: Bool = false,
                 starts: Bool = false, prompted: Bool = false, moves: Bool = true,
-                now: Date = Date()) {
+                turn: Bool = false, now: Date = Date()) {
         runtime[member, default: Runtime()].served += 1
         runtime[member, default: Runtime()].lastServed = now
         if (200..<300).contains(status), let family = PoolRequest.family(of: model) {
@@ -311,6 +350,10 @@ actor PoolState {
             held.from = own
             held.requests += 1
             if prompted { held.promptedAt = now }
+            if turn, moves, (200..<300).contains(status) {
+                held.turnsBy = member
+                compacting[session] = nil
+            }
             if threaded || !held.threaded {
                 held.lastAt = now
                 held.model = model ?? held.model
@@ -329,6 +372,7 @@ actor PoolState {
                     now.timeIntervalSince($0.value.lastAt) < Self.conversationMemory
                 }
                 launchers = launchers.filter { conversations[$0.key] != nil }
+                compacting = compacting.filter { conversations[$0.key] != nil }
             }
         }
         recent.append(PoolRouting(at: now, from: own, servedBy: member, status: status,

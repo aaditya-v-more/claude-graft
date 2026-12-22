@@ -39,7 +39,8 @@ stayed only while its prompt cache lived there, five minutes or an hour, and
 then went wherever the ranking said, so a conversation begun on one account's
 allowance drifted to another between turns and a person who had moved it saw it
 leave. Its cache and its reasoning are now lost once, when the account runs
-out, and not on every move. A new choice for a particular conversation stays until cleared or the
+out, and not on every move, and a long one [is compacted
+first](compact-before-moving.md), so there is less to write again. A new choice for a particular conversation stays until cleared or the
 account is removed. The conversation list still covers the last day. Choices
 from older versions and one-shot starts keep their previous expiry rules.
 An answer found elsewhere while the holder was only out of reach — a

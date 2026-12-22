@@ -22,7 +22,7 @@ struct SharedUsageSection: View {
         own account, and the Chat tab is never shared.
 
         A request answered by another account carries the conversation to that \
-        account.
+        account. A long one is compacted first, by the model chosen under Accounts.
         """)
 
     static let caution = L10n.text("""
@@ -34,7 +34,8 @@ struct SharedUsageSection: View {
         Claude Code run in a terminal, in an editor, or by an app such as T3 Code \
         can be answered by the accounts added here. A new conversation goes to the \
         first that has room, in the order set under Accounts, and by default \
-        stays on that account until it has no room left or you move it.
+        stays on that account until it has no room left or you move it. A long \
+        one is compacted first, by the model chosen under Accounts.
 
         Graft adds two lines to the env block of ~/.claude/settings.json and takes \
         them out again when this list is empty or Graft quits. Sessions started \
