@@ -11,7 +11,9 @@ changed, so its version stamp had to change. No release, tag, feed, download
 or cask change. The public versions remain Mac 2.3.3 and Windows 2.2.0.
 
 Mac source `bbf4a47` passed 2,293 core, 202 relay and 22 Pi checks, and 5,117
-layout checks in each of English and Russian. The 40 signed-out opening checks
+layout checks in each of English and Russian, on macOS 27. The Russian Add
+button was shortened after that, because on the macOS 26 that CI runs its row
+wrapped and the page no longer fitted. The 40 signed-out opening checks
 and the build for both architectures last ran on 21 December, before own
 accounts could be turned off; run them again before a release.
 
