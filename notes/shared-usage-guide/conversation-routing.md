@@ -135,7 +135,9 @@ something in it belongs to the sender or the plan lacks it. A sender known to
 be full, there only as the last resort or already passed over on this request,
 is sure of nothing, so then the next lender is asked before it — except a 404 that
 says `thread_not_found` to a continued thread, above, which is read and
-delivered; anything else is delivered. Measured: with Claude 2's login swapped for a bogus one, the first
+delivered; anything else is delivered. A sender [turned
+off](own-account-off.md) is no home, and the last lender's word stands.
+Measured: with Claude 2's login swapped for a bogus one, the first
 request was refused, retried on Claude's own account, and Claude Code saw only
 the answer.
 

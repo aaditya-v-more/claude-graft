@@ -14,6 +14,9 @@ public sealed record UsageSharing
     public Dictionary<string, int> WeeklyTargets { get; init; } = new();
     /// Conversations moved to an account by hand, by session.
     public Dictionary<string, Assignment> Assignments { get; init; } = new();
+    /// The borrowers whose own account is turned off, so that only the
+    /// accounts they draw on answer them.
+    public List<string> OwnOff { get; init; } = [];
 
     public sealed record Assignment(string To, DateTimeOffset At, bool Pinned = false);
 
@@ -39,7 +42,7 @@ public sealed record UsageSharing
             var data = JsonSerializer.Deserialize<UsageSharing>(System.IO.File.ReadAllText(File), Json);
             if (data?.Order is null || data.Order.Any(key => key is null) || data.Lenders is null ||
                 data.Lenders.Values.Any(l => l is null || l.Any(key => key is null)) ||
-                data.WeeklyTargets is null || data.Assignments is null || data.Assignments.Values.Any(a => a?.To is null))
+                data.WeeklyTargets is null || data.Assignments is null || data.Assignments.Values.Any(a => a?.To is null) || data.OwnOff is null)
                 throw new JsonException();
             return data;
         }
@@ -61,10 +64,42 @@ public sealed record UsageSharing
         return this with { WeeklyTargets = targets };
     }
 
+    /// With a Claude or an account that is gone taken out of everything naming it.
+    public UsageSharing Without(string key) => this with
+    {
+        Order = Order.Where(id => id != key).ToList(),
+        Lenders = Lenders.Where(p => p.Key != key && p.Value.Any(id => id != key))
+            .ToDictionary(p => p.Key, p => p.Value.Where(id => id != key).ToList()),
+        Assignments = Assignments.Where(p => p.Value.To != key).ToDictionary(),
+    };
+
+    public bool UsesOwn(string claude) => !OwnOff.Contains(claude);
+
+    public UsageSharing WithOwn(string claude, bool on)
+    {
+        var others = OwnOff.Where(key => key != claude);
+        return this with { OwnOff = (on ? others : others.Append(claude)).ToList() };
+    }
+
+    /// The accounts that may answer a Claude's conversations, its own first
+    /// unless that is turned off.
+    public List<string> Choices(string claude)
+    {
+        var lenders = Lenders.GetValueOrDefault(claude) ?? [];
+        return (UsesOwn(claude) ? lenders.Prepend(claude) : lenders.Where(key => key != claude)).Distinct().ToList();
+    }
+
+    /// Where somebody put a conversation. One put on its Claude's own account
+    /// waits for that to be turned on again.
+    public Assignment? Chosen(string session, string claude) =>
+        Assignments.GetValueOrDefault(session) is { } chosen && (chosen.To != claude || UsesOwn(claude)) ? chosen : null;
+
     public void Save()
     {
         Directory.CreateDirectory(GraftPaths.OwnData);
-        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(this, Json));
+        // One left with nobody to draw on has only its own account to answer it.
+        var kept = this with { OwnOff = OwnOff.Where(key => Lenders.GetValueOrDefault(key) is { Count: > 0 }).ToList() };
+        AtomicWrite.Bytes(File, JsonSerializer.SerializeToUtf8Bytes(kept, Json));
     }
 }
 
@@ -227,6 +262,8 @@ public sealed class SharedUsage
         var sharing = UsageSharing.Load();
         var byKey = claudes.ToDictionary(c => c.Key, c => c);
         var accounts = PoolAccounts.Load().ToDictionary(a => a.Id);
+        // A deleted Claude stays in the lists that named it and lends nothing.
+        List<string> LendersOf(string key) => sharing.Lenders.GetValueOrDefault(key)?.Where(id => byKey.ContainsKey(id) || accounts.ContainsKey(id)).ToList() ?? [];
         var involved = new List<string>();
         foreach (var (claude, list) in sharing.Lenders.Where(l => l.Value.Count > 0))
             foreach (var key in list.Prepend(claude))
@@ -264,7 +301,7 @@ public sealed class SharedUsage
                 Id = key, Name = claude.Name, Account = Graft.Account(claude.Profile),
                 Organization = Graft.UsageOf(claude.Profile)?.Organization,
                 Identify = login.Identify, Token = login.Token, Limits = limitsFor(claude.Profile),
-                BorrowsFrom = sharing.Lenders.GetValueOrDefault(key),
+                BorrowsFrom = LendersOf(key), OwnOff = !sharing.UsesOwn(key),
             });
         }
         var borrowers = new Dictionary<string, Borrower>();
@@ -281,7 +318,7 @@ public sealed class SharedUsage
 
         bool AddBorrower(string key, bool asked, Func<BorrowerLogin.Reading> read, Func<BorrowerLogin.Reading, BorrowerAccount?> identity, string name)
         {
-            var lenders = sharing.Lenders.GetValueOrDefault(key)?.Where(id => byKey.ContainsKey(id) || accounts.ContainsKey(id)).ToList() ?? [];
+            var lenders = LendersOf(key);
             var wanted = lenders.Count > 0;
             if (!wanted && !asked) return false;
             var reading = read();
@@ -295,7 +332,7 @@ public sealed class SharedUsage
             members.Add(new PoolMember
             {
                 Id = key, Name = name, Identify = login.Identify, Account = account?.Id,
-                Organization = account?.Organization, BorrowsFrom = lenders,
+                Organization = account?.Organization, BorrowsFrom = lenders, OwnOff = !sharing.UsesOwn(key),
             });
             return true;
         }

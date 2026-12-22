@@ -784,12 +784,12 @@ public partial class App : Application
         var front = FrontClaude.Profile;
         var sender = front == null ? null : Fs.SamePath(front, GraftPaths.DefaultProfile) ? UsageSharing.MainKey :
             Store.Shortcuts.FirstOrDefault(s => Fs.SamePath(s.ProfileDir, front))?.Id.ToString();
-        if (sender != null && UsageSharing.Load().Lenders.GetValueOrDefault(sender) is { Count: > 0 } lenders)
+        if (sender != null && UsageSharing.Load().Choices(sender) is { Count: > 1 } choices)
         {
             items.Add((TrayMenu.Separator, false, null));
             items.Add((L10n.Text("Start the next conversation in"), false, null));
             items.Add((L10n.Text("Automatic"), true, () => _ = ChooseNext(sender, null)));
-            foreach (var account in lenders.Prepend(sender).Distinct())
+            foreach (var account in choices)
                 items.Add((SharingName(account), true, () => _ = ChooseNext(sender, account)));
         }
         items.Add((TrayMenu.Separator, false, null));

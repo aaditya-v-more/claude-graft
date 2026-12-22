@@ -23,7 +23,8 @@ override. If nobody else can answer, the normal hard limits still decide.
 A partial reading does not clear another window. The saved usage and last
 answer on a lender's row are for display, never permission to lend.
 
-Whatever its rank, the sender's account is also the last attempt, asked a
+Unless [it is turned off](own-account-off.md), and whatever its rank, the
+sender's account is also the last attempt, asked a
 second time when it ranked first and was found full, because the last answer is
 the one delivered and a lent account's answer is about a login Claude Code
 never sent: a 401 for a lapsed lent login, a 403 for a model its plan lacks, a

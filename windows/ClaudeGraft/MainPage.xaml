@@ -358,6 +358,37 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                        <Grid ColumnSpacing="12" Padding="0,10" Visibility="{x:Bind OwnAccountVisibility, Mode=OneWay}"
+                                              BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock local:Localized.Text="Use own account" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                                <Button Style="{StaticResource InfoGlyphButton}"
+                                                        local:Localized.ToolTip="About using its own account" local:Localized.AutomationName="About using its own account"
+                                                        AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('manager', Key, 'sharing.ownInfo')}">
+                                                    <FontIcon Glyph="&#xE946;" FontSize="14" />
+                                                    <Button.Flyout>
+                                                        <Flyout>
+                                                            <TextBlock MaxWidth="340" TextWrapping="Wrap"
+                                                                       local:Localized.Text="Off, only the accounts added here answer, and nothing does while all of them are full. Chats, artifacts and connectors stay with the signed-in account, and a request tied to a file or a tool kept there still goes to it." />
+                                                        </Flyout>
+                                                    </Button.Flyout>
+                                                </Button>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                                                <TextBlock Text="{x:Bind local:SettingsCard.OnOff(UsesOwn), Mode=OneWay}" VerticalAlignment="Center"
+                                                           AutomationProperties.AccessibilityView="Raw" />
+                                                <Grid Width="40">
+                                                    <ToggleSwitch Style="{StaticResource CardSwitch}"
+                                                                  AutomationProperties.AutomationId="{x:Bind local:Spoken.Id('manager', Key, 'sharing.own')}"
+                                                                  AutomationProperties.Name="{x:Bind local:Spoken.UsesOwn(Name)}"
+                                                                  IsOn="{x:Bind UsesOwn, Mode=OneWay}" Toggled="UsesOwn_Toggled" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Grid>
                                         <TextBlock local:Localized.Text="No accounts added" Visibility="{x:Bind NoLendersVisibility, Mode=OneWay}" Margin="0,8"
                                                    Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
                                         <TextBlock Text="{x:Bind SharingNote, Mode=OneWay}" Visibility="{x:Bind SharingNoteVisibility, Mode=OneWay}"

@@ -172,8 +172,8 @@ struct PoolLimits: Codable, Equatable {
 /// five-hour window or its week is all but spent, and stays passed over until
 /// that window resets: utilisation only ever rises inside a window, so there
 /// is no point at which it comes back early. The account a request came from is
-/// always the last resort — when nobody has room, the request goes out exactly
-/// as Claude sent it and the service decides.
+/// the last resort — when nobody has room, the request goes out exactly as
+/// Claude sent it and the service decides — unless somebody turned it off.
 enum PoolPolicy {
     /// Short of a hundred because a request is checked against the limit as it
     /// starts and not as it runs, so the last one in at 99% goes through and
@@ -231,14 +231,30 @@ enum PoolPolicy {
 
     /// When a full account has room again: the last of the windows shut on
     /// it, and nil when one of them did not say.
-    static func fullUntil(_ limits: PoolLimits, now: Date) -> Date? {
+    static func fullUntil(_ limits: PoolLimits, family: String? = nil, now: Date) -> Date? {
         var shut: [Date?] = []
         if let until = limits.refusedUntil, until > now { shut.append(until) }
         if limits.fiveHour >= fiveHourCeiling, (limits.fiveHourReset ?? .distantFuture) > now {
             shut.append(limits.fiveHourReset)
         }
         if limits.week >= weekCeiling, (limits.weekReset ?? .distantFuture) > now { shut.append(limits.weekReset) }
+        if let family, let window = limits.models?[family], window.used >= weekCeiling,
+           (window.reset ?? .distantFuture) > now { shut.append(window.reset) }
         return shut.contains(nil) ? nil : shut.compactMap { $0 }.max()
+    }
+
+    /// Whom to ask when nobody has room and the sender's own account is turned
+    /// off: the one with room again soonest, whose refusal says when that is.
+    static func soonest(_ accounts: [Account], family: String? = nil, now: Date) -> String? {
+        func until(_ account: Account) -> Date {
+            account.limits.flatMap { fullUntil($0, family: family, now: now) } ?? .distantFuture
+        }
+        return accounts.filter(\.usable).min { a, b in
+            // One that only lacks this model has no time to give.
+            if a.shut != b.shut { return b.shut }
+            let ua = until(a), ub = until(b)
+            return ua != ub ? ua < ub : a.id < b.id
+        }?.id
     }
 
     /// The accounts to try, best first. The one the request came from is in
@@ -483,6 +499,8 @@ struct PoolMember: Codable, Equatable {
     /// Claude has its own list; nobody borrows from an account it was not given.
     var borrowsFrom: [String]?
     var weeklyTarget: Int? = nil
+    /// Its own account answers none of its requests that another could take.
+    var ownOff: Bool? = nil
 }
 
 /// What a session's transcript says of the session that started it.

@@ -186,13 +186,7 @@ public static class PoolAccounts
     {
         var accounts = Read();
         if (!PoolAccount.IsAccount(id) || accounts.RemoveAll(a => a.Id == id) == 0) return;
-        var sharing = UsageSharing.Read();
-        SaveTogether(accounts, sharing with
-        {
-            Order = sharing.Order.Where(key => key != id).ToList(),
-            Lenders = sharing.Lenders.ToDictionary(p => p.Key, p => p.Value.Where(key => key != id).ToList()),
-            Assignments = sharing.Assignments.Where(p => p.Value.To != id).ToDictionary(),
-        });
+        SaveTogether(accounts, UsageSharing.Read().Without(id));
     }
 
     internal static int Existing(List<PoolAccount> accounts, PoolAccount account)

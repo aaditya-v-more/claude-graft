@@ -7906,6 +7906,133 @@ do {
           "saved readings without reset dates age out by window without losing the last answer")
 }
 
+section("A Claude whose own account is turned off")
+
+do {
+    let old = Data(#"{"lenders":{"main":["work"]},"assignments":{}}"#.utf8)
+    var sharing = try! JSONDecoder().decode(UsageSharing.self, from: old)
+    check(sharing.usesOwn("main") && sharing.usesOwn("cli"), "an account answers its own Claude until somebody turns it off")
+    sharing.setUsesOwn(false, for: "main")
+    sharing.setUsesOwn(false, for: "main")
+    sharing = try! JSONDecoder().decode(UsageSharing.self, from: try! JSONEncoder().encode(sharing))
+    check(sharing.ownOff == ["main"] && !sharing.usesOwn("main") && sharing.usesOwn("cli"),
+          "turned off, it stays off through a restart, for that Claude alone")
+    sharing.setLenders(["work", "other"], of: "main")
+    check(!sharing.usesOwn("main"), "another account to draw on leaves it off")
+    sharing.setLenders([], of: "main")
+    check(sharing.usesOwn("main") && sharing.ownOff == nil && sharing.lenders["main"] == nil,
+          "with nobody left to draw on, its own account answers again")
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func limits(hours: Double = 0.1, week: Double = 0.1, fable: Double? = nil) -> PoolLimits {
+        PoolLimits(fiveHour: hours, fiveHourReset: now + 60, week: week, weekReset: now + 600, refusedUntil: nil,
+                   observed: now, models: fable.map { ["fable": .init(used: $0, reset: now + 300)] })
+    }
+    let open = limits(), fullHours = limits(hours: 1), fullWeek = limits(week: 1), fullModel = limits(fable: 1)
+    func account(_ id: String, _ limits: PoolLimits?, usable: Bool = true, shut: Bool = false) -> PoolPolicy.Account {
+        PoolPolicy.Account(id: id, limits: limits, usable: usable, shut: shut)
+    }
+    func soonest(_ accounts: PoolPolicy.Account...) -> String? {
+        PoolPolicy.soonest(accounts, family: "fable", now: now)
+    }
+    check(PoolPolicy.fullUntil(fullModel, family: "fable", now: now) == now + 300
+            && PoolPolicy.fullUntil(fullModel, family: "opus", now: now) == nil,
+          "an account out of one model has room for it again when that model's week resets")
+    check(soonest(account("week", fullWeek), account("model", fullModel), account("hours", fullHours)) == "hours",
+          "with every account full, the one with room again soonest is asked")
+    check(soonest(account("hours", fullHours, usable: false), account("week", fullWeek)) == "week",
+          "but never one whose login was refused")
+    check(soonest(account("lacks", open, shut: true), account("week", fullWeek)) == "week"
+            && soonest(account("lacks", open, shut: true)) == "lacks",
+          "one that said no to this model alone is asked only when it is all there is")
+    check(soonest(account("own", open, usable: false)) == nil, "and with no login left to lend, nobody is")
+
+    let finished = DispatchSemaphore(value: 0)
+    let answers = OSAllocatedUnfairLock(initialState: [String: [String]]())
+    Task.detached {
+        let relay = PoolState()
+        func member(_ id: String, _ limits: PoolLimits? = nil, account: String? = nil, lends: Bool = true) -> PoolMember {
+            PoolMember(id: id, name: id, account: account, identify: [], token: lends ? id : nil, limits: limits)
+        }
+        func planned(_ lenders: [PoolMember], off: Bool = true, session: String = "chat", pinned: Bool = false,
+                     at time: Date) async -> [String] {
+            var own = member("own", open, account: "mine")
+            own.borrowsFrom = lenders.map(\.id)
+            own.ownOff = off
+            await relay.configure(PoolConfiguration(enabled: true, members: [own] + lenders, assignments: ["moved": "own"],
+                                                    holders: ["held": "own"], first: ["own"], ownFirst: true), now: time)
+            return await relay.plan(own: "own", session: session, pinned: pinned, bound: session == "held", now: time)
+                .map { ($0.member ?? "nobody") + ($0.token == nil ? " as sent" : "") }
+        }
+        func dated(_ limits: PoolLimits, _ time: Date) -> PoolLimits {
+            var limits = limits
+            limits.observed = time
+            return limits
+        }
+        var result = [String: [String]]()
+        result["new"] = await planned([member("work"), member("other")], at: now)
+        result["moved"] = await planned([member("work"), member("other")], session: "moved", at: now)
+        result["held"] = await planned([member("work"), member("other")], session: "held", at: now)
+        result["pinned"] = await planned([member("work")], pinned: true, at: now)
+        result["one full"] = await planned([member("work", dated(fullWeek, now + 1)), member("other")], at: now + 1)
+        result["all full"] = await planned([member("work", dated(fullWeek, now + 2)), member("other", dated(fullHours, now + 2))],
+                                           at: now + 2)
+        result["no login"] = await planned([member("work", lends: false)], at: now + 3)
+        result["same account"] = await planned([member("twin", account: "mine")], at: now + 4)
+        result["alone"] = await planned([], at: now + 5)
+        result["on again"] = await planned([member("third")], off: false, at: now + 6)
+        answers.withLock { $0 = result }
+        finished.signal()
+    }
+    check(finished.wait(timeout: .now() + 5) == .success, "the relay plans for an account turned off")
+    let plans = answers.withLock { $0 }
+    check(plans["new"]?.sorted() == ["other", "work"] && plans["moved"]?.sorted() == ["other", "work"]
+            && plans["held"]?.sorted() == ["other", "work"],
+          "it is left out of every plan, whatever the order, a choice for the conversation or its last answer say")
+    check(plans["pinned"] == ["own as sent"], "a request no other account can take still goes to it")
+    check(plans["one full"] == ["other"] && plans["all full"] == ["other"],
+          "it does not stand in for a full account, and with all of them full only the soonest is asked")
+    check(plans["no login"] == [] && plans["same account"] == [],
+          "with no other account able to answer, the plan is empty rather than its own")
+    check(plans["alone"] == ["own as sent"], "a Claude that draws on nobody goes on as before")
+    check(plans["on again"] == ["own as sent", "third", "own as sent"], "and turned on again, it is asked in its place")
+
+    let previous = Graft.applicationSupportOverride
+    Graft.applicationSupportOverride = root.appending(path: "own-account-off")
+    defer { Graft.applicationSupportOverride = previous }
+    let pool = UsagePoolController()
+    let main = UsagePoolController.mainKey
+    pool.setUsesOwn(false, for: main)
+    check(pool.usesOwn(main) && pool.sharing.ownOff == nil, "a Claude that draws on nobody has no account to turn off")
+    pool.addLender("second", to: main)
+    pool.assign("s1", to: main)
+    pool.startNext(in: main, on: main)
+    check(pool.choices(in: main) == [main, "second"] && pool.choice(for: "s1", in: main)?.to == main
+            && pool.nextConversation(in: main)?.chosen == main,
+          "its own account is one a conversation can be given")
+    pool.setUsesOwn(false, for: main)
+    check(!UsagePoolController().usesOwn(main) && pool.usesOwn(UsagePoolController.commandLineKey),
+          "turning it off is kept between launches, for that Claude alone")
+    check(pool.choices(in: main) == ["second"] && pool.members(of: main) == [main, "second"],
+          "no conversation can be given to it, though it is still whose Claude this is")
+    check(pool.choice(for: "s1", in: main) == nil && pool.next(in: main) == nil && pool.nextConversation(in: main) == nil,
+          "a conversation given to it earlier goes by the order, and so does the next one")
+    pool.addLender("third", to: main)
+    check(pool.nextConversation(in: main)?.choices == ["second", "third"],
+          "with two accounts left the next conversation can still be given to either")
+    check(!pool.nobodyAnswers(main), "accounts not known to be unable to answer raise no alarm")
+    pool.removeLender("third", from: main)
+    pool.learnAccounts([main: Allowance(account: "same"), "second": Allowance(account: "same")])
+    check(pool.nobodyAnswers(main), "left with nothing but the same account under another name, it says nobody can answer")
+    pool.setUsesOwn(true, for: main)
+    check(!pool.nobodyAnswers(main) && pool.choice(for: "s1", in: main)?.to == main,
+          "turned on again, a conversation given to it goes back to it")
+    pool.setUsesOwn(false, for: main)
+    pool.removeLender("second", from: main)
+    check(pool.usesOwn(main) && UsagePoolController().sharing.ownOff == nil,
+          "taking away the last account it draws on turns it on again")
+}
+
 // MARK: - Usage pool
 
 section("Usage pool")

@@ -73,6 +73,18 @@ public class SharedChatsTests
         Assert.False(before.PassedOver);
     }
 
+    [Fact(DisplayName = "with a Claude's own account off its conversations go only to the others, and one given to it goes by the order")]
+    public void OwnAccountOff()
+    {
+        var sharing = Sharing(new() { ["a"] = "two" }).WithOwn("two", false);
+        var chat = Assert.Single(SharedChats.Build(Status(S("a", "two", "main", 1)), sharing, _ => null, "two", null));
+        Assert.Equal(["main"], chat.Choices);
+        Assert.Null(chat.Assigned);
+        Assert.Equal("main", SharedChats.AnsweringKey(chat));
+        Assert.Null(SharedChats.AnsweringKey(Status(), sharing, "two", "a"));
+        Assert.Equal("two", SharedChats.AnsweringKey(Status(), sharing.WithOwn("two", true), "two", "a"));
+    }
+
     [Fact(DisplayName = "manual choices survive a restart and quiet days until changed or cleared; older transient choices still expire")]
     public void Assigning()
     {
@@ -106,6 +118,8 @@ public class SharedChatsTests
         Assert.Equal(("Starts the next time this Claude opens.", false), SharingText.Note(["main"], new ClaudeCodeEnvironment.State.Waiting(), null));
         Assert.Equal(("Not shared: this Claude already sets HTTPS_PROXY", true), SharingText.Note(["main"], new ClaudeCodeEnvironment.State.Conflict("HTTPS_PROXY", false), null));
         Assert.Null(SharingText.Note([], new ClaudeCodeEnvironment.State.On(), null));
+        Assert.Equal((SharingText.Nobody, true), SharingText.Note(["main"], new ClaudeCodeEnvironment.State.On(), null, nobody: true));
+        Assert.Equal(("The relay could not be started.", true), SharingText.Note(["main"], null, "The relay could not be started.", nobody: true));
     }
 
     [Fact(DisplayName = "a lender says when it is full, when its login lapsed, and when it is the same account")]

@@ -51,6 +51,12 @@ struct SharedUsageSection: View {
         started with, and go straight to Anthropic whenever the relay is not running.
         """)
 
+    static let ownExplanation = L10n.text("""
+        With Use own account off, only the accounts added here answer, and nothing \
+        does while all of them are full. A request tied to a file or a tool kept in \
+        the signed-in account still goes to that account.
+        """)
+
     private var isCommandLine: Bool { claude == UsagePoolController.commandLineKey }
     private var isPi: Bool { claude == UsagePoolController.piKey }
 
@@ -81,8 +87,9 @@ struct SharedUsageSection: View {
             // Adding is in the heading, where it belongs to the whole list
             // and costs no row of its own.
             SectionHeader(title: "Shared usage",
-                          info: isPi ? Self.piExplanation
-                              : isCommandLine ? Self.commandLineExplanation : Self.explanation,
+                          info: (isPi ? Self.piExplanation
+                              : isCommandLine ? Self.commandLineExplanation : Self.explanation)
+                              + "\n\n" + Self.ownExplanation,
                           id: "shared-usage-info", caution: Self.caution) {
                 if UsagePoolController.isSupported && pool.loadProblem == nil { headerTrailing }
             }
@@ -123,6 +130,19 @@ struct SharedUsageSection: View {
         .identified("shared-usage.add")
     }
 
+    /// Beside Add rather than under the list, which has no row to spare in a
+    /// window at its smallest.
+    private var ownAccount: some View {
+        Toggle("Use own account", isOn: Binding(get: { pool.usesOwn(claude) },
+                                                set: { pool.setUsesOwn($0, for: claude) }))
+            .toggleStyle(.checkbox)
+            .font(.callout)
+            .lineLimit(1)
+            .fixedSize()
+            .help("Off, only the accounts below answer. Chats, artifacts and connectors stay with the signed-in account.")
+            .identified("shared-usage.own")
+    }
+
     /// A sign-in under way, or one that failed, stands where Add is while it
     /// lasts: Add has nothing to offer then, and a row of its own pushed the
     /// list past the bottom of the window.
@@ -157,7 +177,10 @@ struct SharedUsageSection: View {
                     .identified("shared-usage.dismiss-sign-in-failure")
             }
         default:
-            addMenu
+            HStack(spacing: 12) {
+                if !lenders.isEmpty { ownAccount }
+                addMenu
+            }
         }
     }
 
@@ -193,6 +216,10 @@ struct SharedUsageSection: View {
         var lines: [(text: String, attention: Bool, id: String)] = []
         if let problem = pool.saveProblem ?? (lenders.isEmpty ? nil : problem ?? pool.problem) {
             lines.append((problem, true, "shared-usage.problem"))
+        }
+        if pool.nobodyAnswers(claude) {
+            lines.append((L10n.text("No account here can answer, and the signed-in one is turned off"), true,
+                          "shared-usage.nobody"))
         }
         if let line = environmentLine {
             lines.append((line.text, line.attention, "shared-usage.environment"))

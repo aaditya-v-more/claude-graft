@@ -73,6 +73,12 @@ work or chats outside Graft. It can still use the remaining allowance if no
 other account has room. The default is 99%. Shared usage shows each lender’s
 five-hour and weekly figures and when it last answered through Graft.
 
+To keep an account's own allowance out of Claude Code, turn off **Use own
+account** under Shared usage in its Claude. Only the accounts you added answer
+there, and Claude Code waits for a reset once they are all full. Chats,
+artifacts and connectors stay with the account signed in, and a request tied to
+a file or tool kept there still uses it.
+
 By default, the account that answered keeps the conversation, even after
 another account resets. This preserves the prompt cache and earlier reasoning.
 To switch back on the next turn, turn on **Return to the preferred account**

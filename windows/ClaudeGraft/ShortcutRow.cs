@@ -527,6 +527,15 @@ public sealed class ShortcutRow : INotifyPropertyChanged
     public IReadOnlyList<LenderLine> Lenders { get; private set; } = [];
     public Visibility NoLendersVisibility => Lenders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public string AddLenderLabel => Lenders.Count == 0 ? L10n.Text("Add an Account") : L10n.Text("Add Another Account");
+    /// Its own account answers too, which is a choice only beside others.
+    public bool UsesOwn { get; private set; } = true;
+    public Visibility OwnAccountVisibility => Lenders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    public void SetUsesOwn(bool on)
+    {
+        UsesOwn = on;
+        Notify(nameof(UsesOwn));
+    }
 
     public void SetLenders(IReadOnlyList<LenderLine> lenders)
     {
@@ -539,6 +548,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
         Lenders = lenders;
         Notify(nameof(Lenders));
         Notify(nameof(NoLendersVisibility));
+        Notify(nameof(OwnAccountVisibility));
         Notify(nameof(AddLenderLabel));
     }
 

@@ -33,6 +33,47 @@ public sealed class SharedAllowanceTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => saved.WithWeeklyTarget(home.AccountKey, 100));
     }
 
+    [Fact(DisplayName = "a Claude's own account answers it until turned off, for that Claude alone, and again once it draws on nobody")]
+    public void OwnAccountSetting()
+    {
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        File.WriteAllText(UsageSharing.File, """{"lenders":{"main":["work"],"cli":["work"]}}""");
+        var sharing = UsageSharing.Read();
+        Assert.True(sharing.UsesOwn("main") && sharing.UsesOwn("cli"));
+        Assert.Equal(["main", "work"], sharing.Choices("main"));
+        SharedChats.Assign(sharing, "chat", "main", Now).WithOwn("main", false).WithOwn("main", false).Save();
+        sharing = UsageSharing.Read();
+        Assert.Equal("main", Assert.Single(sharing.OwnOff));
+        Assert.True(sharing.UsesOwn("cli"));
+        Assert.Equal(["work"], sharing.Choices("main"));
+        Assert.Null(sharing.Chosen("chat", "main"));
+        Assert.Equal("main", sharing.WithOwn("main", true).Chosen("chat", "main")?.To);
+        SharedChats.SetLender(sharing, "main", "other", true).Save();
+        Assert.False(UsageSharing.Read().UsesOwn("main"));
+        UsageSharing.Read().Without("other").Without("work").Save();
+        sharing = UsageSharing.Read();
+        Assert.True(sharing.UsesOwn("main"));
+        Assert.Equal("main", sharing.Chosen("chat", "main")?.To);
+        File.WriteAllText(UsageSharing.File, """{"ownOff":null}""");
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => UsageSharing.Read());
+    }
+
+    [Fact(DisplayName = "a deleted Claude leaves every list that named it, as a borrower and as a lender")]
+    public void DeletedClaude()
+    {
+        var sharing = new UsageSharing
+        {
+            Order = ["gone", "main"], Lenders = new() { ["main"] = ["gone", "work"], ["gone"] = ["main"], ["cli"] = ["gone"] },
+            Assignments = new() { ["a"] = new("gone", Now), ["b"] = new("work", Now) }, OwnOff = ["main", "gone", "cli"],
+        };
+        sharing.Without("gone").Save();
+        var saved = UsageSharing.Read();
+        Assert.Equal("main", Assert.Single(saved.Order));
+        Assert.Equal(["work"], Assert.Single(saved.Lenders).Value);
+        Assert.Equal("b", Assert.Single(saved.Assignments).Key);
+        Assert.Equal("main", Assert.Single(saved.OwnOff));
+    }
+
     private static PoolLimits Reading(int week, int? five = 25) =>
         PoolLimits.FromPercent(five, Now.AddHours(1), week, Now.AddDays(1), Now);
 

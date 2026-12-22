@@ -24,6 +24,7 @@ public sealed partial class CommandLinePage : Page
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required;
         SharingExplanation.Text = key == UsageSharing.PiKey ? PiExplanation : ExternalBorrowerView.Explanation;
+        AutomationProperties.SetName(OwnSwitch, Spoken.UsesOwn(App.SharingName(key)));
         if (key == UsageSharing.PiKey) ForPi();
         Loaded += (_, _) =>
         {
@@ -55,6 +56,8 @@ public sealed partial class CommandLinePage : Page
         AutomationProperties.SetAutomationId(SharingAbout, "pi.sharing.about");
         AutomationProperties.SetAutomationId(TermsButton, "pi.sharing.terms");
         AutomationProperties.SetAutomationId(AddLender, "pi.sharing.lender");
+        AutomationProperties.SetAutomationId(OwnInfo, "pi.sharing.ownInfo");
+        AutomationProperties.SetAutomationId(OwnSwitch, "pi.sharing.own");
         AutomationProperties.SetAutomationId(RouteNote, "pi.sharing.status");
         AutomationProperties.SetAutomationId(OrderPanel, "pi.order");
         AutomationProperties.SetAutomationId(ChangeButton, "pi.order.change");
@@ -82,6 +85,14 @@ public sealed partial class CommandLinePage : Page
 
     private void ChangeOrder_Click(object sender, RoutedEventArgs e) => ChangeOrder?.Invoke();
 
+    private void OwnSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        OwnWord.Text = SettingsCard.OnOff(OwnSwitch.IsOn);
+        if (KeepWarmSwitch.ToSave(OwnSwitch.IsOn, UsageSharing.Load().UsesOwn(_key)) is not bool on) return;
+        Manager?.SetUsesOwn(_key, on);
+        Draw();
+    }
+
     private void Draw()
     {
         var sharing = UsageSharing.Load();
@@ -95,17 +106,25 @@ public sealed partial class CommandLinePage : Page
         var own = ExternalBorrowerView.OwnOf(_key);
         var accounts = PoolAccounts.Load();
         Lenders.Children.Clear();
+        var stuck = 0;
         foreach (var (key, index) in lenders.Select((k, i) => (k, i)))
         {
             var state = SharingText.Condition(key, result, ExternalBorrowerView.IsOwn(key, own), DateTimeOffset.UtcNow);
             var troubled = SharingText.Troubled(key, result, ExternalBorrowerView.IsOwn(key, own), DateTimeOffset.UtcNow);
+            if (troubled) stuck++;
             Lenders.Children.Add(LenderRow(key, index, accounts,
                 state.Length == 0 ? L10n.Text("Checking its login…") : char.ToUpper(state[0]) + state[1..], troubled));
         }
         NoLenders.Visibility = lenders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AddLenderText.Text = lenders.Count == 0 ? L10n.Text("Add an Account") : L10n.Text("Add Another Account");
         AutomationProperties.SetName(AddLender, AddLenderText.Text);
-        RouteNote.Text = ExternalBorrowerView.RouteText(_key, result);
+        var usesOwn = sharing.UsesOwn(_key);
+        OwnAccount.Visibility = lenders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        OwnSwitch.IsOn = usesOwn;
+        OwnWord.Text = SettingsCard.OnOff(usesOwn);
+        var nobody = !usesOwn && stuck == lenders.Count;
+        RouteNote.Text = nobody ? SharingText.Nobody : ExternalBorrowerView.RouteText(_key, result);
+        RouteNote.Foreground = Themed.Brush(nobody ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
         RouteNote.Visibility = lenders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 

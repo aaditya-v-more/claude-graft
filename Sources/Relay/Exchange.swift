@@ -51,6 +51,8 @@ final class Exchange {
     /// The most the service takes in one model request: a byte more is refused
     /// on the declared length alone, before any of the body is read.
     static let serviceLimit = 128 * 1024 * 1024
+    static let nobodyLeft = "None of the accounts under Shared usage in Claude Graft can answer right now, "
+        + "and Use own account is off there."
 
     private let client: Wire
     private let state: PoolState
@@ -224,7 +226,10 @@ final class Exchange {
                     return try await deliver(answer, body: missing, method: head.method, keepAlive: head.keepsAlive)
                 }
                 if case .modelExhausted = outcome, last { await state.apply(outcome, to: member, family: family) }
-                if outcome != .deliver, !last {
+                // Claude Code meets either with "Please run /login", which
+                // would sign in again an account that was never asked.
+                let misleads = borrowed && (status == 401 || status == 403)
+                if outcome != .deliver, !last || misleads {
                     // A thread it does not hold, or a request it cannot
                     // read, says nothing of whether its plan has the model.
                     let lacking = outcome == .refusedForAccount && !credits && (continuing || status == 400)
@@ -247,15 +252,19 @@ final class Exchange {
                     default:
                         // What one plan lacks the next may lack too; the
                         // account Claude chose the request for is the one sure
-                        // to take it. That is the sender's next attempt, which
-                        // the plan always has, and not merely the last one,
-                        // which is a lender whenever the sender ranked ahead.
-                        // A sender with no room is sure of nothing, so then
-                        // the next lender is asked before it.
+                        // to take it. That is the sender's next attempt, and
+                        // not merely the last one, which is a lender whenever
+                        // the sender ranked ahead. A sender with no room is
+                        // sure of nothing, and one turned off is not asked, so
+                        // then the next lender is.
                         passed.append(PoolPass(id: member, reason: .refused))
-                        let home = attempts[(index + 1)...].firstIndex { $0.token == nil } ?? attempts.count - 1
-                        let full = attempts[home].lastResort || passed.contains { $0.id == own && $0.reason == .full }
-                        index = full ? index + 1 : home
+                        if let home = attempts[(index + 1)...].firstIndex(where: { $0.token == nil }),
+                           !attempts[home].lastResort,
+                           !passed.contains(where: { $0.id == own && $0.reason == .full }) {
+                            index = home
+                        } else {
+                            index += 1
+                        }
                     }
                     var noted: [String: Any] = ["member": member, "status": status,
                                                 "reason": passed.last!.reason.rawValue]
@@ -273,6 +282,10 @@ final class Exchange {
             }
             return try await deliver(answer, method: head.method, keepAlive: head.keepsAlive)
         }
+        // Only with the sender's own account turned off. A 400 is the refusal
+        // Claude Code shows as it is written and does not send again.
+        Diagnostics.note("relay nobody left", ["from": own, "passedOver": passed.map(\.id)])
+        try? await client.send(HTTPMessage.failure(400, "Bad Request", Self.nobodyLeft, type: "invalid_request_error"))
         return false
     }
 

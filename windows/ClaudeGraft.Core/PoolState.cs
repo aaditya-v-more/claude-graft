@@ -80,7 +80,7 @@ public sealed class PoolState
             ExpireChoices(now);
             _next.Remove(sender);
             if (account != null && _configuration?.Members.FirstOrDefault(m => m.Id == sender) is { } member &&
-                member.BorrowsFrom is { Count: > 0 } lenders && (account == sender || lenders.Contains(account)))
+                member.BorrowsFrom is { Count: > 0 } lenders && (account == sender ? !member.OwnOff : lenders.Contains(account)))
                 _next[sender] = new(sender, account, now.AddMinutes(10));
         }
     }
@@ -139,6 +139,9 @@ public sealed class PoolState
             _limits = _limits.Where(l => named.Contains(l.Key)).ToDictionary();
             foreach (var pair in _modelRefusals.Where(p => !named.Contains(p.Key.Account) || p.Value <= now).ToList())
                 _modelRefusals.Remove(pair.Key);
+            // The next conversation cannot start on an account since turned off.
+            foreach (var member in configuration.Members.Where(m => m.OwnOff))
+                if (_next.GetValueOrDefault(member.Id)?.Account == member.Id) _next.Remove(member.Id);
         }
     }
 
@@ -178,7 +181,8 @@ public sealed class PoolState
     }
 
     /// bound is a request only the account that last answered can take as it
-    /// stands: reasoning that account wrote, or a thread stored there.
+    /// stands: reasoning that account wrote, or a thread stored there. Empty
+    /// when the sender's own account is turned off and no other can be asked.
     public List<Attempt> Plan(string own, string? session, bool pinned, bool bound = false, DateTimeOffset? at = null, bool begins = false, IReadOnlyList<string>? parents = null, string? family = null)
     {
         var now = at ?? DateTimeOffset.UtcNow;
@@ -190,7 +194,8 @@ public sealed class PoolState
             bool CanLend(PoolMember m) =>
                 m.Token is not null && _runtime.GetValueOrDefault(m.Id)?.RefusedToken != _lendingDigest.GetValueOrDefault(m.Id);
             var candidates = Candidates(sender, configuration.Members, CanLend);
-            if (candidates.Count <= 1) return asSent;
+            var ownOff = sender.OwnOff && sender.BorrowsFrom is { Count: > 0 };
+            if (candidates.Count <= 1 && !ownOff) return asSent;
 
             // One account is one candidate whichever name it came under, so a
             // name the relay did not count stands for the one it did.
@@ -236,13 +241,19 @@ public sealed class PoolState
                 prefer.AddRange(order.Select(Counted).OfType<string>());
             if (holder is not null && returnToOrder && !prefer.Contains(holder)) prefer.Add(holder);
             var accounts = candidates.Select(m => new PoolPolicy.Account(m.Id, _limits.GetValueOrDefault(m.AccountKey),
-                (m.Id == own || CanLend(m)) && (family == null || _modelRefusals.GetValueOrDefault((m.AccountKey, family)) <= now),
-                bound && holder is null && m.Id == own ? null : m.WeeklyTarget)).ToList();
+                m.Id == own ? !ownOff : CanLend(m),
+                bound && holder is null && m.Id == own ? null : m.WeeklyTarget,
+                Shut: family != null && _modelRefusals.GetValueOrDefault((m.AccountKey, family)) > now)).ToList();
             var ids = PoolPolicy.Order(own, accounts, prefer, now, family);
+            if (ownOff)
+            {
+                ids.Remove(own);
+                if (ids.Count == 0 && PoolPolicy.Soonest(accounts, now, family) is { } soonest) ids.Add(soonest);
+            }
             // The last word is always the sender's own: whatever the lenders
             // said is about a login Claude Code never sent.
-            if (ids[^1] != own) ids.Add(own);
-            var full = !accounts.Any(a => a.Id == own && a.Usable && PoolPolicy.HasRoom(a.Limits, now, family));
+            else if (ids[^1] != own) ids.Add(own);
+            var full = !accounts.Any(a => a.Id == own && a.Usable && !a.Shut && PoolPolicy.HasRoom(a.Limits, now, family));
             return ids.Select(id => new Attempt(id, id == own ? null : candidates.First(c => c.Id == id).Token,
                 AccountKey(id), LastResort: id == own && full)).ToList();
         }

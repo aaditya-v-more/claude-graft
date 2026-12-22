@@ -1,28 +1,32 @@
 # Claude Graft handoff
 
-## 2.3.4 development · 21 December 2026
+## 2.3.4 development · 22 December 2026
 
 The next build adds per-account weekly targets and lender usage (#78),
 optional return to the preferred account and lasting manual choices (#86),
-and an optional custom base for new Mac profiles (#80). Automatic return is
-off by default. The Mac launcher changed, so its version stamp had to change.
-No release, tag, feed, download or cask change. The public versions remain
-Mac 2.3.3 and Windows 2.2.0.
+an optional custom base for new Mac profiles (#80), and Use own account under
+Shared usage, which can leave Claude Code to the accounts a Claude draws on.
+Automatic return is off by default and own accounts are on. The Mac launcher
+changed, so its version stamp had to change. No release, tag, feed, download
+or cask change. The public versions remain Mac 2.3.3 and Windows 2.2.0.
 
-Mac source `399d144` passed 5,097 layout checks in each of English and
-Russian and 40 signed-out opening checks, including a custom base. The same
-app, launcher and relay built for both architectures at `5d141b7`. With the
-final tests at `580d6b7`, 2,266 core checks passed on each architecture,
-plus 188 relay, 22 Pi, 35 storage and 23 native sidebar checks.
+Mac source `bbf4a47` passed 2,293 core, 202 relay and 22 Pi checks, and 5,117
+layout checks in each of English and Russian, on macOS 27. The Russian Add
+button was shortened after that, because on the macOS 26 that CI runs its row
+wrapped and the page no longer fitted. The 40 signed-out opening checks
+and the build for both architectures last ran on 21 December, before own
+accounts could be turned off; run them again before a release.
 
-Windows `c4c8e3b` passed 922 tests in each of Debug and Release and four
-storage cases. Development install `2.3.4-dev.20261221050826` restarted
-and the installed files matched the build. This is not a setup test.
+Windows `d28f1c1` passed 932 tests in each of Debug and Release. On its
+development install the switch was used for a Claude, the command line and Pi,
+through a restart, in Russian, with no lender signed in, and with the last
+lender removed or deleted. This is not a setup test.
 
 Next: run the [weekly target and return case](Tests/manual/weekly-target.md)
-with eligible test accounts and the [custom folder case](Tests/manual/custom-base.md)
-before shipping. Routing and resets were exercised against a stand-in, not
-live account limits. The [update notes](docs/release-notes/2.3.4.html) and
+and the [own account case](Tests/manual/own-account-off.md) with eligible test
+accounts, and the [custom folder case](Tests/manual/custom-base.md), before
+shipping. Routing and resets were exercised against a stand-in, not live
+account limits. The [update notes](docs/release-notes/2.3.4.html) and
 [Windows notes](windows/release-notes/2.3.4.md) are ready for review.
 
 ## Last Mac release · 2.3.3

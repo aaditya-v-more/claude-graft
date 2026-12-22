@@ -70,6 +70,12 @@ Running or Not running, which a Mac without Claude cannot be anyway. A
 failing fit check prints every row's position (`ROWS …`), so a page over on a
 machine nobody can sit at says which row grew.
 
+The Shared usage heading is the fullest row across: the title, two icons, Use
+own account and Add. In Russian it only just fitted on macOS 27 and wrapped on
+26, where the column is eight points narrower, which put the fullest page 13
+points over. Add says «Добавить ещё аккаунт» there for the room, rather than
+«Добавить ещё одну учётную запись».
+
 The toolbar is not short of room. At 820 by 560 the title area over the detail
 column is 540 points wide on macOS 26 and 548 on 27, where the title and
 subtitle take at most 154 of them in English and 143 in Russian; New Shortcut

@@ -170,6 +170,11 @@
   // Shared usage
   "The Code tab in this Claude can be answered by the other Claudes chosen here. New conversations follow the order of use. By default, each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account.": "На запросы вкладки Code в этом Claude могут отвечать выбранные здесь другие Claude. Новые разговоры следуют порядку использования аккаунтов. По умолчанию каждый разговор остаётся на своём аккаунте, пока в нём есть свободный лимит. Чаты, артефакты, коннекторы и Claude in Chrome остаются у собственной учётной записи этого Claude, а вкладка Chat не делится никогда.\n\nЗапрос, на который отвечает другая учётная запись, передаёт ей разговор.",
   "Shared usage: off": "Общие лимиты: выключены",
+  "Use own account": "Свой аккаунт",
+  "About using its own account": "О своём аккаунте",
+  "Off, only the accounts added here answer, and nothing does while all of them are full. Chats, artifacts and connectors stay with the signed-in account, and a request tied to a file or a tool kept there still goes to it.": "Если выключено, отвечают только добавленные здесь учётные записи, а пока лимит исчерпан у всех, не отвечает никто. Чаты, артефакты и коннекторы остаются у аккаунта, в который выполнен вход, и запрос, связанный с файлом или инструментом из него, по-прежнему уходит ему.",
+  "Use {0}'s own account": "Использовать собственный аккаунт {0}",
+  "No account here can answer, and the signed-in one is turned off": "Ни одна учётная запись здесь не может ответить, а своя выключена",
   "Draws on {0}": "Использует {0}",
   "same account as this Claude, adds nothing": "та же учётная запись, что у этого Claude, ничего не добавляет",
   "login refused · open that Claude to renew it": "вход отклонён · откройте тот Claude, чтобы обновить его",
