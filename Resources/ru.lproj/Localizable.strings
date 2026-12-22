@@ -273,6 +273,10 @@
 "Caution about %@" = "Предупреждение: %@";
 "The Code tab in this Claude can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and by default stays on that account until it has no room left or you move it. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account." = "На запросы вкладки Code в этом Claude могут отвечать добавленные здесь учётные записи. Новый разговор уходит первой, у которой есть запас, в порядке, заданном в разделе «Учётные записи», и по умолчанию остаётся у неё, пока у неё не кончится запас или вы его не перенесёте. Чаты, артефакты, коннекторы и Claude in Chrome остаются у собственной учётной записи этого Claude, а вкладка Chat не делится никогда.\n\nЗапрос, на который отвечает другая учётная запись, передаёт ей разговор.";
 "Sharing usage needs macOS 15 or later." = "Для общих лимитов нужна macOS 15 или новее.";
+"Use own account" = "Свой аккаунт";
+"Off, only the accounts below answer. Chats, artifacts and connectors stay with the signed-in account." = "Если выключено, отвечают только учётные записи ниже. Чаты, артефакты и коннекторы остаются у той, в которую выполнен вход.";
+"With Use own account off, only the accounts added here answer, and nothing does while all of them are full. A request tied to a file or a tool kept in the signed-in account still goes to that account." = "Если «Свой аккаунт» выключен, отвечают только добавленные здесь учётные записи, а пока запас кончился у всех, не отвечает никто. Запрос, связанный с файлом или инструментом из аккаунта, в который выполнен вход, по-прежнему уходит ему.";
+"No account here can answer, and the signed-in one is turned off" = "Ни одна учётная запись здесь не может ответить, а своя выключена";
 "Add an Account" = "Добавить учётную запись";
 "Add Another Account" = "Добавить ещё одну учётную запись";
 "Sign In to Another Account…" = "Войти в другую учётную запись…";

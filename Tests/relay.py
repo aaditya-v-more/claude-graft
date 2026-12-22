@@ -950,6 +950,81 @@ check(answers_on(1), "a choice for one conversation still comes before automatic
 target_pool(175, 0.94, returning=True, lender_five=0.98)
 check(answers_on(0), "the weekly reserve is available if the lender's five-hour window fills")
 
+# The sender's own account turned off: only what it draws on answers, and with
+# nobody left Claude Code is told so rather than asked to sign in again.
+def own_off(own, lenders, observed, off=True, **more):
+    for id in [own] + lenders:
+        accounts.setdefault("tok-" + id, {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False})
+    control({"configure": dict({"enabled": True, "members": [
+        dict(member(own, "tok-" + own, borrows=lenders), limits=pushed(now + 3600, observed), ownOff=off)]
+        + [dict(member(id, "tok-" + id), limits=pushed(now + (n + 2) * 86400, observed))
+           for n, id in enumerate(lenders)]}, **more)})
+def refuses(id, status):
+    accounts["tok-" + id] = {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False, "refuse": status}
+def asked(own, session, body=None):
+    response, payload, went = ask(conn, "tok-" + own, session=session, body=body or first_turn(b"claude-opus-5-5"))
+    return response, payload, [w["token"][4:] for w in went]
+def told_nobody(response, payload):
+    error = json.loads(payload)["error"]
+    return (response.status == 400 and error["type"] == "invalid_request_error"
+            and "Use own account is off" in error["message"])
+
+own_off("OA", ["OB", "OC"], 180, first=["OA"], assignments={"o2": "OA"})
+check([asked("OA", session)[2] for session in ("o1", "o2")] == [["OB"], ["OB"]],
+      "with a Claude's own account off another answers, whatever the order or a choice for the conversation says")
+response, payload, went = asked("OA", "o3", b'{"model":"x","messages":[],"container":"c1"}')
+check(response.status == 200 and went == ["OA"], "a request only its own account can take still goes there")
+accounts["tok-OB"]["reject"] = True
+response, payload, went = asked("OA", "o4")
+check(response.status == 200 and went == ["OB", "OC"], "a full account passes the request on to the next one")
+accounts["tok-OC"]["reject"] = True
+response, payload, went = asked("OA", "o5")
+check(response.status == 429 and went == ["OC"]
+      and response.getheader("anthropic-ratelimit-unified-status") == "rejected"
+      and response.getheader("anthropic-ratelimit-unified-reset") == str(int(now + 1800)),
+      "the last one's refusal is delivered with the time it has room again, and its own account is not asked")
+response, payload, went = asked("OA", "o6")
+check(response.status == 429 and len(went) == 1 and went != ["OA"],
+      "with every account known to be full, one is asked and its refusal delivered")
+own_off("OA", ["OB", "OC"], 181, off=False)
+response, payload, went = asked("OA", "o7")
+check(response.status == 200 and went == ["OA"], "turned on again, its own account answers when the others are full")
+
+for refusal in (401, 403):
+    own, lender = "OD%d" % refusal, "OE%d" % refusal
+    refuses(lender, refusal)
+    own_off(own, [lender], 182)
+    response, payload, went = asked(own, "o%d" % refusal)
+    check(told_nobody(response, payload) and went == [lender],
+          "a lent login answered %d is not passed on as the sender's own login refused" % refusal)
+response, payload, went = asked("OD401", "o402")
+check(told_nobody(response, payload) and went == [], "and one refused is not asked again until it is renewed")
+
+refuses("OG", 403)
+own_off("OF", ["OG", "OH"], 183)
+response, payload, went = asked("OF", "o10")
+check(response.status == 200 and went == ["OG", "OH"],
+      "what one account cannot serve goes on to the next when the sender's own is off")
+refuses("OJ", 404)
+own_off("OI", ["OJ"], 184)
+response, payload, went = asked("OI", "o11")
+check(response.status == 404 and went == ["OJ"], "what the last one cannot find is said in its own words")
+own_off("OM", [], 185)
+response, payload, went = asked("OM", "o12")
+check(response.status == 200 and went == ["OM"], "a Claude that draws on nobody is answered by its own account all the same")
+
+# Turned off in the middle of a conversation stored on the sender's account.
+own_off("OK", ["OL"], 186, off=False, first=["OK"])
+response, payload, went = ask_thread("tok-OK", "o13", threaded("create"))
+threads["m20"] = "tok-OK"
+own_off("OK", ["OL"], 187, first=["OK"])
+response, payload, went = ask_thread("tok-OK", "o13", threaded("continue", "m20"))
+check(response.status == 404 and b"thread_not_found" in payload and [w["token"] for w in went] == ["tok-OL"],
+      "a thread stored on the account turned off is said to be missing, so that Claude Code starts it again")
+response, payload, went = ask_thread("tok-OK", "o13", threaded("create"))
+check(response.status == 200 and [w["token"] for w in went] == ["tok-OL"] and holder("o13") == "OL",
+      "and started again it is held by the account that answers now")
+
 control({"configure": {"enabled": False, "members": [member("A", "tok-A", borrows=["B", "C"]), member("B", "tok-B")]}})
 response, payload, went = ask(conn, "tok-A", session="s10")
 check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everything as Claude sent it")

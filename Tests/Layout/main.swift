@@ -72,7 +72,7 @@ try JSONEncoder().encode(UsageSharing(lenders: [
     UsagePoolController.key(for: shortcut): [UsagePoolController.mainKey, lentAccount.id],
     UsagePoolController.commandLineKey: [UsagePoolController.mainKey, lentAccount.id],
     UsagePoolController.piKey: [lentAccount.id],
-])).write(to: UsagePool.settingsFile)
+], ownOff: [UsagePoolController.key(for: shortcut)])).write(to: UsagePool.settingsFile)
 Shared.usagePool.attach(store: Shared.store, usage: Shared.usage)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -473,6 +473,11 @@ let pageTokens: TokenUsageCenter = {
     return TokenUsageCenter(sample: TokenReport.make(answers, since: nil, attribution: attribution))
 }()
 
+func checkOwnAccount(_ toggle: Seen?, on: Bool, _ place: String) {
+    check(toggle?.name == L10n.text("Use own account") && toggle?.pressable == true && toggle?.value == (on ? "1" : "0"),
+          "\(place): the account signed in there can be turned \(on ? "off" : "on again") by name (\(toggle?.described ?? "missing") \(toggle?.value ?? ""))")
+}
+
 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 for page in pages {
     try JSONSerialization.data(withJSONObject: [
@@ -576,6 +581,8 @@ for page in pages {
                               "\(place): adding an account can be asked for by name")
                         check(element(scope + "shared-usage-info.caution", in: tree)?.pressable == true,
                               "\(place): the caution about plan terms sits beside the heading and opens")
+                        checkOwnAccount(element(scope + "shared-usage.own", in: tree),
+                                        on: page.profile != shortcut.profileDir, place)
                     }
                     if page.selection == ContentView.mainProfileID {
                         let lent = scope + "lender.\(shortcut.profileDir.lastPathComponent)"
@@ -631,6 +638,7 @@ for page in pages {
                           "\(place): the command line's page says whose login it runs on, or that it has none")
                     check(element("window.shared-usage.add", in: tree) != nil,
                           "\(place): adding an account for the command line can be asked for by name")
+                    checkOwnAccount(element("window.shared-usage.own", in: tree), on: true, place)
                     check(element("window.command-line.order.change", in: tree)?.pressable == true,
                           "\(place): the order of use is one press away, on the Accounts page")
                 } else if page.selection == ContentView.piID {
@@ -658,6 +666,7 @@ for page in pages {
                     }
                     check(element("window.shared-usage.add", in: tree) != nil,
                           "\(place): adding an account for Pi can be asked for by name")
+                    checkOwnAccount(element("window.shared-usage.own", in: tree), on: true, place)
                     check(element("window.pi.order.change", in: tree)?.pressable == true,
                           "\(place): Pi's order of use is one press away too")
                 }

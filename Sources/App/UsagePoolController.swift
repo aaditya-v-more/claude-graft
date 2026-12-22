@@ -23,6 +23,23 @@ struct UsageSharing: Codable, Equatable {
     /// until the relay has been told so and has shown it was not taken.
     var next: [PoolNext]? = nil
     var weeklyTargets: [String: Int]? = nil
+    /// The borrowers whose own account is turned off, so that only the
+    /// accounts they draw on answer them.
+    var ownOff: [String]? = nil
+
+    func usesOwn(_ claude: String) -> Bool { ownOff?.contains(claude) != true }
+
+    mutating func setUsesOwn(_ uses: Bool, for claude: String) {
+        let others = (ownOff ?? []).filter { $0 != claude }
+        let off = uses ? others : others + [claude]
+        ownOff = off.isEmpty ? nil : off
+    }
+
+    /// One left with nobody to draw on has only its own account to answer it.
+    mutating func setLenders(_ list: [String], of claude: String) {
+        lenders[claude] = list.isEmpty ? nil : list
+        if list.isEmpty { setUsesOwn(true, for: claude) }
+    }
 
     func weeklyTarget(for allowance: String) -> Int? {
         guard let target = weeklyTargets?[allowance], PoolPolicy.weeklyRange.contains(target),
@@ -210,7 +227,7 @@ final class UsagePoolController: ObservableObject {
         var claude: String
         var servedBy: String?
         var assigned: String?
-        /// Every account it may be moved to, its own first.
+        /// Every account it may be moved to, its own first unless turned off.
         var choices: [String]
         var lastAt: Date
         /// The account it was meant for said no on its last request.
@@ -316,9 +333,8 @@ final class UsagePoolController: ObservableObject {
         let focus = claude.flatMap { focused[$0] }
         var chats = mine.map(chat(for:))
         if let claude, let focus, !lenders(of: claude).isEmpty,
-           let alone = Self.uncarried(focus, in: claude, carried: status.sessions,
-                                      choices: oneEach([claude] + lenders(of: claude)),
-                                      assigned: sharing.assignments[focus.session]?.to) {
+           let alone = Self.uncarried(focus, in: claude, carried: status.sessions, choices: choices(in: claude),
+                                      assigned: choice(for: focus.session, in: claude)?.to) {
             chats.append(alone)
         }
         return Self.current(chats, focused: focus, now: now)
@@ -663,9 +679,27 @@ final class UsagePoolController: ObservableObject {
     /// access nobody is looking at.
     func removeLender(_ lender: String, from claude: String) {
         var next = sharing
-        next.lenders[claude]?.removeAll { $0 == lender }
-        if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
+        next.setLenders(lenders(of: claude).filter { $0 != lender }, of: claude)
         save(next, pruning: true)
+    }
+
+    func usesOwn(_ claude: String) -> Bool { sharing.usesOwn(claude) }
+
+    func setUsesOwn(_ uses: Bool, for claude: String, now: Date = Date()) {
+        guard uses != usesOwn(claude), !lenders(of: claude).isEmpty else { return }
+        var next = sharing
+        next.setUsesOwn(uses, for: claude)
+        // The next conversation cannot start on an account just turned off.
+        if !uses, self.next(in: claude, now: now)?.to == claude {
+            next.next = Self.ended(next.next, in: claude, at: now)
+        }
+        save(next)
+    }
+
+    /// Its own account is turned off and none it draws on can stand in, so
+    /// every request there fails until one of them is put right.
+    func nobodyAnswers(_ claude: String) -> Bool {
+        !usesOwn(claude) && drawnOn(by: claude).allSatisfy(needsAttention)
     }
 
     func assign(_ session: String, to member: String?) {
@@ -692,7 +726,7 @@ final class UsagePoolController: ObservableObject {
     /// What the dropdown offers for the next conversation in a Claude.
     struct NextConversation: Equatable {
         var claude: String
-        /// Its own account first, one name to an account.
+        /// Its own account first unless turned off, one name to an account.
         var choices: [String]
         var chosen: String?
         var until: Date?
@@ -703,10 +737,11 @@ final class UsagePoolController: ObservableObject {
         sharing.next?.first { $0.claude == claude && $0.until > now }
     }
 
-    /// Nil for a Claude that draws on nobody, which has nothing to choose.
+    /// Nil for a Claude with one account to answer it, or one that draws on
+    /// nobody, which have nothing to choose.
     func nextConversation(in claude: String?, now: Date = Date()) -> NextConversation? {
         guard let claude else { return nil }
-        let choices = members(of: claude)
+        let choices = choices(in: claude)
         guard choices.count > 1 else { return nil }
         let waiting = next(in: claude, now: now)
         // By the name the list uses, which a renewed login can change.
@@ -917,10 +952,7 @@ final class UsagePoolController: ObservableObject {
     /// Out of every Claude's list at once, which is what lets its login go.
     func remove(account id: String) {
         var next = sharing
-        for claude in Array(next.lenders.keys) {
-            next.lenders[claude]?.removeAll { $0 == id }
-            if next.lenders[claude]?.isEmpty == true { next.lenders[claude] = nil }
-        }
+        for (claude, list) in next.lenders { next.setLenders(list.filter { $0 != id }, of: claude) }
         save(next, pruning: true)
     }
 
@@ -1248,7 +1280,8 @@ final class UsagePoolController: ObservableObject {
     private func save(_ next: UsageSharing, pruning: Bool = false) -> Bool {
         guard pruning ? persistAndPrune(next) : persist(next) else { return false }
         Diagnostics.note("usage sharing changed", ["borrowers": next.lenders.count,
-                                                   "lenders": next.lenders.values.map(\.count).reduce(0, +)])
+                                                   "lenders": next.lenders.values.map(\.count).reduce(0, +),
+                                                   "ownOff": next.ownOff?.count ?? 0])
         sync()
         return true
     }
@@ -1311,8 +1344,7 @@ final class UsagePoolController: ObservableObject {
                         + accounts.map(\.id))
         var next = sharing
         for (claude, list) in next.lenders {
-            let kept = known.contains(claude) ? list.filter(known.contains) : []
-            next.lenders[claude] = kept.isEmpty ? nil : kept
+            next.setLenders(known.contains(claude) ? list.filter(known.contains) : [], of: claude)
         }
         next.pruneAssignments(known: known, sessions: status?.sessions, now: now)
         if let first = next.first {
@@ -1503,11 +1535,10 @@ final class UsagePoolController: ObservableObject {
     }
 
     private func chat(for session: PoolSession) -> Chat {
-        let choice = sharing.assignments[session.id]
-        let assigned = choice?.to
+        let choice = choice(for: session.id, in: session.from)
         return Chat(id: session.id, title: filed[session.id]?.title, claude: session.from,
-                    servedBy: session.servedBy, assigned: assigned,
-                    choices: oneEach([session.from] + lenders(of: session.from)),
+                    servedBy: session.servedBy, assigned: choice?.to,
+                    choices: choices(in: session.from),
                     lastAt: session.lastAt,
                     passedOver: Self.passedOver(session, choice: choice, account: accountUuid(of:)),
                     startedAt: session.startedAt,
@@ -1525,9 +1556,22 @@ final class UsagePoolController: ObservableObject {
         return !session.passedOver.isEmpty || session.lastAt > choice.at
     }
 
+    /// The account somebody chose for a conversation. One moved to its
+    /// Claude's own waits for that to be turned on again.
+    func choice(for session: String, in claude: String) -> UsageSharing.Assignment? {
+        guard let choice = sharing.assignments[session] else { return nil }
+        let isOwn = (accountUuid(of: choice.to) ?? choice.to) == (accountUuid(of: claude) ?? claude)
+        return isOwn && !usesOwn(claude) ? nil : choice
+    }
+
     /// Everyone a Claude draws on, itself first, one name to an account.
     func members(of claude: String) -> [String] {
         lenders(of: claude).isEmpty ? [] : oneEach([claude] + lenders(of: claude))
+    }
+
+    /// Those of them that may answer its conversations.
+    func choices(in claude: String) -> [String] {
+        Array(members(of: claude).dropFirst(usesOwn(claude) ? 0 : 1))
     }
 
     /// One name for each account, the one the relay counts: the first that
@@ -1745,7 +1789,8 @@ final class UsagePoolController: ObservableObject {
                 return PoolMember(id: input.key, name: input.name,
                                   account: allowances[input.key],
                                   identify: login.identify, token: login.token, limits: input.limits,
-                                  borrowsFrom: input.borrowsFrom, weeklyTarget: target)
+                                  borrowsFrom: input.borrowsFrom, weeklyTarget: target,
+                                  ownOff: sharing.usesOwn(input.key) ? nil : true)
             }
             let configuration = PoolConfiguration(enabled: true, members: members, assignments: assignments,
                                                   holders: holders, first: first,

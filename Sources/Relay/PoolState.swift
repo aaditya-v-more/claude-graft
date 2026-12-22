@@ -150,7 +150,8 @@ actor PoolState {
     /// conversation can take as it stands: one carrying reasoning that account
     /// wrote (`PoolRequest.carriesBoundReasoning`), or continuing a thread
     /// stored there (`PoolRequest.continuesThread`). `begins` is a request
-    /// with no answer in it yet (`PoolRequest.startsConversation`).
+    /// with no answer in it yet (`PoolRequest.startsConversation`). Empty when
+    /// the sender's own account is turned off and no other can be asked.
     func plan(own: String, session: String?, pinned: Bool, bound: Bool = false,
               family: String? = nil, begins: Bool = false, now: Date = Date()) -> [Attempt] {
         let asSent = [Attempt(member: own, token: nil)]
@@ -161,7 +162,8 @@ actor PoolState {
             member.token != nil && runtime[member.id]?.refusedToken != lendingDigest[member.id]
         }
         let candidates = Self.candidates(for: sender, in: configuration.members, canLend: canLend)
-        guard candidates.count > 1 else { return asSent }
+        let ownOff = sender.ownOff == true && sender.borrowsFrom?.isEmpty == false
+        guard candidates.count > 1 || ownOff else { return asSent }
         // One account is one candidate whichever name it came under, so a
         // name the relay did not count stands for the one it did: a choice
         // made in the dropdown, and equally the name that last answered, once
@@ -199,7 +201,7 @@ actor PoolState {
             // alone isn't reason to switch it to a different account.
             let keepSender = member.id == own && bound && holder == nil
             return PoolPolicy.Account(id: member.id, limits: limits[key],
-                                      usable: member.id == own || canLend(member),
+                                      usable: member.id == own ? !ownOff : canLend(member),
                                       shut: family.flatMap { shut[key]?[$0] }.map { $0 > now } ?? false,
                                       weeklyTarget: keepSender ? nil : member.weeklyTarget)
         }
@@ -209,6 +211,11 @@ actor PoolState {
                                    first: first,
                                    ownFirst: configuration.ownFirst ?? false,
                                    family: family, now: now)
+        if ownOff {
+            ids.removeAll { $0 == own }
+            if ids.isEmpty, let soonest = PoolPolicy.soonest(accounts, family: family, now: now) { ids = [soonest] }
+            return ids.map { id in Attempt(member: id, token: candidates.first { $0.id == id }?.token) }
+        }
         // The last word is always the sender's own account, asked again if it
         // was asked already: whatever the lent accounts answered last — a
         // refused login, a plan without the model, a limit with their own
