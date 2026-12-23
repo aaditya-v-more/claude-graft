@@ -12,11 +12,11 @@ namespace ClaudeGraft.Core;
 /// </summary>
 public static class PoolCompaction
 {
-    public const string Haiku = "haiku", Sonnet = "sonnet", Off = "off";
-    public static readonly string[] Writers = [Haiku, Sonnet, Off];
+    public const string Off = "off", Haiku = "haiku", Sonnet = "sonnet";
+    public static readonly string[] Writers = [Off, Haiku, Sonnet];
 
     /// Null where the conversation moves whole.
-    public static string? Model(string? writer) => writer switch { Off => null, Sonnet => "claude-sonnet-5-6", _ => "claude-haiku-5-5" };
+    public static string? Model(string? writer) => writer switch { Haiku => "claude-haiku-5-5", Sonnet => "claude-sonnet-5-6", _ => null };
 
     /// Claude Code reads both numbers and keeps the more of the conversation
     /// word for word the closer they are.

@@ -6,10 +6,11 @@ Asked for by the owner on 23 December 2026: when a conversation goes to another
 account because the first ran out, or by hand, compact it on the way with a
 cheap model. The next account holds none of its prompt cache, so its first
 request writes the whole conversation again at the price of the conversation's
-own model. **Compact before changing accounts**, on the Accounts page, is
-Haiku unless Sonnet or Off is chosen. It is one setting for everything that
-shares, kept as `compactWith` in `usage-sharing.json`; absent or unknown is
-Haiku. Off is there because compacting loses detail.
+own model. **Compact before changing accounts**, on the Accounts page, is Off
+until Haiku or Sonnet is chosen. It first defaulted to Haiku; the owner made it
+opt-in the same day, before any release, and compacting does lose detail. It is
+one setting for everything that shares, kept as `compactWith` in
+`usage-sharing.json`; absent or unknown is Off.
 
 **Claude Code does the compacting; the relay only asks for it.** There is
 nothing to install in a Claude. Claude Code answers `prompt is too long: N

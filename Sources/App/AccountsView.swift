@@ -26,10 +26,11 @@ struct AccountsView: View {
         is passed over wherever it stands: a model one account has run out of \
         starts on the next, while the other models still start on the first.
 
-        A long conversation is compacted before it moves, the way Claude Code \
-        compacts one that has filled up: the latest messages stay as they are, and \
-        some detail of the earlier ones is lost. Pi's conversations move whole, \
-        and so do all of them where Claude Code's own auto-compact is off.
+        A conversation moves whole unless you choose a model to compact it first. \
+        A long one is then compacted the way Claude Code compacts one that has \
+        filled up: the latest messages stay as they are, and some detail of the \
+        earlier ones is lost. Pi's conversations always move whole, and so do all \
+        of them where Claude Code's own auto-compact is off.
 
         With Auto-start on, an account is sent one short message whenever its \
         five-hour window has run out, so the next window is already counting \
@@ -63,13 +64,13 @@ struct AccountsView: View {
                 }
                 if pool.sharesAnything {
                     Picker(selection: Binding(get: { pool.sharing.compactor }, set: { pool.setCompactor($0) })) {
+                        Text("Off").tag(PoolCompaction.Writer.off)
                         Text(verbatim: "Haiku").tag(PoolCompaction.Writer.haiku)
                         Text(verbatim: "Sonnet").tag(PoolCompaction.Writer.sonnet)
-                        Text("Off").tag(PoolCompaction.Writer.off)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Compact before changing accounts")
-                            Text("This model summarizes a long conversation before another account answers it, so less of that account is used.")
+                            Text("The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

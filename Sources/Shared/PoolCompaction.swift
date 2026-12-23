@@ -8,13 +8,13 @@ import Foundation
 /// has a cheaper model write the summary.
 enum PoolCompaction {
     enum Writer: String, CaseIterable {
-        case haiku, sonnet, off
+        case off, haiku, sonnet
 
         var model: String? {
             switch self {
+            case .off: return nil
             case .haiku: return "claude-haiku-5-5"
             case .sonnet: return "claude-sonnet-5-6"
-            case .off: return nil
             }
         }
     }

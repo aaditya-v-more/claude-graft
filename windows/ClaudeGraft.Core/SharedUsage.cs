@@ -11,7 +11,7 @@ public sealed record UsageSharing
     public List<string> Order { get; init; } = [];
     public bool ReturnToPreferred { get; init; }
     /// Which model compacts a long conversation before it changes accounts, as
-    /// PoolCompaction names them; null is the first.
+    /// PoolCompaction names them; null is none, so it moves whole.
     public string? CompactWith { get; init; }
     public Dictionary<string, List<string>> Lenders { get; init; } = new();
     public Dictionary<string, int> WeeklyTargets { get; init; } = new();
