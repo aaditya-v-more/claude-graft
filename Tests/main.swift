@@ -1766,6 +1766,9 @@ do {
     check(reopened.showFrontIcon, "the icon of the Claude in front is shown unless somebody turns it off")
     reopened.showFrontIcon = false
     check(!AppSettings(defaults: suite).showFrontIcon, "and turning it off survives a restart")
+    check(reopened.showChatTitle, "the conversation's title runs across the bar unless somebody turns it off")
+    reopened.showChatTitle = false
+    check(!AppSettings(defaults: suite).showChatTitle, "and turning that off survives a restart")
 
     check(UpdatePolicy.sparkleChecksOnItsOwn(holding: false),
           "without a hold, Sparkle's schedule finds and installs updates as it always has")
@@ -10178,7 +10181,7 @@ do {
         encoding: .utf8)) ?? ""
     check(bar.contains("if wasShowing, let subject { keepReachable(subject) }")
             && bar.contains("guard let self, self.tickerSubject == subject, self.tickerText != nil, !self.isShowing")
-            && bar.contains("let text = subject == tickerRefused ? nil : words"),
+            && bar.contains("let text = settings.showChatTitle && subject != tickerRefused ? words : nil"),
           "text that pushes the item out of a full bar gives way, and stays out for that conversation or choice")
     check(bar.contains("item?.menu = menu\n        button.performClick(nil)\n        item?.menu = nil")
             && !bar.contains("menu.popUp(positioning:"),
@@ -10508,6 +10511,11 @@ do {
             && bar.contains("let answering = waiting ?? named.flatMap")
             && NewChatTicker.next("Claude 2") == "Next: Claude 2",
           "while a choice waits, the bar names it, lights it and shows its figure in place of the conversation on screen")
+    check(bar.contains("let text = settings.showChatTitle && subject != tickerRefused ? words : nil")
+            && bar.contains("|| text != tickerText\n")
+            && (bar.components(separatedBy: "settings.$showChatTitle").last?.components(separatedBy: ".store(in:").first ?? "")
+                .contains("showNewChat()"),
+          "turning the title off takes the text out at once, and leaves the right click and the spoken title their conversation")
     let rows = source("Sources/App/SharedUsageSection.swift")
     check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
           "the dropdown offers the next conversation even with no conversation listed")
