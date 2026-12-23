@@ -247,6 +247,8 @@
 "Show the icon of the Claude in front" = "Показывать иконку активного Claude";
 "Show the name of the Claude in front" = "Показывать имя активного Claude";
 "The menu bar shows which Claude you're using, beside that account's usage. The Dock can't: macOS calls every running Claude “Claude”." = "Строка меню показывает, какой Claude вы используете, рядом с данными об использовании этой учётной записи. Dock так не умеет: macOS называет каждый запущенный Claude «Claude».";
+"Show the title of the conversation in front" = "Показывать название активного разговора";
+"The title and the account answering it run beside the usage while the Claude in front draws on another account. With this off, right-click the item to see or move the conversation." = "Название и аккаунт, который отвечает, бегут рядом с расходом, пока активный Claude использует другой аккаунт. Если выключить, разговор можно посмотреть и перенести, щёлкнув значок правой кнопкой мыши.";
 "About %@" = "Подробнее: %@";
 "Running" = "Запущен";
 "Start Session for %@" = "Запустить сессию для %@";

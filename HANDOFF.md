@@ -5,8 +5,9 @@
 The next build adds per-account weekly targets and lender usage (#78),
 optional return to the preferred account and lasting manual choices (#86), an
 optional custom base for new Mac profiles (#80), Use own account under Shared
-usage (#90), and compacting a long conversation before another account answers
-it (#92). Automatic return and compacting are off by default, and own accounts
+usage (#90), compacting a long conversation before another account answers it
+(#92), and on Mac a switch for the conversation title in the menu bar.
+Automatic return and compacting are off by default; own accounts and the title
 are on. The Mac launcher changed, so its version stamp had to change. No
 release, tag, feed, download or cask change. The public versions remain Mac
 2.3.3 and Windows 2.2.0.

@@ -247,6 +247,8 @@
 "Show the icon of the Claude in front" = "Show the icon of the Claude in front";
 "Show the name of the Claude in front" = "Show the name of the Claude in front";
 "The menu bar shows which Claude you're using, beside that account's usage. The Dock can't: macOS calls every running Claude “Claude”." = "The menu bar shows which Claude you're using, beside that account's usage. The Dock can't: macOS calls every running Claude “Claude”.";
+"Show the title of the conversation in front" = "Show the title of the conversation in front";
+"The title and the account answering it run beside the usage while the Claude in front draws on another account. With this off, right-click the item to see or move the conversation." = "The title and the account answering it run beside the usage while the Claude in front draws on another account. With this off, right-click the item to see or move the conversation.";
 "About %@" = "About %@";
 "Running" = "Running";
 "Start Session for %@" = "Start Session for %@";
