@@ -44,6 +44,9 @@ public sealed record PoolConfiguration
     public bool Enabled { get; init; }
     public IReadOnlyList<string>? Order { get; init; }
     public bool ReturnToPreferred { get; init; }
+    /// The model that writes a long conversation's summary before another
+    /// account answers it. Null moves it whole.
+    public string? CompactModel { get; init; }
     public IReadOnlyList<PoolMember> Members { get; init; } = [];
     /// Conversations somebody moved by hand, by session, to the member that
     /// should answer them.

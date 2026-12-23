@@ -38,6 +38,12 @@ public sealed partial class AccountsPage : Page
         if (!_drawing) SaveSharing(sharing => sharing with { ReturnToPreferred = ReturnSwitch.IsOn });
     }
 
+    private void CompactBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_drawing && CompactBox.SelectedIndex is >= 0 and var picked)
+            SaveSharing(sharing => sharing with { CompactWith = picked == 0 ? null : PoolCompaction.Writers[picked] });
+    }
+
     private void Save(List<string> order) => SaveSharing(sharing => sharing with { Order = order });
 
     private void SaveSharing(Func<UsageSharing, UsageSharing> change)
@@ -76,6 +82,8 @@ public sealed partial class AccountsPage : Page
             Mode.Visibility = _order.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             ReturnSwitch.IsOn = sharing.ReturnToPreferred;
             ReturnCard.Visibility = SettingsCard.Shown(_order.Count > 1 && sharing.Order.Count > 0);
+            CompactBox.SelectedIndex = Math.Max(0, Array.IndexOf(PoolCompaction.Writers, sharing.CompactWith));
+            CompactCard.Visibility = SettingsCard.Shown(sharing.Lenders.Values.Any(lenders => lenders.Count > 0));
 
             // The kept switches leave their old rows first, or adding one to a new row throws.
             foreach (var old in Rows.Children.OfType<Panel>())

@@ -158,6 +158,11 @@ final class Exchange {
         let attempts = await state.plan(own: own, session: session, pinned: routing.mustStayWithSender,
                                         bound: continuing || routing.carriesBoundReasoning,
                                         family: family, begins: begins)
+        let purpose = door == nil ? PoolCompaction.purpose(head.value("x-claude-code-request-class")) : .other
+        var summary: (body: Data, model: String)?
+        if purpose == .summary, let session, let model = await state.summaryModel(for: session) {
+            summary = PoolCompaction.summaryRequest(body, by: model).map { ($0, model) }
+        }
 
         var passed: [PoolPass] = []
         var index = 0
@@ -169,9 +174,24 @@ final class Exchange {
             let attempt = attempts[index]
             let last = index == attempts.count - 1
             let borrowed = attempt.token != nil
+            // A continued thread carries its newest turn alone. The account it
+            // moves to asks for the rest, and that request is the one to judge.
+            if purpose == .turn, !begins, !continuing, !detour, !routing.mustStayWithSender, let session, let member = attempt.member,
+               passed.allSatisfy({ $0.reason == .full || $0.reason == .login }),
+               await state.moves(session, from: own, to: member, family: family) {
+                let length = PoolCompaction.length(of: body)
+                if length >= PoolCompaction.worthwhile, PoolCompaction.isOn() {
+                    await state.askedToCompact(session)
+                    Diagnostics.note("relay asked to compact", ["session": String(session.prefix(8)),
+                                                                "to": member, "tokens": length])
+                    try? await client.send(HTTPMessage.failure(400, "Bad Request", PoolCompaction.refusal,
+                                                               type: "invalid_request_error"))
+                    return false
+                }
+            }
             // A lent account's refusal is read to tell what it refuses, and a
             // compressed one cannot be.
-            let request = HTTPMessage.request(head, body: body,
+            let request = HTTPMessage.request(head, body: summary?.body ?? body,
                                               authorization: attempt.token.map { "Bearer \($0)" },
                                               plainAnswer: borrowed)
             let answer: (head: HTTPHead, raw: Data)
@@ -203,6 +223,21 @@ final class Exchange {
                 await state.observe(member, answer.head.pairs)
                 var outcome = PoolPolicy.outcome(status: status, headers: answer.head.pairs,
                                                  borrowed: borrowed, now: Date())
+                if let writer = summary?.model {
+                    Diagnostics.note("relay summary", ["member": member, "model": writer, "status": status])
+                    var isOut = borrowed && status == 401
+                    if case .exhausted = outcome {
+                        isOut = answer.head.value("anthropic-ratelimit-unified-status") == "rejected"
+                    }
+                    // Whatever the cheaper model was refused for, the
+                    // conversation's own may still write it here.
+                    if status >= 400, !isOut {
+                        summary = nil
+                        connection?.close()
+                        connection = nil
+                        continue
+                    }
+                }
                 // Only the body tells a plan without the model from a busy service.
                 var credits = false
                 if status == 429, borrowed, !last, let said = try? await refusalBody(answer, method: head.method) {
@@ -275,10 +310,10 @@ final class Exchange {
                     continue
                 }
                 await state.served(by: member, from: own, session: session, status: status,
-                                   passedOver: passed, model: model,
+                                   passedOver: passed, model: summary?.model ?? model,
                                    threaded: routing.carriesThread,
                                    starts: begins,
-                                   prompted: routing.startsTurn, moves: !detour)
+                                   prompted: routing.startsTurn, moves: !detour, turn: purpose == .turn)
             }
             return try await deliver(answer, method: head.method, keepAlive: head.keepsAlive)
         }

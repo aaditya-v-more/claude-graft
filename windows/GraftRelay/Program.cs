@@ -346,6 +346,10 @@ public static class Program
                 case "--support" when next is not null: GraftPaths.ProfilesRootOverride = next; i++; break;
                 case "--upstream-loopback-port" when int.TryParse(next, out var up): options = options with { UpstreamLoopbackPort = up }; i++; break;
                 case "--command-line-settings" when next is not null: options = options with { CommandLineSettings = next }; i++; break;
+                // A test never reads this PC's own.
+                case "--claude-settings" when next is not null:
+                    PoolCompaction.SettingsFileOverride = Path.Combine(next, "settings.json");
+                    GraftPaths.ClaudeConfigFileOverride = Path.Combine(next, ".claude.json"); i++; break;
                 case "--pi-agent" when next is not null: options = options with { PiAgentDirectory = next }; i++; break;
                 case "--fixture-cli-peer": options = options with { FixtureCliPeer = true }; break;
                 case "--removal-check" when double.TryParse(next, System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0:

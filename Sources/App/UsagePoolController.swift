@@ -23,9 +23,17 @@ struct UsageSharing: Codable, Equatable {
     /// until the relay has been told so and has shown it was not taken.
     var next: [PoolNext]? = nil
     var weeklyTargets: [String: Int]? = nil
+    /// Which model compacts a long conversation before it changes accounts, as
+    /// `PoolCompaction.Writer` names them; nil is the first.
+    var compactWith: String? = nil
     /// The borrowers whose own account is turned off, so that only the
     /// accounts they draw on answer them.
     var ownOff: [String]? = nil
+
+    var compactor: PoolCompaction.Writer {
+        get { compactWith.flatMap(PoolCompaction.Writer.init) ?? .haiku }
+        set { compactWith = newValue == .haiku ? nil : newValue.rawValue }
+    }
 
     func usesOwn(_ claude: String) -> Bool { ownOff?.contains(claude) != true }
 
@@ -1189,6 +1197,15 @@ final class UsagePoolController: ObservableObject {
         save(next)
     }
 
+    func setCompactor(_ writer: PoolCompaction.Writer) {
+        var next = sharing
+        next.compactor = writer
+        save(next)
+    }
+
+    /// Nothing changes accounts until some Claude has one to draw on.
+    var sharesAnything: Bool { sharing.lenders.contains { !$0.value.isEmpty } }
+
     /// A terminal's own login may not belong to any desktop profile.
     var everyone: [String] {
         var rows = [Self.mainKey] + (store?.shortcuts ?? []).filter { $0.installedName != nil }.map(Self.key(for:))
@@ -1731,6 +1748,7 @@ final class UsagePoolController: ObservableObject {
         let holders = sharing.holders?.mapValues(\.to)
         let first = sharing.first
         let returnToPreferred = sharing.returnToPreferred
+        let compactModel = sharing.compactor.model
         // A choice may expire during sleep while this snapshot waits on the queue.
         let sent = Date()
         let waiting = choicesForRelay
@@ -1794,7 +1812,8 @@ final class UsagePoolController: ObservableObject {
             }
             let configuration = PoolConfiguration(enabled: true, members: members, assignments: assignments,
                                                   holders: holders, first: first,
-                                                  returnToPreferred: returnToPreferred, next: waiting)
+                                                  returnToPreferred: returnToPreferred, next: waiting,
+                                                  compactModel: compactModel)
             let journal = PoolEnvironment.readJournal()
             // Read before the relay is told anything: lines still in, or a
             // Claude Code that read them before they came out, need it up.

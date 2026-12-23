@@ -98,6 +98,7 @@ compile "$APP/Contents/MacOS/ClaudeGraft" \
     "$ROOT/Sources/Shared/ManualUpdates.swift" \
     "$ROOT/Sources/Shared/ClaudeUpdateGate.swift" \
     "$ROOT/Sources/Shared/UsagePool.swift" \
+    "$ROOT/Sources/Shared/PoolCompaction.swift" \
     "$ROOT/Sources/Shared/PoolEnvironment.swift" \
     "$ROOT/Sources/Shared/CommandLineEnvironment.swift" \
     "$ROOT/Sources/Shared/PiHarness.swift" \

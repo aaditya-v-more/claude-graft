@@ -1026,6 +1026,156 @@ response, payload, went = ask_thread("tok-OK", "o13", threaded("create"))
 check(response.status == 200 and [w["token"] for w in went] == ["tok-OL"] and holder("o13") == "OL",
       "and started again it is held by the account that answers now")
 
+# A long conversation is compacted before another account answers it. The relay
+# says once that it is too long, which Claude Code meets by asking for a
+# summary, and a cheaper model writes that.
+def pair(own, lender, observed, writer="claude-haiku-5-5", **more):
+    for id in (own, lender):
+        accounts.setdefault("tok-" + id, {"5h": 0.1, "7d": 0.1, "7d-reset": now + 5 * 86400, "reject": False})
+    control({"configure": dict({"enabled": True, "compactModel": writer, "first": [own], "members": [
+        dict(member(own, "tok-" + own, borrows=[lender]), limits=pushed(now + 5 * 86400, observed)),
+        dict(member(lender, "tok-" + lender), limits=pushed(now + 5 * 86400, observed))]}, **more)})
+def conversation(words=40000, **more):
+    return json.dumps(dict({"model": "claude-opus-5-6", "messages": [
+        {"role": "user", "content": [{"type": "text", "text": "word " * words, "cache_control": {"type": "ephemeral"}}]},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Edit", "input": {"cache_control": "kept"}}]},
+        {"role": "user", "content": "and now?"}]}, **more), separators=(",", ":")).encode()
+def sent(own, session, body=None, kind="main"):
+    response, payload, went = ask(conn, "tok-" + own, session=session, body=body or conversation(),
+                                  extra={"X-Claude-Code-Request-Class": kind} if kind else None)
+    return response, payload, went
+def names(went): return [w["token"][4:] for w in went]
+def too_long(response, payload):
+    error = json.loads(payload).get("error", {}) if response.status == 400 else {}
+    return error.get("type") == "invalid_request_error" and re.match(r"prompt is too long: \d+ tokens > \d+", error["message"])
+SUMMARY = conversation(system=[{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+                       tools=[{"name": "Edit", "input_schema": {"type": "object"}, "cache_control": {"type": "ephemeral"}}],
+                       fallbacks=[{"model": "claude-opus-5-5"}], speed="fast", max_tokens=128000,
+                       output_config={"effort": "max", "task_budget": {"type": "tokens", "total": 9}})
+
+pair("QA", "QB", 200)
+response, payload, went = sent("QA", "q1")
+check(response.status == 200 and names(went) == ["QA"], "a long conversation is answered whole where it already is")
+accounts["tok-QA"]["reject"] = True
+response, payload, went = sent("QA", "q1")
+check(too_long(response, payload) and names(went) == ["QA"],
+      "once its account is full it is asked to compact, and the next account is sent nothing")
+response, payload, went = sent("QA", "q1", SUMMARY, "compaction")
+asked_for = json.loads(went[0]["body"])
+written = json.loads(SUMMARY)
+check(response.status == 200 and names(went) == ["QB"] and asked_for["model"] == "claude-haiku-5-5",
+      "the summary is written by Haiku, on the account the conversation is moving to")
+check(asked_for["messages"][1:] == written["messages"][1:]
+      and asked_for["messages"][0]["content"][0]["text"] == written["messages"][0]["content"][0]["text"]
+      and asked_for["tools"][0]["name"] == "Edit" and asked_for["max_tokens"] == 128000,
+      "from the whole of the conversation, what its tools were called with included")
+check("fallbacks" not in asked_for and "speed" not in asked_for
+      and asked_for["output_config"] == {"effort": "medium", "task_budget": {"type": "tokens", "total": 9}},
+      "with nothing asked of it that was meant for the conversation's own model")
+check("cache_control" not in json.dumps([asked_for["system"], asked_for["tools"], asked_for["messages"][0]]),
+      "and nothing cached, since no later request reads it")
+short = conversation(20)
+response, payload, went = sent("QA", "q1", short)
+check(response.status == 200 and names(went) == ["QB"] and went[0]["body"] == short,
+      "what is left goes to the new account exactly as Claude Code wrote it, for its own model")
+response, payload, went = sent("QA", "q1")
+check(response.status == 200 and names(went) == ["QB"], "and grown long again there, it is left alone")
+response, payload, went = sent("QA", "q1", SUMMARY, "compaction")
+check(went[0]["body"] == SUMMARY, "a summary Claude Code wants for itself is written by the conversation's own model")
+
+pair("QA", "QB", 201, holders={"q2": "QA"})
+response, payload, went = sent("QA", "q2")
+check(too_long(response, payload) and names(went) == [],
+      "a relay started since knows from Graft where a conversation was, and an account known to be full is not asked")
+check(too_long(*sent("QA", "q3")[:2]), "one it knows nothing of is taken to be leaving its own account")
+for session, body, kind, what in [
+        ("q4", short, "main", "a short conversation moves whole"),
+        ("q5", None, "subagent", "a subagent moves whole"),
+        ("q6", None, None, "a Claude Code that does not say what a request is for moves whole"),
+        ("q7", first_turn(b"claude-opus-5-6").replace(b'"hi"', b'"' + b"word " * 40000 + b'"'), "main",
+         "a long first message goes out whole, with nothing before it to summarize")]:
+    response, payload, went = sent("QA", session, body, kind)
+    check(response.status == 200 and names(went) == ["QB"], what)
+
+pair("QC", "QD", 202, writer="claude-sonnet-5-6")
+sent("QC", "q8")
+pair("QC", "QD", 203, writer="claude-sonnet-5-6", assignments={"q8": "QD"})
+response, payload, went = sent("QC", "q8")
+check(too_long(response, payload) and names(went) == [], "one moved by hand is compacted before it goes")
+accounts["tok-QD"]["lacks"] = [b"sonnet"]
+response, payload, went = sent("QC", "q8", SUMMARY, "compaction")
+check(response.status == 200 and names(went) == ["QD", "QD"]
+      and json.loads(went[0]["body"])["model"] == "claude-sonnet-5-6" and went[1]["body"] == SUMMARY,
+      "where the account cannot have Sonnet write it, the conversation's own model does, on that account")
+sent("QC", "q8", short)
+sent("QC", "q9")
+pair("QC", "QD", 204, writer="claude-sonnet-5-6", assignments={"q9": "QD"})
+sent("QC", "q9")
+sent("QC", "q9", SUMMARY, "compaction")
+response, payload, went = sent("QC", "q9", SUMMARY, "compaction")
+check(went[0]["body"] == SUMMARY, "a summary wanted a second time goes out as Claude Code wrote it")
+response, payload, went = sent("QC", "q9")
+check(response.status == 200 and names(went) == ["QD"], "and with none to be had, the conversation moves whole")
+pair("QC", "QD", 205, writer=None, assignments={"q10": "QD"})
+response, payload, went = sent("QC", "q10")
+check(response.status == 200 and names(went) == ["QD"], "with compacting turned off everything moves whole")
+
+pair("QE", "QF", 206)
+sent("QE", "q11")
+accounts["tok-QE"]["busy"] = 1
+response, payload, went = sent("QE", "q11")
+check(response.status == 200 and names(went) == ["QE", "QF"],
+      "an account that is only busy is not one the conversation leaves, so nothing is compacted")
+pair("QE", "QF", 207, assignments={"q12": "QF"})
+response, payload, went = sent("QE", "q12", conversation(container="c1"))
+check(response.status == 200 and names(went) == ["QE"], "nor is anything a request its own account alone can take")
+accounts["tok-QE"]["reject"] = accounts["tok-QF"]["reject"] = True
+sent("QE", "q13", kind="subagent")
+response, payload, went = sent("QE", "q13")
+check(response.status == 429, "with every account full Claude Code is told so, and is not asked to compact")
+
+# As it is kept: a thread, whose newest turn alone says nothing of its length.
+pair("QG", "QH", 208)
+def in_thread(kind, previous=None):
+    thread = {"type": kind}
+    if previous: thread["previous_message_id"] = previous
+    return conversation(thread=thread) if kind == "create" else \
+        json.dumps({"model": "claude-opus-5-6", "messages": [{"role": "user", "content": "hi"}], "thread": thread},
+                   separators=(",", ":")).encode()
+sent("QG", "q14", in_thread("create"))
+threads["m30"] = "tok-QG"
+pair("QG", "QH", 209, assignments={"q14": "QH"})
+response, payload, went = sent("QG", "q14", in_thread("continue", "m30"))
+check(response.status == 404 and names(went) == ["QH"], "a thread moved to another account is asked for whole, as before")
+response, payload, went = sent("QG", "q14", in_thread("create"))
+check(too_long(response, payload) and names(went) == [], "and the whole of it is compacted before that account sees it")
+sent("QG", "q14", SUMMARY, "compaction")
+response, payload, went = sent("QG", "q14", conversation(20, thread={"type": "create"}))
+check(response.status == 200 and names(went) == ["QH"] and holder("q14") == "QH", "then starts there as a thread of its own")
+
+# With automatic compaction off Claude Code shows the refusal and stops there.
+pair("QI", "QJ", 210, assignments={"q%d" % n: "QJ" for n in range(15, 22)})
+settings_file, config_file = os.path.join(work, "settings.json"), os.path.join(work, ".claude.json")
+def told(settings, config=None):
+    for path, held in ((settings_file, settings), (config_file, config)):
+        if held is not None:
+            with open(path, "w") as f: json.dump(held, f)
+        elif os.path.exists(path): os.remove(path)
+for n, (settings, config) in enumerate([({"autoCompactEnabled": False}, None), (None, {"autoCompactEnabled": False}),
+                                        ({"env": {"DISABLE_AUTO_COMPACT": "1"}}, None)]):
+    told(settings, config)
+    response, payload, went = sent("QI", "q%d" % (15 + n))
+    check(response.status == 200 and names(went) == ["QJ"],
+          "a Claude Code set not to compact by itself is never asked to (%d)" % n)
+told({"autoCompactEnabled": True}, {"autoCompactEnabled": False})
+check(too_long(*sent("QI", "q18")[:2]), "its settings file is the one that counts")
+told(None)
+response, payload, went = sent("QI", "q18")
+check(response.status == 200 and names(went) == ["QJ"], "a turn sent again with no summary asked for goes through whole")
+response, payload, went = sent("QI", "q19")
+check(response.status == 200 and names(went) == ["QJ"],
+      "and that Claude is not asked again, since it showed the refusal instead of compacting")
+
 control({"configure": {"enabled": False, "members": [member("A", "tok-A", borrows=["B", "C"]), member("B", "tok-B")]}})
 response, payload, went = ask(conn, "tok-A", session="s10")
 check([w["token"] for w in went] == ["tok-A"], "a pool switched off sends everything as Claude sent it")
