@@ -7,7 +7,7 @@ namespace ClaudeGraft.Core;
 public static class SharingText
 {
     public static string Explanation => L10n.Text(
-        "The Code tab in this Claude can be answered by the other Claudes chosen here. New conversations follow the order of use. By default, each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account. A long one is compacted first, by the model chosen under Accounts.");
+        "The Code tab in this Claude can be answered by the other Claudes chosen here. New conversations follow the order of use. By default, each conversation stays on its account while that account has room. Chats, artifacts, connectors and Claude in Chrome stay with this Claude's own account, and the Chat tab is never shared.\n\nA request answered by another account carries the conversation to that account. To have a long one compacted first, choose a model under Accounts.");
 
     public static string Label(IReadOnlyList<string> lenders, Func<string, string> nameOf) =>
         lenders.Count == 0 ? L10n.Text("Shared usage: off") : L10n.Format("Draws on {0}", string.Join(", ", lenders.Select(nameOf)));

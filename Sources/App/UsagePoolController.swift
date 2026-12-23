@@ -24,15 +24,15 @@ struct UsageSharing: Codable, Equatable {
     var next: [PoolNext]? = nil
     var weeklyTargets: [String: Int]? = nil
     /// Which model compacts a long conversation before it changes accounts, as
-    /// `PoolCompaction.Writer` names them; nil is the first.
+    /// `PoolCompaction.Writer` names them; nil is none, so it moves whole.
     var compactWith: String? = nil
     /// The borrowers whose own account is turned off, so that only the
     /// accounts they draw on answer them.
     var ownOff: [String]? = nil
 
     var compactor: PoolCompaction.Writer {
-        get { compactWith.flatMap(PoolCompaction.Writer.init) ?? .haiku }
-        set { compactWith = newValue == .haiku ? nil : newValue.rawValue }
+        get { compactWith.flatMap(PoolCompaction.Writer.init) ?? .off }
+        set { compactWith = newValue == .off ? nil : newValue.rawValue }
     }
 
     func usesOwn(_ claude: String) -> Bool { ownOff?.contains(claude) != true }

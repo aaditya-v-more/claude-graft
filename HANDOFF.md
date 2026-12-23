@@ -1,27 +1,28 @@
 # Claude Graft handoff
 
-## 2.3.4 development · 22 December 2026
+## 2.3.4 development · 23 December 2026
 
 The next build adds per-account weekly targets and lender usage (#78),
 optional return to the preferred account and lasting manual choices (#86), an
 optional custom base for new Mac profiles (#80), Use own account under Shared
 usage (#90), and compacting a long conversation before another account answers
-it. Automatic return is off by default, own accounts are on, and Haiku writes
-the summaries. The Mac launcher changed, so its version stamp had to change. No
+it (#92). Automatic return and compacting are off by default, and own accounts
+are on. The Mac launcher changed, so its version stamp had to change. No
 release, tag, feed, download or cask change. The public versions remain Mac
 2.3.3 and Windows 2.2.0.
 
-The Mac source with compacting passed 2,301 core and 234 relay checks, and
-5,121 layout checks in each of English and Russian, on macOS 27. Real Claude
-Code, 2.1.335 and 2.1.354, compacted and moved through its relay to a stand-in
-service. The 22 Pi checks last ran on `bbf4a47`. The 40 signed-out opening
-checks and the build for both architectures last ran on 21 December, before
-either of the last two features; run them again before a release.
+The Mac source passed 2,301 core and 234 relay checks and the build for both
+architectures on macOS 27, and 5,121 layout checks in each of English and
+Russian while Haiku was the default; the checks on the pull request run them
+again with it off. Real Claude Code, 2.1.335 and 2.1.354, compacted and moved
+through its relay to a stand-in service. The 22 Pi checks last ran on
+`bbf4a47`, and the 40 signed-out opening checks on 21 December, before either
+of the last two features; run them again before a release.
 
 Windows passed 935 tests in each of Debug and Release. On its development
-install the new setting was changed, kept through a restart and read in
-Russian. Real Claude Code has not been run through the Windows relay for this,
-and it is not a setup test.
+install the compacting setting started Off, was changed, kept through a restart
+and read in Russian. Real Claude Code has not been run through the Windows
+relay for this, and it is not a setup test.
 
 Next: with eligible test accounts run the
 [compacting case](Tests/manual/compact-before-moving.md), which settles whether

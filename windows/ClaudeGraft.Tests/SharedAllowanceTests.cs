@@ -58,17 +58,19 @@ public sealed class SharedAllowanceTests : IDisposable
         Assert.ThrowsAny<System.Text.Json.JsonException>(() => UsageSharing.Read());
     }
 
-    [Fact(DisplayName = "a conversation is compacted by Haiku until Sonnet is chosen or compacting is turned off")]
+    [Fact(DisplayName = "a conversation moves whole until Haiku or Sonnet is chosen to compact it")]
     public void CompactingSetting()
     {
         Directory.CreateDirectory(GraftPaths.OwnData);
         File.WriteAllText(UsageSharing.File, """{"lenders":{"main":["work"]}}""");
+        Assert.Null(PoolCompaction.Model(UsageSharing.Read().CompactWith));
+        (UsageSharing.Read() with { CompactWith = PoolCompaction.Haiku }).Save();
         Assert.Equal("claude-haiku-5-5", PoolCompaction.Model(UsageSharing.Read().CompactWith));
         (UsageSharing.Read() with { CompactWith = PoolCompaction.Sonnet }).Save();
         Assert.Equal("claude-sonnet-5-6", PoolCompaction.Model(UsageSharing.Read().CompactWith));
         (UsageSharing.Read() with { CompactWith = PoolCompaction.Off }).Save();
         Assert.Null(PoolCompaction.Model(UsageSharing.Read().CompactWith));
-        Assert.Equal("claude-haiku-5-5", PoolCompaction.Model("a later one"));
+        Assert.Null(PoolCompaction.Model("a later one"));
     }
 
     [Fact(DisplayName = "a conversation's length is its text, and a summary asked of another model keeps every character of it")]

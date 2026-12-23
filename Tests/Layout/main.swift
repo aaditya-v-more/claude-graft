@@ -738,8 +738,8 @@ for page in pages {
                     check(element("window.order.mode", in: tree)?.name == L10n.text("Order of use"),
                           "\(place): how the order is decided can be asked for by name")
                     let compact = element("window.order.compact", in: tree)
-                    check(compact?.name.contains(L10n.text("Compact before changing accounts")) == true && compact?.value == "Haiku",
-                          "\(place): what compacts a conversation is asked for by name and says Haiku (\(compact?.described ?? "missing"))")
+                    check(compact?.name.contains(L10n.text("Compact before changing accounts")) == true && compact?.value == L10n.text("Off"),
+                          "\(place): what compacts a conversation is asked for by name and is off until chosen (\(compact?.described ?? "missing"))")
                     for (profile, name) in [("Claude", "Claude"), ("Claude-2", "Claude 2"), ("lent-account", "lent@example.com")] {
                         check(element("window.\(profile).auto-session", in: tree)?.name
                                 == L10n.format("Start sessions automatically for %@", name),

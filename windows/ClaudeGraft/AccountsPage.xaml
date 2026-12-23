@@ -54,13 +54,13 @@
             </local:SettingsCard>
             <local:SettingsCard x:Name="CompactCard" Visibility="Collapsed" Glyph="&#xE73F;"
                                 local:Localized.Header="Compact before changing accounts"
-                                local:Localized.Description="This model summarizes a long conversation before another account answers it, so less of that account is used.">
+                                local:Localized.Description="The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.">
                 <ComboBox x:Name="CompactBox" MinWidth="120" SelectionChanged="CompactBox_SelectionChanged"
                           local:Localized.AutomationName="Compact before changing accounts"
                           AutomationProperties.AutomationId="order.compact">
+                    <ComboBoxItem local:Localized.Content="Off" />
                     <ComboBoxItem Content="Haiku" />
                     <ComboBoxItem Content="Sonnet" />
-                    <ComboBoxItem local:Localized.Content="Off" />
                 </ComboBox>
             </local:SettingsCard>
 

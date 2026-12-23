@@ -9,7 +9,7 @@ conversation, both accounts' order and targets. Do not run up usage to make an
 account full; moving the conversation by hand takes the same path.
 
 1. Open Accounts in Graft and find Compact before changing accounts.
-   Expect: it says Haiku.
+   Expect: it says Off, on a Graft where nobody has changed it. Choose Haiku.
 2. In Test A's Code tab start a session in the scratch folder. Send `Remember
    the word heron.`, then `Read the whole text file.`, then `Reply with the
    word ready.`
@@ -32,4 +32,4 @@ account full; moving the conversation by hand takes the same path.
 If step 3 or 5 logs a status of 400 or more, note it: the summary was then
 written by the conversation's own model.
 
-Afterwards choose Haiku again and delete the session this case started.
+Afterwards leave it Off and delete the session this case started.

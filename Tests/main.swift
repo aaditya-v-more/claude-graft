@@ -7911,17 +7911,17 @@ section("Compacting before another account answers")
 do {
     let old = Data(#"{"lenders":{"main":["work"]},"assignments":{}}"#.utf8)
     var sharing = try! JSONDecoder().decode(UsageSharing.self, from: old)
-    check(sharing.compactor == .haiku && sharing.compactor.model == "claude-haiku-5-5",
-          "a conversation is compacted by Haiku until somebody chooses otherwise")
-    sharing.compactor = .sonnet
-    sharing = try! JSONDecoder().decode(UsageSharing.self, from: try! JSONEncoder().encode(sharing))
-    check(sharing.compactor.model == "claude-sonnet-5-6", "Sonnet, once chosen, stays chosen")
+    check(sharing.compactor == .off && sharing.compactor.model == nil,
+          "a conversation moves whole until somebody chooses a model to compact it")
+    for (writer, model) in [(PoolCompaction.Writer.haiku, "claude-haiku-5-5"), (.sonnet, "claude-sonnet-5-6")] {
+        sharing.compactor = writer
+        sharing = try! JSONDecoder().decode(UsageSharing.self, from: try! JSONEncoder().encode(sharing))
+        check(sharing.compactor.model == model, "\(writer.rawValue), once chosen, stays chosen")
+    }
     sharing.compactor = .off
-    check(sharing.compactWith == "off" && sharing.compactor.model == nil, "and turned off, no model is named to the relay")
+    check(sharing.compactWith == nil && sharing.compactor.model == nil, "and turned off, no model is named to the relay")
     sharing.compactWith = "a later one"
-    check(sharing.compactor == .haiku, "a choice this version does not know reads as the first")
-    sharing.compactor = .haiku
-    check(sharing.compactWith == nil, "and the first is kept as no choice at all")
+    check(sharing.compactor == .off, "a choice this version does not know compacts nothing")
 
     let picture = #"{"messages":[{"role":"user","content":[{"type":"image","source":{"data":"\#(String(repeating: "A", count: 4000))"}},{"type":"text","text":"\#(String(repeating: "é", count: 400))"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"\#(String(repeating: "B", count: 4000))"}]}],"system":"\#(String(repeating: "C", count: 4000))"}"#
     let length = PoolCompaction.length(of: Data(picture.utf8))

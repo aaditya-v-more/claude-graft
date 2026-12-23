@@ -85,11 +85,12 @@ To switch back on the next turn, turn on **Return to the preferred account**
 under **Accounts → My order**. Choosing an account for one conversation
 overrides the order until you choose **Automatic**. Usage limits still apply.
 
-When a long conversation does move, because its account ran out or because you
-moved it, Claude Code compacts it first, so the next account has less to read.
-Haiku writes the summary. Under **Accounts** you can pick Sonnet, or turn
-compacting off: the latest messages are kept word for word, but some detail of
-the earlier ones is lost. Pi's conversations move whole.
+When a conversation does move, because its account ran out or because you moved
+it, it moves whole. To have a long one compacted first, so the next account has
+less to read, set **Accounts → Compact before changing accounts** to Haiku or
+Sonnet. That model writes the summary. The latest messages are kept word for
+word, but some detail of the earlier ones is lost. Pi's conversations always
+move whole.
 
 **Claude Code CLI too.** Claude Code run from a terminal, an editor or an app
 like T3 Code can draw on the same accounts. A second menu bar item lists recent
