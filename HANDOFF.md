@@ -12,11 +12,11 @@ are on. The Mac launcher changed, so its version stamp had to change. No
 release, tag, feed, download or cask change. The public versions remain Mac
 2.3.3 and Windows 2.2.0.
 
-The Mac source passed 2,301 core and 234 relay checks and the build for both
-architectures on macOS 27, and 5,121 layout checks in each of English and
-Russian while Haiku was the default; the checks on the pull request run them
-again with it off. Real Claude Code, 2.1.335 and 2.1.354, compacted and moved
-through its relay to a stand-in service. The 22 Pi checks last ran on
+At `eefb5dc` the Mac source passed 2,304 core and 234 relay checks, the build
+for both architectures, and 5,122 layout checks in each of English and Russian.
+On a clean Mac the title switch took the text out of the menu bar and put it
+back, with an invented conversation. Real Claude Code, 2.1.335 and 2.1.354,
+compacted and moved through its relay to a stand-in service. The 22 Pi checks last ran on
 `bbf4a47`, and the 40 signed-out opening checks on 21 December, before either
 of the last two features; run them again before a release.
 
