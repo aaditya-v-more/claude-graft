@@ -163,6 +163,23 @@ any shortcut running every instance of `Claude.app` is somebody else's profile.
 `launch` passes `-n` for that reason, and passes no `--user-data-dir` at all for
 the main profile, whose only mark is that absence.
 
+## Windows: a Claude inherits Graft's priority
+
+H.NotifyIcon's `ForceCreate()` turns Efficiency Mode on unless told otherwise:
+Idle priority and throttled execution for the whole process. Windows hands an
+Idle parent's class to its children, so every Claude and relay Graft started
+was Idle too. On an unloaded machine nothing shows. On a Windows PC busy with
+builds, 22 Dec 2026, a Claude opened by Graft had its main process blocked for
+468 seconds of its first 19 minutes, while the main Claude, not started by
+Graft, was blocked for 9 seconds in 31. Both tray icons now pass
+`enablesEfficiencyMode: false`.
+
+That only leaves the priority alone; it does not raise one already Idle. An
+older Graft starts the updater, which starts the new Graft, so the first run
+after an update would inherit Idle once more. Quitting would not clear the
+relay: it outlives Graft, and the next start keeps one of the same build. So
+`Main` sets normal priority itself, before it opens a link or starts anything.
+
 ## Recognising a running Claude
 
 Claude launched the ordinary way carries **no `--user-data-dir` at all**, so the
