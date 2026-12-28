@@ -140,6 +140,7 @@ public sealed partial class AccountsPage : Page
             ReturnCard.Visibility = SettingsCard.Shown(_order.Count > 1 && sharing.Order.Count > 0);
             CompactBox.SelectedIndex = Math.Max(0, Array.IndexOf(PoolCompaction.Writers, sharing.CompactWith));
             CompactCard.Visibility = SettingsCard.Shown(sharing.Lenders.Values.Any(lenders => lenders.Count > 0));
+            ChangingSection.Visibility = SettingsCard.Shown(ReturnCard.Visibility == Visibility.Visible || CompactCard.Visibility == Visibility.Visible);
 
             var canReorder = _order.Count > 1;
             OrderList.CanDragItems = canReorder;

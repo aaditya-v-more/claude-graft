@@ -642,7 +642,7 @@ public sealed partial class MainPage : Page
         {
             Title = L10n.Text("Shared usage"),
             Content = new TextBlock { Text = borrower is not null && UsageSharing.IsExternal(borrower)
-                ? ExternalBorrowerView.Explanation : SharingText.Explanation, TextWrapping = TextWrapping.Wrap },
+                ? ExternalBorrowerView.Explanation(borrower) : SharingText.Explanation, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = agree ? L10n.Text("Turn On") : "",
             CloseButtonText = agree ? L10n.Text("Cancel") : L10n.Text("OK"),
             DefaultButton = agree ? ContentDialogButton.Close : ContentDialogButton.None,

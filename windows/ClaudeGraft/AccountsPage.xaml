@@ -63,26 +63,30 @@
                     </Style>
                 </ListView.ItemContainerStyle>
             </ListView>
-            <local:SettingsCard x:Name="ReturnCard" Visibility="Collapsed" Glyph="&#xE8AB;"
-                                local:Localized.Header="Return to the preferred account"
-                                local:Localized.Description="When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.">
-                <Grid Width="40">
-                    <ToggleSwitch x:Name="ReturnSwitch" Style="{StaticResource CardSwitch}" Toggled="ReturnSwitch_Toggled"
-                                  local:Localized.AutomationName="Return to the preferred account"
-                                  AutomationProperties.AutomationId="order.return" />
-                </Grid>
-            </local:SettingsCard>
-            <local:SettingsCard x:Name="CompactCard" Visibility="Collapsed" Glyph="&#xE73F;"
-                                local:Localized.Header="Compact before changing accounts"
-                                local:Localized.Description="The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.">
-                <ComboBox x:Name="CompactBox" MinWidth="120" SelectionChanged="CompactBox_SelectionChanged"
-                          local:Localized.AutomationName="Compact before changing accounts"
-                          AutomationProperties.AutomationId="order.compact">
-                    <ComboBoxItem local:Localized.Content="Off" />
-                    <ComboBoxItem Content="Haiku" />
-                    <ComboBoxItem Content="Sonnet" />
-                </ComboBox>
-            </local:SettingsCard>
+            <StackPanel x:Name="ChangingSection" Visibility="Collapsed" Margin="0,8,0,0" Spacing="12">
+                <TextBlock local:Localized.Text="Changing accounts" Style="{StaticResource BodyStrongTextBlockStyle}"
+                           AutomationProperties.HeadingLevel="Level2" />
+                <local:SettingsCard x:Name="ReturnCard" Visibility="Collapsed" Glyph="&#xE8AB;"
+                                    local:Localized.Header="Return to the preferred account"
+                                    local:Localized.Description="When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.">
+                    <Grid Width="40">
+                        <ToggleSwitch x:Name="ReturnSwitch" Style="{StaticResource CardSwitch}" Toggled="ReturnSwitch_Toggled"
+                                      local:Localized.AutomationName="Return to the preferred account"
+                                      AutomationProperties.AutomationId="order.return" />
+                    </Grid>
+                </local:SettingsCard>
+                <local:SettingsCard x:Name="CompactCard" Visibility="Collapsed" Glyph="&#xE73F;"
+                                    local:Localized.Header="Compact before changing accounts"
+                                    local:Localized.Description="The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.">
+                    <ComboBox x:Name="CompactBox" MinWidth="120" SelectionChanged="CompactBox_SelectionChanged"
+                              local:Localized.AutomationName="Compact before changing accounts"
+                              AutomationProperties.AutomationId="order.compact">
+                        <ComboBoxItem local:Localized.Content="Off" />
+                        <ComboBoxItem Content="Haiku" />
+                        <ComboBoxItem Content="Sonnet" />
+                    </ComboBox>
+                </local:SettingsCard>
+            </StackPanel>
 
             <TextBlock x:Name="NoAccounts" local:Localized.Text="No accounts are signed in. Add one from a Claude's Shared usage."
                        TextWrapping="Wrap" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"

@@ -7,7 +7,9 @@ namespace ClaudeGraft;
 /// What the Command Line and Pi pages say about their login and route, and the menu that adds accounts to either.
 internal static class ExternalBorrowerView
 {
-    public static string Explanation => L10n.Text("Model requests can be answered by the accounts chosen here. By default, each conversation stays on its answering account while that account has room. A request answered by another account carries the conversation to that account.");
+    public static string Explanation(string key) => L10n.Text("Model requests can be answered by the accounts chosen here. By default, each conversation stays on its answering account while that account has room. A request answered by another account carries the conversation to that account.")
+        // Pi compacts for itself, so the setting never reaches it.
+        + (key == UsageSharing.CliKey ? " " + L10n.Text("To have a long one compacted first, choose a model under Accounts.") : "");
 
     internal static BorrowerAccount? OwnOf(string key) => App.SharingResult?.Borrowers.GetValueOrDefault(key)?.Account
         ?? (key == UsageSharing.CliKey ? BorrowerAccount.CommandLine() : null);

@@ -80,12 +80,28 @@ public sealed class SharedAllowanceTests : IDisposable
         var picture = $$$"""{"messages":[{"content":[{"source":{"data":"{{{new string('A', 4000)}}}"}},{"type":"text","text":"{{{new string('é', 400)}}}"},{"signature":"{{{new string('B', 4000)}}}"}]}],"system":"{{{new string('C', 4000)}}}"}""";
         Assert.InRange(PoolCompaction.Length(B(picture)), 100, 120);
         Assert.Equal(0, PoolCompaction.Length(B("[1]")));
+        Assert.Equal(100, PoolCompaction.Length(B($$$"""{"messages":[{"content":"{{{string.Concat(Enumerable.Repeat("\\n\\u00e9", 200))}}}"}]}""")));
+        Assert.True(PoolCompaction.Length(B("""{"messages":[{"content":"\ud83d and more"}]}""")) > 0);
         Assert.Null(PoolCompaction.SummaryRequest(B("no"), "m"));
         var asked = System.Text.Json.JsonDocument.Parse(PoolCompaction.SummaryRequest(B("""{"model":"a","max_tokens":5,"messages":[{"content":"a/b \u00e9 😀"}]}"""), "m")!).RootElement;
         Assert.Equal("m", asked.GetProperty("model").GetString());
         Assert.Equal(5, asked.GetProperty("max_tokens").GetInt32());
         Assert.Equal("a/b é 😀", asked.GetProperty("messages")[0].GetProperty("content").GetString());
         Assert.False(asked.TryGetProperty("output_config", out _));
+    }
+
+    [Fact(DisplayName = "automatic compaction switched off is seen in settings saved with a byte order mark")]
+    public void CompactingSwitchedOff()
+    {
+        Directory.CreateDirectory(GraftPaths.OwnData);
+        var settings = Path.Combine(GraftPaths.OwnData, "claude-settings.json");
+        PoolCompaction.SettingsFileOverride = settings;
+        try
+        {
+            File.WriteAllText(settings, """{"autoCompactEnabled":false}""", new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            Assert.False(PoolCompaction.IsOn());
+        }
+        finally { PoolCompaction.SettingsFileOverride = null; }
     }
 
     [Fact(DisplayName = "a deleted Claude leaves every list that named it, as a borrower and as a lender")]

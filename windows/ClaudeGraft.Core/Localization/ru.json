@@ -73,6 +73,7 @@
   "By weekly reset": "По недельному сбросу",
   "My order": "Свой порядок",
   "Order of use": "Порядок использования",
+  "Changing accounts": "Смена учётной записи",
   "Compact before changing accounts": "Сжимать перед сменой учётной записи",
   "The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.": "Выбранная модель кратко пересказывает длинный разговор, прежде чем на него ответит другая учётная запись, чтобы расходовать меньше её лимита. Часть ранних подробностей теряется.",
   "Return to the preferred account": "Возвращаться к приоритетной учётной записи",
@@ -826,6 +827,7 @@
 
   // Claude Code CLI and Pi
   "Model requests can be answered by the accounts chosen here. By default, each conversation stays on its answering account while that account has room. A request answered by another account carries the conversation to that account.": "На запросы к модели могут отвечать выбранные здесь аккаунты. По умолчанию каждый разговор остаётся на отвечающем аккаунте, пока у него есть запас. Если на запрос ответит другой аккаунт, разговор перейдёт к нему.",
+  "To have a long one compacted first, choose a model under Accounts.": "Чтобы длинный сначала сжимался, выберите модель в разделе «Учётные записи».",
   "Pi can be answered by the accounts added here. A new conversation goes to the first that has room, in the order set under Accounts, and by default stays on that account until it has no room left.": "На запросы Pi могут отвечать добавленные здесь аккаунты. Новый разговор попадает к первому аккаунту, у которого есть запас, в порядке, заданном на странице «Учётные записи», и по умолчанию остаётся на нём, пока запас не закончится.",
   "Graft puts claude-graft.ts in the extensions folder of Pi's agent folder and takes it out when this list is empty. Pi sessions started before a change keep what they started with, and go straight to Anthropic whenever the relay is not running.": "Graft кладёт claude-graft.ts в папку extensions внутри папки agent Pi и убирает его, когда список пуст. Сессии Pi, запущенные до изменения, сохраняют прежние настройки и обращаются напрямую к Anthropic, когда ретранслятор не работает.",
   "Pi keeps its own Anthropic login, made with /login inside Pi. Graft reads it only to know Pi's requests and whose login it is, and never signs Pi in or out.": "Pi хранит собственные данные входа в Anthropic, выполненного командой /login в Pi. Graft читает их только чтобы узнавать запросы Pi и чей это вход, и никогда не входит в Pi и не выходит из него.",

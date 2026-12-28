@@ -18,7 +18,8 @@ account full; moving the conversation by hand takes the same path.
    Send `Which word did I ask you to remember?`
    Expect: Claude Code says it is compacting, then answers `heron`. The list
    names the other account. `relay asked to compact` is in the log once, then
-   `relay summary` with `claude-haiku-5-5` and status 200.
+   `relay summary` with `claude-haiku-5-5` and status 200. Windows writes them
+   as `relay.asked-to-compact` and `relay.summary`.
 4. Send `Reply with the word again.`
    Expect: it answers at once, with no compacting.
 5. Choose Sonnet, quit Graft and open it again. Read the file again in the same

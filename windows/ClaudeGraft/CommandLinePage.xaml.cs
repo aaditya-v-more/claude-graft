@@ -23,7 +23,7 @@ public sealed partial class CommandLinePage : Page
         _id = key == UsageSharing.PiKey ? "pi" : "command-line";
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required;
-        SharingExplanation.Text = key == UsageSharing.PiKey ? PiExplanation : ExternalBorrowerView.Explanation;
+        SharingExplanation.Text = key == UsageSharing.PiKey ? PiExplanation : ExternalBorrowerView.Explanation(key);
         AutomationProperties.SetName(OwnSwitch, Spoken.UsesOwn(App.SharingName(key)));
         if (key == UsageSharing.PiKey) ForPi();
         Loaded += (_, _) =>
