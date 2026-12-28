@@ -57,6 +57,35 @@ public class AccountOrderTests
         Assert.Equal(["a", "b"], AccountOrder.Moved(["a", "b"], "x", 0));
     }
 
+    [Fact(DisplayName = "a sharing pass shows the relay accounts' meters new figures and never builds them again")]
+    public void KeepsMeters()
+    {
+        var page = AppSource("AccountsPage.xaml.cs");
+        Assert.DoesNotContain("Sections.Children.Clear()", page);
+        Assert.Contains("host.Meters.Show(figures, now)", page);
+        Assert.Contains("UpdateLender(_drawn[index]", AppSource("CommandLinePage.xaml.cs"));
+        Assert.Contains("Lenders[i].Take(lenders[i])", AppSource("ShortcutRow.cs"));
+    }
+
+    [Fact(DisplayName = "measuring the flyout's two groupings hides a relay account's card rather than making it again, and only moved figures sweep")]
+    public void KeepsFlyoutCards()
+    {
+        var flyout = AppSource("FlyoutView.Accounts.cs");
+        Assert.Contains("var cards = saved.Select(a =>", flyout);
+        Assert.Contains("card.SetShown(alone);", flyout);
+        Assert.Contains("was != (FiveHourValue, Week)) Pulse++;", flyout);
+        Assert.Contains("Visibility=\"{x:Bind CardVisibility, Mode=OneWay}\"", AppSource("FlyoutView.xaml"));
+    }
+
+    [Fact(DisplayName = "the flyout opens on a relay account's saved figures and eases to a new height when figures land")]
+    public void FlyoutUsesSavedFigures()
+    {
+        Assert.Contains("limits ??= Saved(card.AccountKey);", AppSource("FlyoutView.Accounts.cs"));
+        var flyout = AppSource("FlyoutView.xaml.cs");
+        Assert.Contains("Reshape(() => row.SetUsage(entry, Moved(row.ProfileDir, entry)));", flyout);
+        Assert.Contains("Reshape(() => { if (OpenForUsage) UpdateGroups(); else ShowStandaloneQuietly(); });", flyout);
+    }
+
     [Fact(DisplayName = "a redraw waits for a drag, a drop saves the order of the cards, and the menu still moves one without a pointer")]
     public void ReordersCards()
     {

@@ -176,6 +176,9 @@ public sealed class SharedAllowanceTests : IDisposable
         Assert.Equal(80, restored.Current(Now.AddHours(1))!.Week);
         Assert.Equal(0, restored.Current(Now.AddDays(1))!.Week);
         Assert.Null(restored.Current(Now.AddDays(8)));
+        var limits = restored.CurrentLimits(later)!;
+        Assert.Equal((.98, .8, later), (limits.FiveHour, limits.Week, limits.Observed));
+        Assert.Null(restored.CurrentLimits(Now.AddDays(8)));
         Assert.Null(restored.Latest(AnsweringAccount.FromLimits(Reading(81, null) with { Observed = Now.AddHours(1) }))
             .Current(Now.AddHours(2))!.FiveHour);
         Assert.Null(new SharingHistory().Get("user/other").LastUsed);

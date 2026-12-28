@@ -105,15 +105,28 @@ public sealed partial class CommandLinePage : Page
 
         var own = ExternalBorrowerView.OwnOf(_key);
         var accounts = PoolAccounts.Load();
-        Lenders.Children.Clear();
-        var stuck = 0;
-        foreach (var (key, index) in lenders.Select((k, i) => (k, i)))
+        var sameOrder = _drawn.Count == lenders.Count && _drawn.Zip(lenders).All(p => p.First.Key == p.Second);
+        if (!sameOrder)
         {
+            Lenders.Children.Clear();
+            _drawn.Clear();
+        }
+        var stuck = 0;
+        for (var index = 0; index < lenders.Count; index++)
+        {
+            var key = lenders[index];
             var state = SharingText.Condition(key, result, ExternalBorrowerView.IsOwn(key, own), DateTimeOffset.UtcNow);
             var troubled = SharingText.Troubled(key, result, ExternalBorrowerView.IsOwn(key, own), DateTimeOffset.UtcNow);
             if (troubled) stuck++;
-            Lenders.Children.Add(LenderRow(key, index, accounts,
-                state.Length == 0 ? L10n.Text("Checking its login…") : char.ToUpper(state[0]) + state[1..], troubled));
+            var shownState = state.Length == 0 ? L10n.Text("Checking its login…") : char.ToUpper(state[0]) + state[1..];
+            if (sameOrder)
+                UpdateLender(_drawn[index], accounts, shownState, troubled);
+            else
+            {
+                var row = LenderRow(key, index, accounts, shownState, troubled);
+                _drawn.Add(row);
+                Lenders.Children.Add(row.Root);
+            }
         }
         NoLenders.Visibility = lenders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AddLenderText.Text = lenders.Count == 0 ? L10n.Text("Add an Account") : L10n.Text("Add Another Account");
@@ -152,27 +165,31 @@ public sealed partial class CommandLinePage : Page
         AutomationProperties.SetName(StateRow, L10n.Format("Shared usage, {0}", text ?? ""));
     }
 
-    private UIElement LenderRow(string key, int index, IReadOnlyList<PoolAccount> accounts, string state, bool troubled)
+    private sealed record DrawnLender(string Key, Grid Root, StackPanel Who, Image Icon, TextBlock Name,
+        TextBlock Condition, Button Remove, LenderDetails Details);
+
+    private readonly List<DrawnLender> _drawn = [];
+
+    private DrawnLender LenderRow(string key, int index, IReadOnlyList<PoolAccount> accounts, string state, bool troubled)
     {
-        var name = App.SharingName(key);
         var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 10, 0, 10),
             BorderThickness = new Thickness(0, index == 0 ? 0 : 1, 0, 0), BorderBrush = Themed.Brush("DividerStrokeColorDefaultBrush") };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var who = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        var icon = new Image { Source = MainPage.PresetIcon(MainPage.PresetOf(key, accounts)), Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new Image { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         who.Children.Add(icon);
-        who.Children.Add(new TextBlock { Text = name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        AutomationProperties.SetName(who, $"{name}, {state}");
-        AutomationProperties.SetAutomationId(who, Spoken.Id(_id, key, "lender"));
+        var label = new TextBlock { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        who.Children.Add(label);
+        var id = Spoken.Id(_id, key, "lender");
+        AutomationProperties.SetAutomationId(who, id);
         row.Children.Add(who);
         var condition = new TextBlock
         {
-            Text = state, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = Themed.Brush(troubled ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush"),
         };
         AutomationProperties.SetAccessibilityView(condition, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         Grid.SetColumn(condition, 1);
@@ -182,8 +199,6 @@ public sealed partial class CommandLinePage : Page
             Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(4),
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
         };
-        ToolTipService.SetToolTip(remove, L10n.Text("Stop drawing on this account"));
-        AutomationProperties.SetName(remove, L10n.Format("Stop drawing on {0}", name));
         AutomationProperties.SetAutomationId(remove, Spoken.Id(_id, key, "lender.remove"));
         remove.Click += async (_, _) =>
         {
@@ -195,12 +210,28 @@ public sealed partial class CommandLinePage : Page
         row.Children.Add(remove);
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var details = SharingDetails.Read(key, accounts.FirstOrDefault(a => a.Id == key));
-        var panel = SharingDetails.Lender(details.Activity, Spoken.Id(_id, key, "lender"));
+        var panel = new LenderDetails(id);
         Grid.SetRow(panel, 1);
         Grid.SetColumnSpan(panel, 3);
         row.Children.Add(panel);
-        return row;
+        var drawn = new DrawnLender(key, row, who, icon, label, condition, remove, panel);
+        UpdateLender(drawn, accounts, state, troubled);
+        return drawn;
+    }
+
+    private void UpdateLender(DrawnLender drawn, IReadOnlyList<PoolAccount> accounts, string state, bool troubled)
+    {
+        var name = App.SharingName(drawn.Key);
+        drawn.Root.BorderBrush = Themed.Brush("DividerStrokeColorDefaultBrush");
+        drawn.Icon.Source = MainPage.PresetIcon(MainPage.PresetOf(drawn.Key, accounts));
+        drawn.Name.Text = name;
+        AutomationProperties.SetName(drawn.Who, $"{name}, {state}");
+        drawn.Condition.Text = state;
+        drawn.Condition.Foreground = Themed.Brush(troubled ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
+        ToolTipService.SetToolTip(drawn.Remove, L10n.Text("Stop drawing on this account"));
+        AutomationProperties.SetName(drawn.Remove, L10n.Format("Stop drawing on {0}", name));
+        var details = SharingDetails.Read(drawn.Key, accounts.FirstOrDefault(a => a.Id == drawn.Key));
+        drawn.Details.Show(details.Activity);
     }
 
     private void LenderMenu_Opening(object sender, object e) =>

@@ -14,6 +14,9 @@ public sealed record AccountActivity(Usage? Figures = null, DateTimeOffset? Last
     public Usage? Current(DateTimeOffset now) => UsageMonitor.AsCurrentFigure(Figures, now) is { } current
         ? UsageStatus.Rolled(current, now) : null;
 
+    public PoolLimits? CurrentLimits(DateTimeOffset now) => Current(now) is { } usage
+        ? PoolLimits.FromUsage(usage, usage.Sampled) : null;
+
     public string LastUsedText(DateTimeOffset now)
     {
         if (LastUsed is not { } at) return L10n.Text("Last used: not seen by Graft yet");

@@ -178,9 +178,22 @@ public sealed partial class AccountsPage : Page
             OrderList.Visibility = _order.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             NoAccounts.Visibility = _order.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            Sections.Children.Clear();
-            foreach (var account in accounts)
-                Sections.Children.Add(AccountSection(account, sharing, accounts, now, details[account.Id].Activity.Current(now)));
+            var accountIds = accounts.Select(a => a.Id).ToHashSet();
+            foreach (var id in _sections.Keys.Where(id => !accountIds.Contains(id)).ToArray())
+            {
+                Sections.Children.Remove(_sections[id].Root);
+                _sections.Remove(id);
+            }
+            for (var index = 0; index < accounts.Count; index++)
+            {
+                var account = accounts[index];
+                var host = UpdateAccountSection(account, sharing, accounts, now, details[account.Id].Activity.Current(now));
+                if (index >= Sections.Children.Count || !ReferenceEquals(host.Root, Sections.Children[index]))
+                {
+                    Sections.Children.Remove(host.Root);
+                    Sections.Children.Insert(index, host.Root);
+                }
+            }
         }
         finally { _drawing = false; }
     }
@@ -460,10 +473,32 @@ public sealed partial class AccountsPage : Page
         return button;
     }
 
-    private UIElement AccountSection(PoolAccount account, UsageSharing sharing, IReadOnlyList<PoolAccount> accounts,
+    private sealed record AccountSectionHost(StackPanel Root, ContentPresenter Header, Border Card,
+        StackPanel Above, UsageMeters Meters, ContentPresenter Below);
+
+    private readonly Dictionary<string, AccountSectionHost> _sections = new();
+
+    private AccountSectionHost UpdateAccountSection(PoolAccount account, UsageSharing sharing, IReadOnlyList<PoolAccount> accounts,
         DateTimeOffset now, Usage? figures)
     {
-        var section = new StackPanel { Spacing = 8 };
+        if (!_sections.TryGetValue(account.Id, out var host))
+        {
+            var root = new StackPanel { Spacing = 8 };
+            var headerHost = new ContentPresenter { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            var card = new Border { Style = (Style)Resources["Card"], Padding = new Thickness(16, 12, 16, 12) };
+            var body = new StackPanel { Spacing = 10 };
+            var above = new StackPanel { Spacing = 10 };
+            var meters = new UsageMeters("accounts." + account.Id);
+            var below = new ContentPresenter { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            body.Children.Add(above);
+            body.Children.Add(meters);
+            body.Children.Add(below);
+            card.Child = body;
+            root.Children.Add(headerHost);
+            root.Children.Add(card);
+            host = new(root, headerHost, card, above, meters, below);
+            _sections[account.Id] = host;
+        }
 
         var title = account.Title(accounts);
         var header = Columns(-1, -1, 1, -1);
@@ -484,11 +519,7 @@ public sealed partial class AccountsPage : Page
             AutomationProperties.SetAutomationId(updated, Spoken.Id("accounts", account.Id, "updated"));
             header.Children.Add(updated);
         }
-        section.Children.Add(header);
-
-        var card = new Border { Style = (Style)Resources["Card"], Padding = new Thickness(16, 12, 16, 12) };
-        var body = new StackPanel { Spacing = 10 };
-        card.Child = body;
+        host.Header.Content = header;
 
         var sameAs = account.AccountUuid is null ? null
             : _profiles.Where(p => Graft.Account(p.Value) == account.AccountUuid).Select(p => p.Key).FirstOrDefault();
@@ -503,15 +534,17 @@ public sealed partial class AccountsPage : Page
         if (SharingText.Troubled(account.Id, result, false, DateTimeOffset.UtcNow)) stateText.Foreground = Themed.Brush("SystemFillColorCautionBrush");
         AutomationProperties.SetAutomationId(stateText, Spoken.Id("accounts", account.Id, "state"));
         titleRow.Children.Add(stateText);
-        body.Children.Add(titleRow);
+        host.Above.Children.Clear();
+        host.Above.Children.Add(titleRow);
         if (account.KeepWarm && AutoStarter.Problem(account.Id) is { } problem)
         {
             var issue = new TextBlock { Text = problem, TextWrapping = TextWrapping.Wrap, Foreground = Themed.Brush("SystemFillColorCautionBrush") };
             AutomationProperties.SetAutomationId(issue, Spoken.Id("accounts", account.Id, "autoStartProblem"));
-            body.Children.Add(issue);
+            host.Above.Children.Add(issue);
         }
 
-        if (figures != null) body.Children.Add(SharingDetails.Meters(figures, now, "accounts." + account.Id));
+        host.Meters.Visibility = figures is null ? Visibility.Collapsed : Visibility.Visible;
+        if (figures != null) host.Meters.Show(figures, now);
 
         var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(account.Id)).Select(kv => App.SharingName(kv.Key)).ToList();
         var footer = Columns(1, -1, -1, -1);
@@ -535,10 +568,9 @@ public sealed partial class AccountsPage : Page
         footer.Children.Add(again);
         footer.Children.Add(rename);
         footer.Children.Add(remove);
-        body.Children.Add(footer);
+        host.Below.Content = footer;
 
-        section.Children.Add(card);
-        return section;
+        return host;
     }
 
     private async Task Warn(string title, string message)

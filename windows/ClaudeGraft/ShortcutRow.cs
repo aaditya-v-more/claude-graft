@@ -545,6 +545,11 @@ public sealed class ShortcutRow : INotifyPropertyChanged
                 Claude = this, Key = LenderLine.StagedPrefix + i, Name = l.Name, State = l.State,
                 Attention = l.Attention, Figures = l.Figures, First = i == 0,
             }).ToList();
+        if (Lenders.Count == lenders.Count && Lenders.Zip(lenders).All(p => p.First.Key == p.Second.Key))
+        {
+            for (var i = 0; i < Lenders.Count; i++) Lenders[i].Take(lenders[i]);
+            return;
+        }
         Lenders = lenders;
         Notify(nameof(Lenders));
         Notify(nameof(NoLendersVisibility));
@@ -556,7 +561,7 @@ public sealed class ShortcutRow : INotifyPropertyChanged
 }
 
 /// One account a Claude draws on: its name, how it stands, and its figures.
-public sealed class LenderLine
+public sealed class LenderLine : INotifyPropertyChanged
 {
     public required ShortcutRow Claude { get; init; }
     public required string Key { get; init; }
@@ -564,21 +569,56 @@ public sealed class LenderLine
     /// Keys of lenders the debug window made up, which nothing may save.
     public const string StagedPrefix = "staged:";
     public bool Staged => Key.StartsWith(StagedPrefix, StringComparison.Ordinal);
-    public required string Name { get; init; }
-    public string State { get; init; } = "";
-    public bool Attention { get; init; }
-    public string Figures { get; init; } = "";
-    public AccountActivity? Activity { get; init; }
-    public FrameworkElement? Details => Activity == null ? null : SharingDetails.Lender(Activity, Id);
+    public required string Name { get; set; }
+    public string State { get; set; } = "";
+    public bool Attention { get; set; }
+    public string Figures { get; set; } = "";
+    public AccountActivity? Activity { get; set; }
+    private LenderDetails? _details;
+    public FrameworkElement? Details
+    {
+        get
+        {
+            if (Activity == null) { _details = null; return null; }
+            var details = new LenderDetails(Id);
+            details.Show(Activity);
+            _details = details;
+            return details;
+        }
+    }
     /// Lines go between rows, so the first has none above it and the last none below.
-    public bool First { get; init; }
+    public bool First { get; set; }
     public Thickness Rule => new(0, First ? 0 : 1, 0, 0);
     /// The account's colour, as its Claude's icon wears it, so a row reads as the same account the sidebar shows.
-    public Microsoft.UI.Xaml.Media.ImageSource? Icon { get; init; }
+    public Microsoft.UI.Xaml.Media.ImageSource? Icon { get; set; }
     public Visibility IconVisibility => Icon is null ? Visibility.Collapsed : Visibility.Visible;
     public string Spoken => State.Length == 0 ? Name : $"{Name}, {State}";
     public string RemoveName => L10n.Format("Stop drawing on {0}", Name);
     public string RemoveId => Id + ".remove";
     public string Id => Spoken.Length == 0 ? "" : ClaudeGraft.Spoken.Id("manager", Claude.Key, "lender." + Key[^Math.Min(8, Key.Length)..]);
     public Brush StateBrush => Themed.Brush(Attention ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void Take(LenderLine fresh)
+    {
+        var hadActivity = Activity != null;
+        Name = fresh.Name;
+        State = fresh.State;
+        Attention = fresh.Attention;
+        Figures = fresh.Figures;
+        First = fresh.First;
+        Icon = fresh.Icon;
+        Activity = fresh.Activity;
+        foreach (var name in new[]
+        {
+            nameof(Name), nameof(State), nameof(Attention), nameof(Figures), nameof(First), nameof(Rule),
+            nameof(Icon), nameof(IconVisibility), nameof(Spoken), nameof(RemoveName), nameof(RemoveId),
+            nameof(Id), nameof(StateBrush),
+        }) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        if (hadActivity != (Activity != null))
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Details)));
+        else if (Activity != null)
+            _details?.Show(Activity);
+    }
 }
