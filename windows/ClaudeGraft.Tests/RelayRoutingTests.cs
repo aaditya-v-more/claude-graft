@@ -296,7 +296,8 @@ public sealed class RelayRoutingTests : IDisposable
         var start = new ProcessStartInfo(RelayExe())
         {
             ArgumentList = { "--port", _port.ToString(), "--pipe", _pipe, "--key-name", KeyName,
-                             "--support", _tmp.Path, "--upstream-loopback-port", _service.Port.ToString() },
+                             "--support", _tmp.Path, "--upstream-loopback-port", _service.Port.ToString(),
+                             "--claude-settings", _tmp.Path },
             UseShellExecute = false,
             CreateNoWindow = true,
         };
@@ -852,6 +853,120 @@ public sealed class RelayRoutingTests : IDisposable
         Assert.Contains("thread_not_found", Encoding.UTF8.GetString(moved.Payload));
         Assert.Equal("200 tok-OL", Route(await Asked("OK", "o13", Threaded("create"))));
         Assert.Equal("OL", Control()!.Sessions.First(s => s.Id == "o13").ServedBy);
+    }
+
+    private static string Conversation(int words = 40000, string more = "") =>
+        $$$"""{"model":"claude-opus-5-6","messages":[{"role":"user","content":[{"type":"text","text":"{{{new string('w', words * 5)}}}","cache_control":{"type":"ephemeral"}}]},{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Edit","input":{"cache_control":"kept"}}]},{"role":"user","content":"and now?"}]{{{more}}}}""";
+
+    [Fact(DisplayName = "a long conversation is compacted by a cheaper model before another account answers it, once for each move")]
+    public async Task CompactedBeforeMoving()
+    {
+        void Pair(string own, string lender, string? model = "claude-haiku-5-5", Dictionary<string, string>? assignments = null, Dictionary<string, ConversationHolder>? holders = null)
+        {
+            foreach (var id in new[] { own, lender })
+                lock (_service.Accounts) if (!_service.Accounts.ContainsKey("tok-" + id)) Account("tok-" + id, 5);
+            Assert.NotNull(Control(new RelayRequest { Configure = new PoolConfiguration
+            {
+                Enabled = true, Order = [own], CompactModel = model, Assignments = assignments, Holders = holders,
+                Members = [Member(own, "tok-" + own, borrows: [lender], limits: Pushed(TimeSpan.FromDays(5))), Member(lender, "tok-" + lender, limits: Pushed(TimeSpan.FromDays(5)))],
+            } }));
+        }
+        async Task<(string Route, string Said, List<StandInService.Seen> Seen)> Sent(string own, string session, string? body = null, string? kind = "main")
+        {
+            using var conn = await Connection();
+            var before = _service.Count;
+            var answer = await Ask(conn, "tok-" + own, body ?? Conversation(), session: session,
+                extra: kind is null ? [] : [("X-Claude-Code-Request-Class", kind)]);
+            return (Route(answer).Replace("tok-", ""), Encoding.UTF8.GetString(answer.Payload), _service.Since(before));
+        }
+        void TooLong((string Route, string Said, List<StandInService.Seen> Seen) answer, string went = "")
+        {
+            Assert.Equal("400 " + went, answer.Route);
+            var error = System.Text.Json.JsonDocument.Parse(answer.Said).RootElement.GetProperty("error");
+            Assert.Equal("invalid_request_error", error.GetProperty("type").GetString());
+            Assert.Matches(@"^prompt is too long: \d+ tokens > \d+", error.GetProperty("message").GetString());
+        }
+        static string Text(StandInService.Seen seen) => Encoding.UTF8.GetString(seen.Body);
+        var summary = Conversation(more: ""","fallbacks":[{"model":"claude-opus-5-5"}],"output_config":{"effort":"max"}""");
+        var small = Conversation(20);
+
+        Pair("QA", "QB");
+        Assert.Equal("200 QA", (await Sent("QA", "q1")).Route);
+        _service.Accounts["tok-QA"].Reject = true;
+        // Its account is full now. The next one is sent nothing until the conversation is short.
+        TooLong(await Sent("QA", "q1"), "QA");
+        var written = await Sent("QA", "q1", summary, "compaction");
+        Assert.Equal("200 QB", written.Route);
+        using (var asked = System.Text.Json.JsonDocument.Parse(written.Seen[0].Body))
+        {
+            var root = asked.RootElement;
+            Assert.Equal("claude-haiku-5-5", root.GetProperty("model").GetString());
+            Assert.Equal("medium", root.GetProperty("output_config").GetProperty("effort").GetString());
+            Assert.False(root.TryGetProperty("fallbacks", out _));
+            var messages = root.GetProperty("messages");
+            Assert.Equal(200000, messages[0].GetProperty("content")[0].GetProperty("text").GetString()!.Length);
+            Assert.False(messages[0].GetProperty("content")[0].TryGetProperty("cache_control", out _));
+            Assert.Equal("kept", messages[1].GetProperty("content")[0].GetProperty("input").GetProperty("cache_control").GetString());
+        }
+        var rest = await Sent("QA", "q1", small);
+        Assert.Equal("200 QB", rest.Route);
+        Assert.Equal(small, Text(rest.Seen[0]));
+        Assert.Equal("200 QB", (await Sent("QA", "q1")).Route);
+        Assert.Equal(summary, Text((await Sent("QA", "q1", summary, "compaction")).Seen[0]));
+
+        // A relay started since knows where a conversation was from Graft alone.
+        Pair("QA", "QB", holders: new() { ["q2"] = new("QA", "QA", "QA", _now) });
+        TooLong(await Sent("QA", "q2"));
+        TooLong(await Sent("QA", "q3"));
+        Assert.Equal("200 QB", (await Sent("QA", "q4", small)).Route);
+        Assert.Equal("200 QB", (await Sent("QA", "q5", kind: "subagent")).Route);
+        Assert.Equal("200 QB", (await Sent("QA", "q6", kind: null)).Route);
+
+        // Moved by hand, to an account that cannot have the cheaper model write it.
+        Pair("QC", "QD", "claude-sonnet-5-6");
+        Assert.Equal("200 QC", (await Sent("QC", "q8")).Route);
+        Pair("QC", "QD", "claude-sonnet-5-6", new() { ["q8"] = "QD" });
+        TooLong(await Sent("QC", "q8"));
+        _service.Accounts["tok-QD"].CreditsFor = "claude-sonnet-5-6";
+        written = await Sent("QC", "q8", summary, "compaction");
+        Assert.Equal("200 QD,QD", written.Route);
+        Assert.Contains("\"model\":\"claude-sonnet-5-6\"", Text(written.Seen[0]));
+        Assert.Equal(summary, Text(written.Seen[1]));
+        Assert.Equal("200 QD", (await Sent("QC", "q8")).Route);
+        Pair("QC", "QD", null, new() { ["q9"] = "QD" });
+        Assert.Equal("200 QD", (await Sent("QC", "q9")).Route);
+
+        // A request its own account alone can take is no move, and nor is one with nowhere to go.
+        Pair("QE", "QF");
+        Assert.Equal("200 QE", (await Sent("QE", "q11")).Route);
+        Pair("QE", "QF", assignments: new() { ["q12"] = "QF" });
+        Assert.Equal("200 QE", (await Sent("QE", "q12", Conversation(more: ",\"container\":\"c1\""))).Route);
+        _service.Accounts["tok-QE"].Reject = _service.Accounts["tok-QF"].Reject = true;
+        await Sent("QE", "q13", kind: "subagent");
+        Assert.StartsWith("429", (await Sent("QE", "q13")).Route);
+
+        // A thread's newest turn says nothing of its length; the account it moves to asks for all of it.
+        Pair("QG", "QH");
+        await Sent("QG", "q14", Conversation(more: ""","thread":{"type":"create"}"""));
+        _service.Threads["m30"] = "tok-QG";
+        Pair("QG", "QH", assignments: new() { ["q14"] = "QH" });
+        Assert.Equal("404 QH", (await Sent("QG", "q14", Threaded("continue", "m30"))).Route);
+        TooLong(await Sent("QG", "q14", Conversation(more: ""","thread":{"type":"create"}""")));
+
+        // With automatic compaction off Claude Code shows the refusal and stops there.
+        Pair("QI", "QJ", assignments: Enumerable.Range(15, 5).ToDictionary(n => "q" + n, _ => "QJ"));
+        var settings = Path.Combine(_tmp.Path, "settings.json");
+        var config = Path.Combine(_tmp.Path, ".claude.json");
+        File.WriteAllText(settings, """{"env":{"DISABLE_AUTO_COMPACT":"1"}}""");
+        Assert.Equal("200 QJ", (await Sent("QI", "q15")).Route);
+        File.WriteAllText(settings, "{}");
+        File.WriteAllText(config, """{"autoCompactEnabled":false}""");
+        Assert.Equal("200 QJ", (await Sent("QI", "q16")).Route);
+        File.WriteAllText(settings, """{"autoCompactEnabled":true}""");
+        TooLong(await Sent("QI", "q17"));
+        // Sent again with no summary asked for: it goes through whole, and that Claude is asked no more.
+        Assert.Equal("200 QJ", (await Sent("QI", "q17")).Route);
+        Assert.Equal("200 QJ", (await Sent("QI", "q18")).Route);
     }
 
     [Fact(DisplayName = "a busy service detours one turn without moving the conversation's holder")]

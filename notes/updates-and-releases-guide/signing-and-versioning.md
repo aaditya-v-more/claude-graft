@@ -22,6 +22,19 @@ non-sandboxed app. The signing key lives in the login keychain under
 `https://sparkle-project.org`; `vendor/bin/generate_keys -x` exports it if CI
 ever needs it.
 
+**Windows builds carry no signature at all,** and Smart App Control is what
+that costs. `vpk pack` gets no signing options and nothing here holds a
+certificate; an installed copy trusts an update by the hash `releases.win.json`
+gives it. In Evaluation, Smart App Control blocks nothing, which is why wintest2
+took unsigned development builds for its first week. On 24 Nov 2026, five hours
+after the 26H2 update, its Code Integrity log shows Windows swapping the
+evaluation policy for the enforcing one, with no restart, in the minute a
+Defender update went in. From then on it refused the unsigned `vpk.exe` and every freshly built
+`ClaudeGraft.exe`, files its reputation service had never seen. Evaluation
+cannot be had back, and by Microsoft's account a person with it on meets the
+same refusal from a new release until that service knows the file. A valid
+signature is what it lets through, so the cure is signing, not a setting.
+
 ## One version line for the Mac and Windows
 
 Until the Windows port was merged, Windows had its own `windows/VERSION` and

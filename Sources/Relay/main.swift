@@ -435,7 +435,12 @@ while let argument = arguments.next() {
     case "--projects":
         if let path = arguments.next() { Graft.claudeProjectsOverride = URL(fileURLWithPath: path) }
     case "--command-line-settings":
-        if let path = arguments.next() { CommandLineEnvironment.settingsFileOverride = URL(fileURLWithPath: path) }
+        if let path = arguments.next() {
+            CommandLineEnvironment.settingsFileOverride = URL(fileURLWithPath: path)
+            // Beside it, so that a test never reads this machine's own.
+            Graft.claudeConfigFileOverride = URL(fileURLWithPath: path).deletingLastPathComponent()
+                .appending(path: ".claude.json")
+        }
     #endif
     case "--removal-check":
         if let value = arguments.next().flatMap(TimeInterval.init), value > 0 { options.removalCheck = value }

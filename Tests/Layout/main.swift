@@ -624,7 +624,7 @@ for page in pages {
                             == L10n.text("Also copy what was said to the clipboard"),
                           "\(place): the clipboard switch says what it copies")
                 } else if page.selection == ContentView.settingsID {
-                    check(["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "manual-updates",
+                    check(["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "chat-title", "manual-updates",
                            "hold-updates"].allSatisfy { element("window.\($0)", in: tree) != nil },
                           "\(place): every switch Settings has is on its page in the window too")
                 } else if page.selection == ContentView.guideID {
@@ -737,6 +737,9 @@ for page in pages {
                           "\(place): no session is offered on a login nobody has looked at yet")
                     check(element("window.order.mode", in: tree)?.name == L10n.text("Order of use"),
                           "\(place): how the order is decided can be asked for by name")
+                    let compact = element("window.order.compact", in: tree)
+                    check(compact?.name.contains(L10n.text("Compact before changing accounts")) == true && compact?.value == L10n.text("Off"),
+                          "\(place): what compacts a conversation is asked for by name and is off until chosen (\(compact?.described ?? "missing"))")
                     for (profile, name) in [("Claude", "Claude"), ("Claude-2", "Claude 2"), ("lent-account", "lent@example.com")] {
                         check(element("window.\(profile).auto-session", in: tree)?.name
                                 == L10n.format("Start sessions automatically for %@", name),
@@ -910,7 +913,7 @@ let dropdown = hosted(MenuBarContent(openMainWindow: {})
     .environmentObject(Shared.settings)
     .environmentObject(Shared.usage), title: "Dropdown check")
 let dropdownTree = checkAccessibility(dropdown, surface: ControlSurface.dropdown, "the dropdown")
-for control in ["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "manual-updates",
+for control in ["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "chat-title", "manual-updates",
                 "hold-updates", "refresh-usage", "check-graft-updates", "open-window", "support", "quit",
                 "claude-update.check"] {
     check(element("dropdown.\(control)", in: dropdownTree) != nil, "the dropdown's \(control) can be asked for by name")
@@ -1360,7 +1363,7 @@ if let directory = ProcessInfo.processInfo.environment["GRAFT_LAYOUT_WINDOWS"] {
     capture(settingsWindow, as: "\(Bundle.main.preferredLocalizations.first ?? "en")-settings", in: directory)
 }
 let settingsTree = checkAccessibility(settingsWindow, surface: ControlSurface.settings, "Settings")
-check(["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "manual-updates", "hold-updates"]
+check(["open-at-login", "show-in-menu-bar", "front-icon", "front-name", "chat-title", "manual-updates", "hold-updates"]
         .allSatisfy { element("settings.\($0)", in: settingsTree) != nil },
       "every switch in Settings can be asked for by name, apart from the dropdown's copy of it")
 settingsWindow.orderOut(nil)

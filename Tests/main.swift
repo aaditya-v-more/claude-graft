@@ -1766,6 +1766,9 @@ do {
     check(reopened.showFrontIcon, "the icon of the Claude in front is shown unless somebody turns it off")
     reopened.showFrontIcon = false
     check(!AppSettings(defaults: suite).showFrontIcon, "and turning it off survives a restart")
+    check(reopened.showChatTitle, "the conversation's title runs across the bar unless somebody turns it off")
+    reopened.showChatTitle = false
+    check(!AppSettings(defaults: suite).showChatTitle, "and turning that off survives a restart")
 
     check(UpdatePolicy.sparkleChecksOnItsOwn(holding: false),
           "without a hold, Sparkle's schedule finds and installs updates as it always has")
@@ -7906,6 +7909,35 @@ do {
           "saved readings without reset dates age out by window without losing the last answer")
 }
 
+section("Compacting before another account answers")
+
+do {
+    let old = Data(#"{"lenders":{"main":["work"]},"assignments":{}}"#.utf8)
+    var sharing = try! JSONDecoder().decode(UsageSharing.self, from: old)
+    check(sharing.compactor == .off && sharing.compactor.model == nil,
+          "a conversation moves whole until somebody chooses a model to compact it")
+    for (writer, model) in [(PoolCompaction.Writer.haiku, "claude-haiku-5-5"), (.sonnet, "claude-sonnet-5-6")] {
+        sharing.compactor = writer
+        sharing = try! JSONDecoder().decode(UsageSharing.self, from: try! JSONEncoder().encode(sharing))
+        check(sharing.compactor.model == model, "\(writer.rawValue), once chosen, stays chosen")
+    }
+    sharing.compactor = .off
+    check(sharing.compactWith == nil && sharing.compactor.model == nil, "and turned off, no model is named to the relay")
+    sharing.compactWith = "a later one"
+    check(sharing.compactor == .off, "a choice this version does not know compacts nothing")
+
+    let picture = #"{"messages":[{"role":"user","content":[{"type":"image","source":{"data":"\#(String(repeating: "A", count: 4000))"}},{"type":"text","text":"\#(String(repeating: "é", count: 400))"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"\#(String(repeating: "B", count: 4000))"}]}],"system":"\#(String(repeating: "C", count: 4000))"}"#
+    let length = PoolCompaction.length(of: Data(picture.utf8))
+    check((100..<120).contains(length), "a conversation's length is its text, not its pictures, its signatures or the system prompt (\(length))")
+    check(PoolCompaction.length(of: Data("[1]".utf8)) == 0 && PoolCompaction.summaryRequest(Data("no".utf8), by: "m") == nil,
+          "a body that is no request has no length and no summary")
+    let asked = PoolCompaction.summaryRequest(Data(#"{"model":"a","max_tokens":5,"messages":[{"content":"a/b \u00e9 😀"}]}"#.utf8), by: "m")
+    let read = asked.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    check(read?["model"] as? String == "m" && read?["max_tokens"] as? Int == 5 && read?["output_config"] == nil
+            && ((read?["messages"] as? [[String: Any]])?.first?["content"] as? String) == "a/b é 😀",
+          "a summary asked of another model keeps every character, and gains nothing it did not have")
+}
+
 section("A Claude whose own account is turned off")
 
 do {
@@ -10149,7 +10181,7 @@ do {
         encoding: .utf8)) ?? ""
     check(bar.contains("if wasShowing, let subject { keepReachable(subject) }")
             && bar.contains("guard let self, self.tickerSubject == subject, self.tickerText != nil, !self.isShowing")
-            && bar.contains("let text = subject == tickerRefused ? nil : words"),
+            && bar.contains("let text = settings.showChatTitle && subject != tickerRefused ? words : nil"),
           "text that pushes the item out of a full bar gives way, and stays out for that conversation or choice")
     check(bar.contains("item?.menu = menu\n        button.performClick(nil)\n        item?.menu = nil")
             && !bar.contains("menu.popUp(positioning:"),
@@ -10465,7 +10497,7 @@ do {
             && pool.contains("next.next = Self.standing(next.next, lenders: next.lenders, now: now)"),
           "a choice ends at sleep, and the relay hears so on waking if not before")
     check(pool.contains("holders: holders, first: first,")
-            && pool.contains("returnToPreferred: returnToPreferred, next: waiting)")
+            && pool.contains("returnToPreferred: returnToPreferred, next: waiting,")
             && pool.contains("var configured = status != nil && !keyShut")
             && pool.contains("if self.settleNext(over: delivered) { self.syncAgain = true }")
             && pool.contains("if self.settleNext() { self.sync() }"),
@@ -10479,6 +10511,11 @@ do {
             && bar.contains("let answering = waiting ?? named.flatMap")
             && NewChatTicker.next("Claude 2") == "Next: Claude 2",
           "while a choice waits, the bar names it, lights it and shows its figure in place of the conversation on screen")
+    check(bar.contains("let text = settings.showChatTitle && subject != tickerRefused ? words : nil")
+            && bar.contains("|| text != tickerText\n")
+            && (bar.components(separatedBy: "settings.$showChatTitle").last?.components(separatedBy: ".store(in:").first ?? "")
+                .contains("showNewChat()"),
+          "turning the title off takes the text out at once, and leaves the right click and the spoken title their conversation")
     let rows = source("Sources/App/SharedUsageSection.swift")
     check(rows.contains("if !chats.isEmpty || next != nil {") && rows.contains("NextChatRow(next: next)"),
           "the dropdown offers the next conversation even with no conversation listed")

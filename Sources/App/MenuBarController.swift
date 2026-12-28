@@ -99,6 +99,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             }
             .store(in: &watches)
 
+        settings.$showChatTitle
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.showNewChat() }
+            .store(in: &watches)
+
         // Published values arrive before they are stored, so the check waits
         // a turn of the run loop to read what changed.
         Shared.usagePool.objectWillChange
@@ -340,8 +345,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         let words = next.map { NewChatTicker.next(pool.name(of: $0.to)) }
             ?? chat.map { NewChatTicker.text(title: $0.title, account: answering($0)) }
         let subject = next.map { "next." + $0.id } ?? chat?.id
-        guard chat?.id != newChat?.id || subject != tickerSubject || words != tickerWords else { return }
-        let text = subject == tickerRefused ? nil : words
+        // Turned off, only the drawn text goes: the spoken title and the right
+        // click still say which conversation the figure is about.
+        let text = settings.showChatTitle && subject != tickerRefused ? words : nil
+        guard chat?.id != newChat?.id || subject != tickerSubject || words != tickerWords || text != tickerText
+        else { return }
         if subject != tickerSubject { tickerStarted = nil }
         if chat?.id != newChat?.id {
             // Which conversation the bar names, by the start of its id and never

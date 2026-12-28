@@ -36,6 +36,9 @@ public sealed class PoolState
         public bool Threaded;
         public DateTimeOffset? StartedAt;
         public DateTimeOffset? PromptedAt;
+        /// The account that last answered a turn of the conversation itself. A
+        /// subagent answered by another takes none of it along.
+        public string? TurnsBy;
     }
 
     /// Long enough to go on naming a conversation left for the afternoon,
@@ -57,6 +60,13 @@ public sealed class PoolState
     private readonly Dictionary<string, NextAccount> _next = new();
     private readonly Dictionary<string, (string Sender, string Account, DateTimeOffset Until)> _claimed = new();
     private ulong _lastSleep;
+    private enum Compacting { Asked, Writing }
+    /// Conversations asked to compact for a move that has not been answered yet.
+    /// Each is asked once, so that one that cannot still moves, whole.
+    private readonly Dictionary<string, Compacting> _compacting = new();
+    /// Claudes whose Claude Code showed the refusal instead of compacting, and
+    /// until when they are left alone.
+    private readonly Dictionary<string, DateTimeOffset> _unwilling = new();
 
     [System.Runtime.InteropServices.DllImport("powrprof.dll")]
     private static extern uint CallNtPowerInformation(int level, IntPtr input, uint inputLength, out ulong output, uint outputLength);
@@ -259,6 +269,46 @@ public sealed class PoolState
         }
     }
 
+    /// Whether that member answering the session takes it to an account that
+    /// holds none of it and has room, with nobody asked yet to compact it for that.
+    public bool Moves(string session, string own, string member, string? family, IReadOnlyList<string>? parents = null, DateTimeOffset? at = null)
+    {
+        var now = at ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            if (_configuration is not { Enabled: true, CompactModel: not null } configuration) return false;
+            var asked = _compacting.TryGetValue(session, out var stage);
+            // Asked, and here is its next turn with no summary wanted in between.
+            if (asked && stage == Compacting.Asked && _unwilling.TryAdd(own, now + ConversationMemory))
+                Diagnostics.Note("relay.compaction-ignored", new Dictionary<string, object?> { ["session"] = session[..Math.Min(8, session.Length)], ["from"] = own });
+            if (asked || _unwilling.GetValueOrDefault(own) > now) return false;
+            _unwilling.Remove(own);
+            var holder = _conversations.GetValueOrDefault(session)?.TurnsBy ?? configuration.Holders?.GetValueOrDefault(session)?.Account
+                ?? (parents is { Count: > 0 } ? null : AccountKey(own));
+            var key = AccountKey(member);
+            if (holder is null || holder == key) return false;
+            // One allowance under two names is one account, whatever each is known by.
+            if (configuration.Members.FirstOrDefault(m => m.AccountKey == holder) is { } from
+                && configuration.Members.FirstOrDefault(m => m.Id == member) is { } to && from.SameAllowance(to)) return false;
+            return PoolPolicy.HasRoom(_limits.GetValueOrDefault(key), now, family)
+                && !(family != null && _modelRefusals.GetValueOrDefault((key, family)) > now);
+        }
+    }
+
+    public void AskedToCompact(string session) { lock (_gate) _compacting[session] = Compacting.Asked; }
+
+    /// The model to write the summary a conversation was asked for. Only the
+    /// first time: one asked for again goes out as Claude Code wrote it.
+    public string? SummaryModel(string session)
+    {
+        lock (_gate)
+        {
+            if (!_compacting.TryGetValue(session, out var stage) || stage != Compacting.Asked) return null;
+            _compacting[session] = Compacting.Writing;
+            return _configuration?.CompactModel;
+        }
+    }
+
     public void Observe(string member, IReadOnlyList<(string Name, string Value)> headers, DateTimeOffset? at = null, string? allowance = null)
     {
         lock (_gate)
@@ -300,7 +350,7 @@ public sealed class PoolState
 
     public void Served(string member, string own, string? session, int status, IReadOnlyList<PoolPass> passedOver,
         string? model, TimeSpan cacheLifetime, bool threaded = false, bool starts = false, bool prompted = false, DateTimeOffset? at = null,
-        bool moves = true, string? allowance = null)
+        bool moves = true, string? allowance = null, bool turn = false)
     {
         var now = at ?? DateTimeOffset.UtcNow;
         lock (_gate)
@@ -318,6 +368,11 @@ public sealed class PoolState
                 held.From = own;
                 held.Requests++;
                 if (prompted) held.PromptedAt = now;
+                if (turn && moves && status is >= 200 and < 300)
+                {
+                    held.TurnsBy = AccountKey(member);
+                    _compacting.Remove(session);
+                }
                 if (threaded || !held.Threaded)
                 {
                     held.LastAt = now;
@@ -334,7 +389,10 @@ public sealed class PoolState
                     }
                 }
                 if (_conversations.Count > 256)
+                {
                     _conversations = _conversations.Where(c => now - c.Value.LastAt < ConversationMemory).ToDictionary();
+                    foreach (var gone in _compacting.Keys.Where(id => !_conversations.ContainsKey(id)).ToList()) _compacting.Remove(gone);
+                }
             }
             if (session != null) _claimed.Remove(session);
             _recent.Add(new PoolRouting(now, own, member, status, passedOver, model, session));

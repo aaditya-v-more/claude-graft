@@ -114,6 +114,7 @@ final class AppSettings: ObservableObject {
         static let holdUpdates = "holdUpdates"
         static let frontIcon = "showFrontIcon"
         static let frontName = "showFrontName"
+        static let chatTitle = "showChatTitle"
         static let usageByAccount = "usageByAccount"
         static let dictation = "dictationEnabled"
         static let dictationKey = "dictationKey"
@@ -154,6 +155,12 @@ final class AppSettings: ObservableObject {
     /// a release they did not ask this of.
     @Published var showFrontName: Bool {
         didSet { defaults.set(showFrontName, forKey: Key.frontName) }
+    }
+
+    /// On unless somebody turns it off. The text moves all the while a
+    /// conversation is on screen, which not everybody wants beside their work.
+    @Published var showChatTitle: Bool {
+        didSet { defaults.set(showChatTitle, forKey: Key.chatTitle) }
     }
 
     /// On unless somebody turns it off: the dropdown lists every account once.
@@ -205,6 +212,7 @@ final class AppSettings: ObservableObject {
         holdUpdates = defaults.bool(forKey: Key.holdUpdates)
         showFrontIcon = defaults.object(forKey: Key.frontIcon) as? Bool ?? true
         showFrontName = defaults.bool(forKey: Key.frontName)
+        showChatTitle = defaults.object(forKey: Key.chatTitle) as? Bool ?? true
         usageByAccount = defaults.object(forKey: Key.usageByAccount) as? Bool ?? true
         showConversations = defaults.object(forKey: Key.conversations) as? Bool ?? true
         dictationEnabled = defaults.bool(forKey: Key.dictation)

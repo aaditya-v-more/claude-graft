@@ -996,17 +996,26 @@ struct UsageFreshness: View {
 /// Claude's own name and icon and macOS will not let anything else change that.
 struct FrontClaudeControl: View {
     @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var pool = Shared.usagePool
 
     /// A group rather than a stack, so that Settings gives each switch a row
     /// of its own like every other one there.
     var body: some View {
         Group {
-            Toggle("Show the icon of the Claude in front", isOn: $settings.showFrontIcon)
-                .identified("front-icon")
-            Toggle("Show the name of the Claude in front", isOn: $settings.showFrontName)
-                .identified("front-name")
+            Group {
+                Toggle("Show the icon of the Claude in front", isOn: $settings.showFrontIcon)
+                    .identified("front-icon")
+                Toggle("Show the name of the Claude in front", isOn: $settings.showFrontName)
+                    .identified("front-name")
+            }
+            .help("The menu bar shows which Claude you're using, beside that account's usage. The Dock can't: macOS calls every running Claude “Claude”.")
+            // Only a Claude that draws on another account has one there.
+            if pool.sharesAnything {
+                Toggle("Show the title of the conversation in front", isOn: $settings.showChatTitle)
+                    .help("The title and the account answering it run beside the usage while the Claude in front draws on another account. With this off, right-click the item to see or move the conversation.")
+                    .identified("chat-title")
+            }
         }
-        .help("The menu bar shows which Claude you're using, beside that account's usage. The Dock can't: macOS calls every running Claude “Claude”.")
         .font(.callout)
         .fixedSize(horizontal: false, vertical: true)
     }

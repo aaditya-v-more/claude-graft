@@ -50,6 +50,10 @@ uses its parent’s account. An unseen request carrying bound reasoning
 stays with its sender, and requests tied to uploaded files never move.
 See [conversation routing](conversation-routing.md) for the trade-offs.
 
+A long conversation that changes accounts [is compacted
+first](compact-before-moving.md) once a model is chosen for it beside this
+switch.
+
 **Room is room for the model being asked for.** Some plans count a week of one
 family of models on its own and some lack a family altogether, so an account
 can be out of one model with most of its week left. A refusal naming such a
