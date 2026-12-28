@@ -127,7 +127,7 @@ public partial class App : Application
             NoLeftClickDelay = true,
             LeftClickCommand = new RelayCommand(() => ToggleFlyout(null, conversations: true)),
         };
-        _conversationsTray.ForceCreate();
+        _conversationsTray.ForceCreate(enablesEfficiencyMode: false);
     }
     private MainWindow? _window;
     private FlyoutWindow? _flyout;
@@ -263,7 +263,8 @@ public partial class App : Application
         // menu as a fallback that needs no window to draw.
         _tray.LeftClickCommand = new RelayCommand(ToggleFlyout);
         _tray.RightClickCommand = new RelayCommand(ShowMenu);
-        _tray.ForceCreate();
+        // Efficiency Mode means Idle priority, which every Claude started from here would inherit.
+        _tray.ForceCreate(enablesEfficiencyMode: false);
 
         FrontClaude.Changed += ShowTray;
         ChatOnScreen.Changed += ShowTray;
