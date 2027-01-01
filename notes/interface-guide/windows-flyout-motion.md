@@ -37,6 +37,14 @@ The panel travels its full size with no fade, as Quick Settings does. A cap of
 about 850 px tall, and dropped: the fade read as foreign to a native flyout. The
 opacity animation stays in place for a later need, held at one.
 
+Figures that land while the flyout is open can change its list's height: the
+first bars, or a warning line coming or going. The list eases to the new height
+over 200 ms by the same path as a change of grouping, and the window grows once,
+before the ease. A change that lands during an ease is eased to after it. Until
+the relay or a first read answers, a relay account shows its saved figures from
+`sharing-history.json`; without them every start opened on "No usage reported
+yet" and grew when the read came back.
+
 A touch or pen swipe toward the taskbar follows the finger. Pulled the other
 way, it resists along `-ln(k·x + 1)`. On release the flyout closes if its
 offset plus its speed times 0.15 s is past half its travel; otherwise it

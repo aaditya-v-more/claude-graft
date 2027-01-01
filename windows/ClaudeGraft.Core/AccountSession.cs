@@ -94,6 +94,8 @@ internal static class AccountSession
             start.Environment["ANTHROPIC_CONFIG_DIR"] = directory.FullName;
             start.Environment["CLAUDE_CODE_OAUTH_TOKEN"] = token;
             start.Environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "32";
+            // Thinking counts against that limit: with it on, the client gives up on a session it has already opened.
+            start.Environment["MAX_THINKING_TOKENS"] = "0";
             start.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
             start.Environment["DISABLE_AUTOUPDATER"] = "1";
             var (code, output) = await run(start).ConfigureAwait(false);
@@ -105,11 +107,21 @@ internal static class AccountSession
                 if (error.GetString() == "authentication_failed") return RenewLogin;
                 if (error.GetString() == "rate_limit") return SessionStarter.Describe(429, null);
             }
-            return code == 0 && result.TryGetProperty("subtype", out var subtype) && subtype.ValueKind == JsonValueKind.String && subtype.ValueEquals("success")
-                && result.TryGetProperty("is_error", out var flag) && flag.ValueKind == JsonValueKind.False ? null : Failed;
+            var subtype = result.TryGetProperty("subtype", out var kind) && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
+            var failed = !result.TryGetProperty("is_error", out var flag) || flag.ValueKind != JsonValueKind.False;
+            if (code == 0 && subtype == "success" && !failed) return null;
+            var reason = failed && result.TryGetProperty("result", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString()! : "";
+            Diagnostics.Note("autostart.client", new Dictionary<string, object?>
+            {
+                ["exit"] = code, ["subtype"] = subtype, ["reason"] = reason[..Math.Min(200, reason.Length)],
+            });
+            return Failed;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or JsonException or OperationCanceledException)
-        { return Failed; }
+        {
+            Diagnostics.Note("autostart.client", new Dictionary<string, object?> { ["error"] = e.GetType().Name });
+            return Failed;
+        }
         finally
         {
             try { directory.Delete(recursive: true); }

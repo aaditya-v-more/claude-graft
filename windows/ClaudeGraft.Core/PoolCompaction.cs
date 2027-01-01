@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -41,9 +42,15 @@ public static class PoolCompaction
     /// that Claude Code counts by. A picture's data and a signature are not text.
     public static int Length(byte[] body)
     {
+        static int Text(JsonElement value)
+        {
+            try { return value.GetString()!.Length; }
+            // Half of a surrogate pair is valid JSON that .NET will not decode.
+            catch (InvalidOperationException) { return value.GetRawText().Length - 2; }
+        }
         static long Characters(JsonElement value) => value.ValueKind switch
         {
-            JsonValueKind.String => value.GetRawText().Length - 2,
+            JsonValueKind.String => Text(value),
             JsonValueKind.Array => value.EnumerateArray().Sum(Characters),
             JsonValueKind.Object => value.EnumerateObject()
                 .Sum(p => p.NameEquals("data") || p.NameEquals("signature") ? 0 : Characters(p.Value)),
@@ -134,7 +141,10 @@ public static class PoolCompaction
         {
             try
             {
-                using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+                ReadOnlyMemory<byte> content = File.ReadAllBytes(path);
+                // Windows editors may save one, and the parser refuses it.
+                if (content.Span.StartsWith(Encoding.UTF8.Preamble)) content = content[Encoding.UTF8.Preamble.Length..];
+                using var doc = JsonDocument.Parse(content);
                 return doc.RootElement.Clone();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return default; }

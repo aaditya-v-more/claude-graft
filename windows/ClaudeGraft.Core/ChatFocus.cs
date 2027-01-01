@@ -16,7 +16,7 @@ public sealed class ChatFocus
 {
     public sealed record Record(string Session, string? Title, long? FocusedAt, bool Archived, DateTime Written, string? Cli = null,
         long? TurnEdgeAt = null, long? PromptedAt = null, bool AsksPerson = false, long? ErrorAt = null,
-        string? Beside = null);
+        string? Beside = null, IReadOnlyList<string>? PriorCli = null);
 
     public enum Turn { None, Working, Done, NeedsPerson }
 
@@ -57,7 +57,9 @@ public sealed class ChatFocus
                 root.TryGetProperty("spawnedFrom", out var spawn) && spawn.ValueKind == JsonValueKind.Object
                     && spawn.TryGetProperty("btw", out var btw) && btw.ValueKind == JsonValueKind.True
                     && spawn.TryGetProperty("sessionId", out var parent) && parent.ValueKind == JsonValueKind.String
-                    ? parent.GetString() : null);
+                    ? parent.GetString() : null,
+                root.TryGetProperty("priorCliSessionIds", out var prior) && prior.ValueKind == JsonValueKind.Array
+                    ? prior.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList() : null);
         }
         catch (JsonException) { return null; }
     }

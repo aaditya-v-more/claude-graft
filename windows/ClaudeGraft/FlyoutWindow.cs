@@ -86,6 +86,7 @@ public sealed class FlyoutWindow : Window
         // own overflow, so it says when it has changed size and the window refits.
         // Shown, it refits within the window it has; hidden, it is sized now, so the next show needs no resize.
         _view.LayoutChanged += () => { if (_shown) Refit(); else SettleHidden(); };
+        _view.AtRest = () => _shown && !_hiding && !_animating && !_awaitingFrame && UiSettings.AnimationsEnabled;
         // A region applies the moment it is set, but layout reports in passing states the frame never
         // shows, measuring both groupings for one; only the state a frame settles on is applied.
         _view.RegionChanged += () =>

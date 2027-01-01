@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ClaudeGraft.Core;
 using Xunit;
 
@@ -56,6 +57,68 @@ public class AccountOrderTests
         Assert.Equal(["a", "b"], AccountOrder.Moved(["a", "b"], "x", 0));
     }
 
+    [Fact(DisplayName = "a sharing pass shows the relay accounts' meters new figures and never builds them again")]
+    public void KeepsMeters()
+    {
+        var page = AppSource("AccountsPage.xaml.cs");
+        Assert.DoesNotContain("Sections.Children.Clear()", page);
+        Assert.Contains("host.Meters.Show(figures, now)", page);
+        Assert.Contains("UpdateLender(_drawn[index]", AppSource("CommandLinePage.xaml.cs"));
+        Assert.Contains("Lenders[i].Take(lenders[i])", AppSource("ShortcutRow.cs"));
+    }
+
+    [Fact(DisplayName = "measuring the flyout's two groupings hides a relay account's card rather than making it again, and only moved figures sweep")]
+    public void KeepsFlyoutCards()
+    {
+        var flyout = AppSource("FlyoutView.Accounts.cs");
+        Assert.Contains("var cards = saved.Select(a =>", flyout);
+        Assert.Contains("card.SetShown(alone);", flyout);
+        Assert.Contains("was != (FiveHourValue, Week)) Pulse++;", flyout);
+        Assert.Contains("Visibility=\"{x:Bind CardVisibility, Mode=OneWay}\"", AppSource("FlyoutView.xaml"));
+    }
+
+    [Fact(DisplayName = "the flyout opens on a relay account's saved figures and eases to a new height when figures land")]
+    public void FlyoutUsesSavedFigures()
+    {
+        Assert.Contains("limits ??= Saved(card.AccountKey);", AppSource("FlyoutView.Accounts.cs"));
+        var flyout = AppSource("FlyoutView.xaml.cs");
+        Assert.Contains("Reshape(() => row.SetUsage(entry, Moved(row.ProfileDir, entry)));", flyout);
+        Assert.Contains("Reshape(() => { if (OpenForUsage) UpdateGroups(); else ShowStandaloneQuietly(); });", flyout);
+    }
+
+    [Fact(DisplayName = "a redraw waits for a drag, a drop saves the order of the cards, and the menu still moves one without a pointer")]
+    public void ReordersCards()
+    {
+        var page = AppSource("AccountsPage.xaml.cs");
+        Assert.Contains("OrderList.DragItemsStarting += OrderDragStarting;", page);
+        Assert.Contains("OrderList.DragItemsCompleted += OrderDragCompleted;", page);
+        var draw = page[page.IndexOf("private void Draw()", StringComparison.Ordinal)..
+            page.IndexOf("private DateTimeOffset? Reset", StringComparison.Ordinal)];
+        Assert.Contains("if (_flyoutsOpen > 0 || _drag is not null) { _stale = true; return; }", draw);
+        Assert.Contains("item.ContextFlyout = canReorder ? MoveMenu(key, place) : null;", draw);
+
+        var completion = page[page.IndexOf("private void OrderDragCompleted", StringComparison.Ordinal)..
+            page.IndexOf("private void ScrollAtEdge", StringComparison.Ordinal)];
+        var start = 0;
+        foreach (var step in new[]
+        {
+            "DispatcherQueue.TryEnqueue", "if (!ReferenceEquals(_drag, token)) return;",
+            "OrderList.Items.Cast<ListViewItem>().Select(item => (string)item.Tag).ToList()",
+            "_drag = null;", "if (!keys.SequenceEqual(_order)) Save(keys);",
+        })
+        {
+            var at = completion.IndexOf(step, start, StringComparison.Ordinal);
+            Assert.True(at >= 0, $"missing or out of order: {step}");
+            start = at + step.Length;
+        }
+
+        var menu = page[page.IndexOf("private MenuFlyout MoveMenu", StringComparison.Ordinal)..
+            page.IndexOf("private readonly Dictionary<string, ToggleSwitch>", StringComparison.Ordinal)];
+        Assert.Contains("Item(L10n.Text(\"Use First\")", menu);
+        Assert.Contains("Item(L10n.Text(\"Move Up\")", menu);
+        Assert.Contains("Item(L10n.Text(\"Move Down\")", menu);
+    }
+
     [Fact(DisplayName = "a removed account leaves every Claude's list and the order, and a Claude left with none has no list")]
     public void Removed()
     {
@@ -76,4 +139,7 @@ public class AccountOrderTests
         Assert.Equal("Week 20%", AccountOrder.WeekLine(20, Now.AddMinutes(-1), Now));
         Assert.Equal("Week 20%", AccountOrder.WeekLine(20, null, Now));
     }
+
+    private static string AppSource(string file, [CallerFilePath] string here = "") =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "ClaudeGraft", file));
 }

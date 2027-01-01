@@ -91,8 +91,10 @@
                                     AutomationProperties.AutomationId="sidebar.analytics">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItemHeader x:Name="GraftGap" Visibility="Collapsed" MinHeight="0" Padding="0" Margin="0"
-                                          IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+            </NavigationView.MenuItems>
+            <!-- Pinned under the list, which scrolls above it when the Claudes are open. -->
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItemSeparator x:Name="GraftRule" />
                 <NavigationViewItemHeader x:Name="GraftHeader" local:Localized.Content="Claude Graft" />
                 <NavigationViewItem Tag="dictation" local:Localized.Content="Dictation" local:Localized.ToolTip="Claude's built-in dictation, in any app"
                                     AutomationProperties.AutomationId="sidebar.dictation">
@@ -106,14 +108,15 @@
                                     AutomationProperties.AutomationId="sidebar.settings">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-            </NavigationView.MenuItems>
+            </NavigationView.FooterMenuItems>
             <NavigationView.PaneFooter>
                 <!-- Claude's own version, here rather than across the top of a
                      page, where one line took the full width above every Claude. -->
                 <!-- Its full width kept as the pane folds, so the lines fade rather than wrap. -->
                 <StackPanel>
                 <StackPanel x:Name="PaneFooterPanel" Width="240" HorizontalAlignment="Left">
-                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,0" />
+                    <!-- As far under Settings as the section's own rule is above its heading. -->
+                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,6,12,0" />
                     <local:ClaudeUpdateLine x:Name="UpdateLine" Stacked="True" Margin="16,10,12,10"
                                             RestartRequested="ClaudeRestart_Requested" />
                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,0" />

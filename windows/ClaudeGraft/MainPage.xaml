@@ -323,7 +323,7 @@
                                         <ItemsControl ItemsSource="{x:Bind Lenders, Mode=OneWay}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="local:LenderLine">
-                                                    <Grid ColumnSpacing="10" Padding="0,10" BorderThickness="{x:Bind Rule}"
+                                                    <Grid ColumnSpacing="10" Padding="0,10" BorderThickness="{x:Bind Rule, Mode=OneWay}"
                                                           BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                                                         <Grid.RowDefinitions>
                                                             <RowDefinition Height="Auto" />
@@ -336,24 +336,24 @@
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
-                                                                    AutomationProperties.Name="{x:Bind Spoken}" AutomationProperties.AutomationId="{x:Bind Id}">
-                                                            <Image Source="{x:Bind Icon}" Visibility="{x:Bind IconVisibility}" Width="16" Height="16"
+                                                                    AutomationProperties.Name="{x:Bind Spoken, Mode=OneWay}" AutomationProperties.AutomationId="{x:Bind Id, Mode=OneWay}">
+                                                            <Image Source="{x:Bind Icon, Mode=OneWay}" Visibility="{x:Bind IconVisibility, Mode=OneWay}" Width="16" Height="16"
                                                                    VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
-                                                            <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" />
                                                         </StackPanel>
-                                                        <TextBlock Grid.Column="1" Text="{x:Bind State}" Foreground="{x:Bind StateBrush}" Margin="10,0,0,0"
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind State, Mode=OneWay}" Foreground="{x:Bind StateBrush, Mode=OneWay}" Margin="10,0,0,0"
                                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                    Style="{StaticResource CaptionTextBlockStyle}" AutomationProperties.AccessibilityView="Raw" />
-                                                        <TextBlock Grid.Column="2" Text="{x:Bind Figures}" VerticalAlignment="Center"
+                                                        <TextBlock Grid.Column="2" Text="{x:Bind Figures, Mode=OneWay}" VerticalAlignment="Center"
                                                                    Foreground="{StaticResource GraftTextFillColorSecondaryBrush}" />
                                                         <Button Grid.Column="3" Click="RemoveLender_Click" Tag="{x:Bind}" Padding="4"
                                                                 Style="{StaticResource SubtleButtonStyle}"
                                                                 local:Localized.ToolTip="Stop drawing on this account"
-                                                                AutomationProperties.Name="{x:Bind RemoveName}" AutomationProperties.AutomationId="{x:Bind RemoveId}">
+                                                                AutomationProperties.Name="{x:Bind RemoveName, Mode=OneWay}" AutomationProperties.AutomationId="{x:Bind RemoveId, Mode=OneWay}">
                                                             <FontIcon Glyph="&#xE738;" FontSize="14" />
                                                         </Button>
                                                         <ContentPresenter Grid.Row="1" Grid.ColumnSpan="4" HorizontalContentAlignment="Stretch"
-                                                                          Content="{x:Bind Details}" />
+                                                                          Content="{x:Bind Details, Mode=OneWay}" />
                                                     </Grid>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>

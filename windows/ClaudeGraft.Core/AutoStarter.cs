@@ -62,19 +62,23 @@ public static class AutoStarter
                 try
                 {
                     var now = clock.GetUtcNow();
-                    if (Cooling(cooldownKeys, now)) continue;
                     var limits = sharing?.Status?.Members.Where(m => aliases.Contains(m.Id)).Select(m => m.Limits)
                         .OfType<PoolLimits>().MaxBy(l => l.Observed);
+                    UsageEntry? ReadingOf(PoolAccount account) => AccountReading(limits, aliases.Where(profiles.ContainsKey)
+                        .Select(p => UsageMonitor.Peek(p)).Where(e => e?.IsLive == true && e.Usage?.Organization != null
+                            && string.Equals(e.Usage.Organization, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase)));
+                    // Ahead of the waits below: an open session settles a failed start, but not a refused login.
+                    foreach (var id in aliases)
+                        if (Problem(id) is { } old && old != AccountSession.RenewLogin && accounts.GetValueOrDefault(id) is { } warned
+                            && ReadingOf(warned)?.Usage?.FiveHourReset > now) Problems.TryRemove(id, out _);
+                    if (Cooling(cooldownKeys, now)) continue;
                     if (limits?.RefusedUntil > now) continue;
                     foreach (var target in aliases.Where(enabled.Contains))
                     {
                         var account = accounts.GetValueOrDefault(target);
                         if (account != null)
                         {
-                            var readings = aliases.Where(profiles.ContainsKey).Select(p => UsageMonitor.Peek(p))
-                                .Where(e => e?.IsLive == true && e.Usage?.Organization != null
-                                    && string.Equals(e.Usage.Organization, account.OrganizationUuid, StringComparison.OrdinalIgnoreCase));
-                            if (!AccountDue(account, sharing, AccountReading(limits, readings), now)) continue;
+                            if (!AccountDue(account, sharing, ReadingOf(account), now)) continue;
                         }
                         else
                         {

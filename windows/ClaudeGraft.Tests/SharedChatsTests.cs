@@ -141,4 +141,30 @@ public class SharedChatsTests
     [Fact(DisplayName = "a record's Claude Code session is read off it, which is how the relay knows it")]
     public void CliSession() =>
         Assert.Equal("cli-1", ChatFocus.Parse(Encoding.UTF8.GetBytes("""{"sessionId":"local_1","cliSessionId":"cli-1"}"""), DateTime.UtcNow)!.Cli);
+
+    private static ChatFocus.Record Rec(string title, string? cli, params string[] prior) =>
+        new("local_" + title, title, null, false, DateTime.UtcNow, cli, PriorCli: prior);
+
+    [Fact(DisplayName = "a chat cleared and carried on is listed once, by its new session")]
+    public void ClearedChatListsOnce()
+    {
+        var records = SharedChats.ByCli([Rec("Fix it", "new", "old")]);
+        var chats = SharedChats.Build(Status(S("old", "two", "two", 5), S("new", "two", "two", 1)), Sharing(),
+            id => records.GetValueOrDefault(id), "two", null);
+        Assert.Equal("new", Assert.Single(chats).Id);
+    }
+
+    [Fact(DisplayName = "earlier halves of a cleared chat are carried on, unless another record still holds one as current")]
+    public void CarriedOnHalves()
+    {
+        var records = SharedChats.ByCli([Rec("Mine", "held"), Rec("Fix it", "new", "old", "held")]);
+        Assert.True(records["old"].CarriedOn);
+        Assert.False(records["new"].CarriedOn);
+        Assert.False(records["held"].CarriedOn);
+        Assert.Equal("Mine", records["held"].Title);
+    }
+
+    [Fact(DisplayName = "a record's earlier Claude Code sessions are read off it")]
+    public void PriorSessions() =>
+        Assert.Equal(["a", "b"], ChatFocus.Parse(Encoding.UTF8.GetBytes("""{"sessionId":"local_1","priorCliSessionIds":["a",3,"b"]}"""), DateTime.UtcNow)!.PriorCli);
 }

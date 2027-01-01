@@ -37,7 +37,21 @@ public static class SharedChats
     }
 
     /// What one record says about a conversation, found by its Claude Code session.
-    public sealed record Record(string? Title, bool Archived);
+    /// CarriedOn: the session is an earlier half of a chat whose record has moved on to a newer one.
+    public sealed record Record(string? Title, bool Archived, bool CarriedOn = false);
+
+    /// Records oldest focus first. A session some record still holds as current is never marked carried on.
+    public static Dictionary<string, Record> ByCli(IEnumerable<ChatFocus.Record> byFocus)
+    {
+        var records = byFocus.ToList();
+        var byCli = new Dictionary<string, Record>();
+        foreach (var r in records)
+            if (r.Cli is not null) byCli[r.Cli] = new Record(r.Title, r.Archived);
+        foreach (var r in records)
+            foreach (var prior in r.PriorCli ?? [])
+                byCli.TryAdd(prior, new Record(r.Title, r.Archived, CarriedOn: true));
+        return byCli;
+    }
 
     public static List<Chat> Build(RelayStatus? status, UsageSharing sharing, Func<string, Record?> record,
         string? frontClaude, string? onScreen, Func<PoolSession, Record?>? externalRecord = null)
@@ -50,7 +64,7 @@ public static class SharedChats
             var found = UsageSharing.IsExternal(session.From) && externalRecord is not null ? externalRecord(session) : record(session.Id);
             if (session.From == UsageSharing.CliKey && externalRecord is not null && found is null) continue;
             // Put away, it leaves the list as it leaves the sidebar.
-            if (found?.Archived == true) continue;
+            if (found?.Archived == true || found?.CarriedOn == true) continue;
             var assignment = sharing.Chosen(session.Id, session.From);
             var assigned = assignment?.To;
             chats.Add(new Chat

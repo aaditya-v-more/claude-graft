@@ -42,17 +42,32 @@ public class AccountSignInTests
         Assert.False(usable.CanLendAt(usable.Expires.AddMinutes(-2)));
     }
 
-    [Fact(DisplayName = "the browser is sent to sign in with a proof of this sign-in, asking only for model requests")]
+    [Fact(DisplayName = "the browser is sent to sign in with a proof of this sign-in, asking for model requests and usage")]
     public void AuthorizeUrl()
     {
         if (!OperatingSystem.IsWindows()) return;
         var url = AccountSignIn.AuthorizeUrl("http://localhost:1234/callback", "verifier", "state-1");
         Assert.StartsWith(AccountSignIn.Authorize + "?", url);
         Assert.Contains("redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback", url);
-        Assert.Contains("scope=user%3Ainference", url);
+        Assert.Contains("scope=user%3Ainference%20user%3Aprofile", url);
         Assert.Contains("code_challenge_method=S256", url);
         Assert.DoesNotContain("verifier", url);
         Assert.Contains("state=state-1", url);
+    }
+
+    [Fact(DisplayName = "a sign-in asked again more narrowly asks for model requests alone")]
+    public void NarrowAuthorizeUrl()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var url = AccountSignIn.AuthorizeUrl("http://localhost:1234/callback", "verifier", "state-1", [AccountSignIn.Scope]);
+        Assert.Contains("scope=user%3Ainference&", url);
+    }
+
+    [Fact(DisplayName = "an answer that names no scope was granted everything asked for")]
+    public void GrantDefaultsToAsked()
+    {
+        var grant = AccountSignIn.ReadGrant(JsonSerializer.SerializeToElement(new { }), DateTimeOffset.UtcNow, AccountSignIn.Scopes);
+        Assert.Equal(AccountSignIn.Scopes, grant?.Scopes);
     }
 
     [Fact(DisplayName = "only GET /callback is read as the browser's answer; a favicon is not")]

@@ -62,10 +62,12 @@ public sealed partial class FlyoutView : UserControl
         Setup.Acted += () => DismissRequested?.Invoke();
         UsageMonitor.FetchingChanged += (profile, fetching) => DispatcherQueue.TryEnqueue(() =>
         {
-            foreach (var row in Rows.Where(r => Fs.SamePath(r.ProfileDir, profile)))
-                row.SetFetching(fetching);
+            Reshape(() =>
+            {
+                foreach (var row in Rows.Where(r => Fs.SamePath(r.ProfileDir, profile)))
+                    row.SetFetching(fetching);
+            });
             UpdateRefreshButton();
-            LayoutChanged?.Invoke();
         });
         _clock.Tick += (_, _) =>
         {
@@ -81,7 +83,7 @@ public sealed partial class FlyoutView : UserControl
             ShowChats();
             LayoutChanged?.Invoke();
         });
-        App.SharingChanged += () => { if (OpenForUsage) UpdateGroups(); else ShowStandaloneQuietly(); ShowChats(); LayoutChanged?.Invoke(); };
+        App.SharingChanged += () => { ShowChats(); Reshape(() => { if (OpenForUsage) UpdateGroups(); else ShowStandaloneQuietly(); }); };
         App.RecoveredChanged += () => { ShowRecovered(); LayoutChanged?.Invoke(); };
         // Rows fill in after they are added (titles, pickers); the popup grows in the same pass rather than scrolling.
         DirectList.SizeChanged += (_, e) => { if (_direct && e.NewSize.Height > e.PreviousSize.Height + 0.5) LayoutChanged?.Invoke(); };
@@ -883,8 +885,8 @@ public sealed partial class FlyoutView : UserControl
         if (!Rows.Contains(row)) return;
         if (entry is not null)
         {
-            row.SetUsage(entry, Moved(row.ProfileDir, entry));
-            LayoutChanged?.Invoke();   // the bars just appeared; the flyout is taller now
+            // The bars may just have appeared, which makes the flyout taller.
+            Reshape(() => row.SetUsage(entry, Moved(row.ProfileDir, entry)));
         }
         else
         {

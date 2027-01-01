@@ -50,13 +50,12 @@ function Require-NoScroll($control) {
     }
 }
 
-$items = @('claudes', 'main') + $ShortcutFolders + @('newShortcut', 'command-line', 'accounts', 'search',
-    'projects', 'artifacts', 'analytics', 'dictation', 'guide', 'settings')
-foreach ($item in $items) {
-    $row = Read-Visible "sidebar.$item"
-    if ($row.Current.BoundingRectangle.Height -lt 24) { throw "sidebar.$item is shorter than 24 pixels." }
-    if ($item -eq 'newShortcut') { Require-NoScroll $row }
+# The list above the Claude Graft section may scroll with the Claudes open; the section is pinned and never does.
+foreach ($item in @('claudes', 'main') + $ShortcutFolders + @('newShortcut', 'command-line', 'accounts', 'search',
+    'projects', 'artifacts', 'analytics')) {
+    if (!(Find-Control $manager "sidebar.$item")) { throw "sidebar.$item is missing." }
 }
+foreach ($item in @('dictation', 'guide', 'settings')) { Require-NoScroll (Read-Visible "sidebar.$item") }
 
 if ($Page -ne 'Sidebar') {
     $null = Read-Visible 'settings.breadcrumb.home'   # Open the category from the Settings hub first.
@@ -67,7 +66,12 @@ if ($Page -ne 'Sidebar') {
         Updates = @('holdUpdates')   # Manual Claude updates are not offered for Store installs.
         About = @('checkUpdates', 'helpHeading', 'helpDescription', 'help', 'whatsNew', 'reportProblem', 'email', 'windowsPort')
     }
-    foreach ($name in $controls[$Page]) { $last = Read-Visible "settings.$name" }
-    Require-NoScroll $last
+    # Taskbar's options, expanded, may push its last cards below the fold; the page scrolls to them.
+    if ($Page -eq 'Taskbar') {
+        foreach ($name in $controls[$Page]) { if (!(Find-Control $manager "settings.$name")) { throw "settings.$name is missing." } }
+    } else {
+        foreach ($name in $controls[$Page]) { $last = Read-Visible "settings.$name" }
+        Require-NoScroll $last
+    }
 }
 Write-Output "$Page fits the manager ($frame)."

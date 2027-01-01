@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace ClaudeGraft;
 
@@ -31,18 +32,20 @@ internal sealed record SharingDetails(string AccountKey, Allowance? Identity, Ac
         return new(accountKey, identity, activity);
     }
 
-    private static TextBlock Caption(string text) => new()
+    internal static TextBlock Caption(string text) => new()
     {
         Text = text, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis,
         Foreground = Themed.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center,
     };
 
-    public static Grid LastUsed(string text, string id)
+    public static Grid LastUsed(string text, string id) => LastUsed(text, id, out _);
+
+    internal static Grid LastUsed(string text, string id, out TextBlock label)
     {
         var row = new Grid { ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Left };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var label = Caption(text);
+        label = Caption(text);
         AutomationProperties.SetAutomationId(label, id + ".lastUsed");
         row.Children.Add(label);
         var info = new Button
@@ -62,72 +65,134 @@ internal sealed record SharingDetails(string AccountKey, Allowance? Identity, Ac
         row.Children.Add(info);
         return row;
     }
+}
 
-    public static StackPanel Lender(AccountActivity activity, string id)
+/// Kept across refreshes so each bar updates in place without replaying its entrance.
+internal sealed class LenderDetails : StackPanel
+{
+    private readonly TextBlock _lastUsed;
+    private readonly TextBlock _updated;
+    private readonly UsageMeters _meters;
+
+    public LenderDetails(string id)
     {
-        var now = DateTimeOffset.Now;
-        var figures = activity.Current(now);
-        var details = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        Spacing = 6;
+        Margin = new Thickness(0, 6, 0, 0);
         var line = new Grid { ColumnSpacing = 8 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.Children.Add(LastUsed(activity.LastUsedText(now), id));
-        var updated = Caption(figures is null ? L10n.Text("No usage reported yet")
-            : L10n.Format("Updated {0}", UsageStatus.Ago(figures.Sampled, now)));
-        Grid.SetColumn(updated, 1);
-        line.Children.Add(updated);
-        details.Children.Add(line);
-        if (figures != null) details.Children.Add(Meters(figures, now, id));
-        return details;
+        line.Children.Add(SharingDetails.LastUsed("", id, out _lastUsed));
+        _updated = SharingDetails.Caption("");
+        Grid.SetColumn(_updated, 1);
+        line.Children.Add(_updated);
+        Children.Add(line);
+        _meters = new UsageMeters(id);
+        Children.Add(_meters);
     }
 
-    public static Grid Meters(Usage figures, DateTimeOffset now, string id)
+    public void Show(AccountActivity activity)
     {
-        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var now = DateTimeOffset.Now;
+        var figures = activity.Current(now);
+        var secondary = Themed.Brush("TextFillColorSecondaryBrush");
+        _lastUsed.Text = activity.LastUsedText(now);
+        _lastUsed.Foreground = secondary;
+        _updated.Text = figures is null ? L10n.Text("No usage reported yet")
+            : L10n.Format("Updated {0}", UsageStatus.Ago(figures.Sampled, now));
+        _updated.Foreground = secondary;
+        _meters.Visibility = figures is null ? Visibility.Collapsed : Visibility.Visible;
+        if (figures != null) _meters.Show(figures, now);
+    }
+}
+
+internal sealed class UsageMeters : Grid
+{
+    private sealed record MeterRow(TextBlock Label, ProgressBar Bar, TextBlock Percent, TextBlock Countdown);
+
+    private readonly TextBlock _none;
+    private readonly MeterRow _five;
+    private readonly MeterRow _week;
+
+    public UsageMeters(string id)
+    {
+        ColumnSpacing = 12;
+        RowSpacing = 8;
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _none = SharingDetails.Caption(L10n.Text("No five-hour limit"));
+        SetColumnSpan(_none, 4);
+        Children.Add(_none);
+        _five = AddMeter(0, id, "fiveHour");
+        _week = AddMeter(1, id, "week");
+    }
+
+    private MeterRow AddMeter(int row, string id, string window)
+    {
+        var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var bar = new ProgressBar
+        {
+            Style = (Style)Application.Current.Resources["UsageMeter"],
+            Maximum = 100,
+        };
+        AutomationProperties.SetAutomationId(bar, id + "." + window);
+        var percent = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var countdown = SharingDetails.Caption("");
+        countdown.TextAlignment = TextAlignment.Right;
+        var cells = new FrameworkElement[] { label, bar, percent, countdown };
+        for (var column = 0; column < cells.Length; column++)
+        {
+            SetRow(cells[column], row);
+            SetColumn(cells[column], column);
+            if (column != 1) AutomationProperties.SetAccessibilityView(cells[column], AccessibilityView.Raw);
+            Children.Add(cells[column]);
+        }
+        return new(label, bar, percent, countdown);
+    }
+
+    public void Show(Usage figures, DateTimeOffset now)
+    {
+        var secondary = Themed.Brush("TextFillColorSecondaryBrush");
         if (figures.FiveHour is int five)
-            Meter(0, L10n.Text("5 hours"), five, figures.FiveHourReset, "fiveHour");
+        {
+            _none.Visibility = Visibility.Collapsed;
+            ShowRow(_five, L10n.Text("5 hours"), five, figures.FiveHourReset, now, secondary);
+        }
         else
         {
-            var none = Caption(L10n.Text("No five-hour limit"));
-            Grid.SetColumnSpan(none, 4);
-            grid.Children.Add(none);
+            _none.Text = L10n.Text("No five-hour limit");
+            _none.Foreground = secondary;
+            _none.Visibility = Visibility.Visible;
+            HideRow(_five);
         }
-        Meter(1, L10n.Text("Week"), figures.Week, figures.WeekReset, "week");
-        return grid;
+        ShowRow(_week, L10n.Text("Week"), figures.Week, figures.WeekReset, now, secondary);
+    }
 
-        void Meter(int row, string label, int percent, DateTimeOffset? reset, string window)
-        {
-            var bar = new ProgressBar
-            {
-                Style = (Style)Application.Current.Resources["UsageMeter"],
-                Maximum = 100, Value = percent, Foreground = ShortcutRow.MeterBrush(percent),
-            };
-            var left = reset is { } at ? Graft.Countdown(at, now) : null;
-            AutomationProperties.SetName(bar, left == null ? L10n.Format("{0} · {1}%", label, percent)
-                : L10n.Format("{0} · {1}% · resets in {2}", label, percent, left));
-            AutomationProperties.SetAutomationId(bar, id + "." + window);
-            var countdown = Caption(left ?? "");
-            countdown.TextAlignment = TextAlignment.Right;
-            var cells = new FrameworkElement[]
-            {
-                new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
-                bar,
-                new TextBlock { Text = $"{percent}%", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center },
-                countdown,
-            };
-            for (var column = 0; column < cells.Length; column++)
-            {
-                Grid.SetRow(cells[column], row);
-                Grid.SetColumn(cells[column], column);
-                if (column != 1) AutomationProperties.SetAccessibilityView(cells[column], AccessibilityView.Raw);
-                grid.Children.Add(cells[column]);
-            }
-        }
+    private static void HideRow(MeterRow row)
+    {
+        row.Label.Visibility = Visibility.Collapsed;
+        row.Bar.Visibility = Visibility.Collapsed;
+        row.Percent.Visibility = Visibility.Collapsed;
+        row.Countdown.Visibility = Visibility.Collapsed;
+    }
+
+    private static void ShowRow(MeterRow row, string label, int percent, DateTimeOffset? reset, DateTimeOffset now, Brush secondary)
+    {
+        row.Label.Visibility = Visibility.Visible;
+        row.Bar.Visibility = Visibility.Visible;
+        row.Percent.Visibility = Visibility.Visible;
+        row.Countdown.Visibility = Visibility.Visible;
+        row.Label.Text = label;
+        row.Bar.Value = percent;
+        row.Bar.Foreground = ShortcutRow.MeterBrush(percent);
+        var left = reset is { } at ? Graft.Countdown(at, now) : null;
+        AutomationProperties.SetName(row.Bar, left == null ? L10n.Format("{0} · {1}%", label, percent)
+            : L10n.Format("{0} · {1}% · resets in {2}", label, percent, left));
+        row.Percent.Text = $"{percent}%";
+        row.Countdown.Text = left ?? "";
+        row.Countdown.Foreground = secondary;
     }
 }

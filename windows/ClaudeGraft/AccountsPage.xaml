@@ -15,7 +15,8 @@
         </Style>
     </Page.Resources>
 
-    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
+    <ScrollViewer x:Name="Scroller" AllowDrop="True" HorizontalScrollMode="Disabled"
+                  HorizontalScrollBarVisibility="Disabled" local:PageColumn.Fits="True">
         <StackPanel MaxWidth="1064" Padding="24,16,24,24" Spacing="12">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
@@ -40,29 +41,52 @@
                 </ComboBox>
             </Grid>
 
-            <Border x:Name="OrderCard" Style="{StaticResource Card}">
-                <StackPanel x:Name="Rows" />
-            </Border>
-            <local:SettingsCard x:Name="ReturnCard" Visibility="Collapsed" Glyph="&#xE8AB;"
-                                local:Localized.Header="Return to the preferred account"
-                                local:Localized.Description="When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.">
-                <Grid Width="40">
-                    <ToggleSwitch x:Name="ReturnSwitch" Style="{StaticResource CardSwitch}" Toggled="ReturnSwitch_Toggled"
-                                  local:Localized.AutomationName="Return to the preferred account"
-                                  AutomationProperties.AutomationId="order.return" />
-                </Grid>
-            </local:SettingsCard>
-            <local:SettingsCard x:Name="CompactCard" Visibility="Collapsed" Glyph="&#xE73F;"
-                                local:Localized.Header="Compact before changing accounts"
-                                local:Localized.Description="The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.">
-                <ComboBox x:Name="CompactBox" MinWidth="120" SelectionChanged="CompactBox_SelectionChanged"
-                          local:Localized.AutomationName="Compact before changing accounts"
-                          AutomationProperties.AutomationId="order.compact">
-                    <ComboBoxItem local:Localized.Content="Off" />
-                    <ComboBoxItem Content="Haiku" />
-                    <ComboBoxItem Content="Sonnet" />
-                </ComboBox>
-            </local:SettingsCard>
+            <ListView x:Name="OrderList" SelectionMode="None" IsItemClickEnabled="False"
+                      TabFocusNavigation="Local" Padding="0" Margin="0,0,0,-8"
+                      ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                      local:Localized.AutomationName="Order of use" AutomationProperties.AutomationId="order.list">
+                <ListView.Resources>
+                    <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                    <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="SubtleFillColorTransparentBrush" />
+                </ListView.Resources>
+                <ListView.ItemContainerTransitions>
+                    <!-- CardGlide moves the cards, and a theme transition would pull against it. -->
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
+            <StackPanel x:Name="ChangingSection" Visibility="Collapsed" Margin="0,8,0,0" Spacing="12">
+                <TextBlock local:Localized.Text="Changing accounts" Style="{StaticResource BodyStrongTextBlockStyle}"
+                           AutomationProperties.HeadingLevel="Level2" />
+                <local:SettingsCard x:Name="ReturnCard" Visibility="Collapsed" Glyph="&#xE8AB;"
+                                    local:Localized.Header="Return to the preferred account"
+                                    local:Localized.Description="When an account higher in My order has room again, use it on the next turn. Switching may lose cached prompts and earlier reasoning.">
+                    <Grid Width="40">
+                        <ToggleSwitch x:Name="ReturnSwitch" Style="{StaticResource CardSwitch}" Toggled="ReturnSwitch_Toggled"
+                                      local:Localized.AutomationName="Return to the preferred account"
+                                      AutomationProperties.AutomationId="order.return" />
+                    </Grid>
+                </local:SettingsCard>
+                <local:SettingsCard x:Name="CompactCard" Visibility="Collapsed" Glyph="&#xE73F;"
+                                    local:Localized.Header="Compact before changing accounts"
+                                    local:Localized.Description="The model you choose summarizes a long conversation before another account answers it, so less of that account is used. Some earlier detail is lost.">
+                    <ComboBox x:Name="CompactBox" MinWidth="120" SelectionChanged="CompactBox_SelectionChanged"
+                              local:Localized.AutomationName="Compact before changing accounts"
+                              AutomationProperties.AutomationId="order.compact">
+                        <ComboBoxItem local:Localized.Content="Off" />
+                        <ComboBoxItem Content="Haiku" />
+                        <ComboBoxItem Content="Sonnet" />
+                    </ComboBox>
+                </local:SettingsCard>
+            </StackPanel>
 
             <TextBlock x:Name="NoAccounts" local:Localized.Text="No accounts are signed in. Add one from a Claude's Shared usage."
                        TextWrapping="Wrap" Foreground="{StaticResource GraftTextFillColorSecondaryBrush}"

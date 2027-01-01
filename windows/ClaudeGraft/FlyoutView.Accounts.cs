@@ -13,6 +13,8 @@ public sealed class FlyoutStandalone(string key, string name, ImageSource? icon)
     public string Key { get; } = key;
     public string Name { get; } = name;
     public ImageSource? Icon { get; } = icon;
+    /// What its saved figures are kept under.
+    internal string AccountKey { get; set; } = key;
     private PoolLimits? Limits;
     private SharedUsage.AccountPoll Poll = SharedUsage.AccountPoll.None;
     private bool LoginUsable;
@@ -20,8 +22,19 @@ public sealed class FlyoutStandalone(string key, string name, ImageSource? icon)
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
-    /// Kept across refreshes so its bars stay put, sweeping only when a new reading lands, as a profile row's do.
+    /// Kept across refreshes so its bars stay put, sweeping only when a new reading moves its figures, as a profile row's do.
     public int Pulse { get; private set; }
+
+    // Hidden, never taken out: measuring both groupings on opening gave a card put back new bars, and they swept.
+    public Visibility CardVisibility { get; private set; } = Visibility.Collapsed;
+
+    internal void SetShown(bool shown)
+    {
+        var visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        if (visibility == CardVisibility) return;
+        CardVisibility = visibility;
+        PropertyChanged?.Invoke(this, new(nameof(CardVisibility)));
+    }
 
     private DateTimeOffset? _read;
 
@@ -30,9 +43,11 @@ public sealed class FlyoutStandalone(string key, string name, ImageSource? icon)
     internal void Show(PoolLimits? limits, SharedUsage.AccountPoll poll, bool loginUsable, bool inRelay, bool sweep)
     {
         var read = poll.Limits?.Observed;
-        if (sweep && read is not null && read != _read) Pulse++;
-        _read = read;
+        var known = Limits is not null;
+        var was = (FiveHourValue, Week);
         (Limits, Poll, LoginUsable, InRelay) = (limits, poll, loginUsable, inRelay);
+        if (sweep && known && read is not null && read != _read && was != (FiveHourValue, Week)) Pulse++;
+        _read = read;
         PropertyChanged?.Invoke(this, new(string.Empty));
     }
 
@@ -137,6 +152,35 @@ public sealed partial class FlyoutView
         OldList.Opacity = 1;
 
         UpdateGroups(placePill: false);
+        EaseList(before, (eased, height) =>
+        {
+            pill.Properties.InsertVector3("Translation", new System.Numerics.Vector3(from + (to - from) * (float)eased, 0, 0));
+            list.Opacity = (float)eased;
+            OldList.Opacity = 1 - eased;
+            // The picture keeps the old list's height; cut to the list's moving height, or it draws over
+            // the section below.
+            OldList.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, OldList.Width, Math.Min(before, height)) };
+        });
+    }
+
+    /// Whether the window is up and at rest, so a change of height may be eased.
+    internal Func<bool>? AtRest { get; set; }
+    private bool _changedMidEase;
+
+    /// Makes a change that may resize the list, and eases the panel to the new height instead of snapping to it.
+    private void Reshape(Action change)
+    {
+        if (_regrouping) { change(); _changedMidEase = true; return; }
+        if (!OpenForUsage || IsMoving || AtRest?.Invoke() != true) { change(); LayoutChanged?.Invoke(); return; }
+        var before = ProfileScroller.ActualHeight;
+        change();
+        _regrouping = true;
+        EaseList(before, null);
+    }
+
+    /// Eases the list's height from what it was to what it now needs; the caller has set _regrouping.
+    private void EaseList(double before, Action<double, double>? step)
+    {
         ProfileScroller.Height = double.NaN;
         // The new rows have no templates until a layout pass, and measured before one they come out short.
         ProfileScroller.UpdateLayout();
@@ -154,25 +198,37 @@ public sealed partial class FlyoutView
         var grow = need > Host.MinHeight + 0.5;
         if (grow) Host.MinHeight = need;
         ProfileScroller.Height = before;
+        if (step is null && Math.Abs(after - before) < 0.5) { Finish(); return; }
         if (grow) LayoutChanged?.Invoke();
-        list.Opacity = 0;
+        step?.Invoke(0, before);
 
         var started = DateTime.UtcNow;
         _groupStep = (_, _) =>
         {
             var t = Math.Min(1, (DateTime.UtcNow - started).TotalMilliseconds / Motion.Ms(200));
             var eased = 1 - Math.Pow(1 - t, 3);
-            pill.Properties.InsertVector3("Translation", new System.Numerics.Vector3(from + (to - from) * (float)eased, 0, 0));
-            list.Opacity = (float)eased;
-            OldList.Opacity = 1 - eased;
             var height = before + (after - before) * eased;
             ProfileScroller.Height = height;
-            // The picture keeps the old list's height; cut to the list's moving height, or it draws over
-            // the section below.
-            OldList.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, OldList.Width, Math.Min(before, height)) };
+            step?.Invoke(eased, height);
             if (t < 1) return;
             Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _groupStep;
             _groupStep = null;
+            // Figures that landed on the way are eased to in turn, not snapped to.
+            if (_changedMidEase && _queuedGroup is null && AtRest?.Invoke() == true)
+            {
+                _changedMidEase = false;
+                OldList.Source = null;
+                OldList.Clip = null;
+                EaseList(after, null);
+                return;
+            }
+            Finish();
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _groupStep;
+
+        void Finish()
+        {
+            _changedMidEase = false;
             ProfileScroller.Height = double.NaN;
             ProfileScroller.MaxHeight = cap;
             OldList.Source = null;
@@ -185,8 +241,7 @@ public sealed partial class FlyoutView
                 _queuedGroup = null;
                 Group_Click(next ? ByAccount : ByClaude, new RoutedEventArgs());
             }
-        };
-        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _groupStep;
+        }
     }
     private bool _regrouping;
     private bool? _queuedGroup;
@@ -262,20 +317,27 @@ public sealed partial class FlyoutView
             foreach (var row in visible) Listed.Add(row);
         }
         for (var i = 0; i < Listed.Count; i++) Listed[i].ShowFlyoutRule(false);
-        var alone = saved.Where(a => represented.Add(keys[a.Id])).Select(a =>
+        var anyAlone = false;
+        var cards = saved.Select(a =>
         {
-            var card = _standalone.FirstOrDefault(c => c.Key == a.Id)
-                ?? new FlyoutStandalone(a.Id, a.Title(saved), MainPage.PresetIcon(MainPage.PresetOf(a.Id, saved)));
-            ShowStandalone(card, sweep: true);
+            var name = a.Title(saved);
+            var icon = MainPage.PresetIcon(MainPage.PresetOf(a.Id, saved));
+            var card = _standalone.FirstOrDefault(c => c.Key == a.Id && c.Name == name && ReferenceEquals(c.Icon, icon))
+                ?? new FlyoutStandalone(a.Id, name, icon);
+            card.AccountKey = AccountKeyOf(a);
+            var alone = represented.Add(keys[a.Id]);
+            anyAlone |= alone;
+            ShowStandalone(card, sweep: alone);
+            card.SetShown(alone);
             return card;
         }).ToList();
-        if (!_standalone.SequenceEqual(alone))
+        if (!_standalone.SequenceEqual(cards))
         {
             _standalone.Clear();
-            foreach (var card in alone) _standalone.Add(card);
+            foreach (var card in cards) _standalone.Add(card);
         }
-        if (alone.Count > 0) ProfileScroller.Visibility = Visibility.Visible;
-        NoProfiles.Visibility = ProfileScroller.Visibility == Visibility.Visible && Listed.Count == 0 && alone.Count == 0
+        if (anyAlone) ProfileScroller.Visibility = Visibility.Visible;
+        NoProfiles.Visibility = ProfileScroller.Visibility == Visibility.Visible && Listed.Count == 0 && !anyAlone
             ? Visibility.Visible : Visibility.Collapsed;
 
         FlyoutAccount Describe(string key)
@@ -284,10 +346,17 @@ public sealed partial class FlyoutView
             var name = profile?.Name ?? saved.First(a => a.Id == key).Title(saved);
             var usage = profile is null ? null : UsageMonitor.Peek(profile.ProfileDir)?.Usage;
             var limits = App.SharingResult?.Status?.Members.FirstOrDefault(m => m.Id == key)?.Limits;
+            if (profile is null) limits ??= App.Sharing.PollOf(key).Limits ?? Saved(AccountKeyOf(saved.First(a => a.Id == key)));
             var figures = UsageStatus.LenderFigures(usage, limits, DateTimeOffset.UtcNow);
             return new(name, MainPage.PresetIcon(MainPage.PresetOf(key, saved)), figures);
         }
     }
+
+    private static string AccountKeyOf(PoolAccount account) =>
+        PoolMember.KeyFor(account.Id, account.AccountUuid, account.OrganizationUuid);
+
+    // The relay and the first read both take a moment after a start.
+    private static PoolLimits? Saved(string accountKey) => App.Sharing.History.Get(accountKey).CurrentLimits(DateTimeOffset.UtcNow);
 
     /// The relay's figure and the endpoint's are the same account's; the newer stands.
     private static void ShowStandalone(FlyoutStandalone card, bool sweep)
@@ -295,6 +364,7 @@ public sealed partial class FlyoutView
         var member = App.SharingResult?.Status?.Members.FirstOrDefault(m => m.Id == card.Key);
         var poll = App.Sharing.PollOf(card.Key);
         var limits = member?.Limits is { } relayed && (poll.Limits is null || relayed.Observed >= poll.Limits.Observed) ? relayed : poll.Limits;
+        limits ??= Saved(card.AccountKey);
         var usable = App.SharingResult?.Lending.GetValueOrDefault(card.Key) is not (SharedUsage.Lending.Unreadable or SharedUsage.Lending.Expired);
         card.Show(limits, poll, usable, member is { TokenRefused: false }, sweep);
     }

@@ -391,7 +391,7 @@
             <ItemsControl x:Name="ExtraAccounts" ItemsSource="{x:Bind _standalone}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="local:FlyoutStandalone">
-                        <StackPanel Spacing="4" Padding="12,7">
+                        <StackPanel Spacing="4" Padding="12,7" Visibility="{x:Bind CardVisibility, Mode=OneWay}">
                             <!-- Held to the height the profile rows' buttons give their header. -->
                             <Border Margin="-12,-7,-12,4" Padding="12,7" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                 <StackPanel Orientation="Horizontal" Spacing="10" MinHeight="30">

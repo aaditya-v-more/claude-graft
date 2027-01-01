@@ -184,19 +184,20 @@ public sealed class UsagePollTests : IDisposable
         Assert.All(replies, entry => Assert.Equal(RefusalKind.RateLimited, entry.Refusal!.Kind));
     }
 
-    [Fact(DisplayName = "Refresh reads only usable saved accounts and keeps the model's own weekly limit")]
+    [Fact(DisplayName = "Refresh reads only usable saved accounts whose login may read usage, and keeps the model's own weekly limit")]
     public async Task SavedAccountRefresh()
     {
         if (!OperatingSystem.IsWindows()) return;
         var now = DateTimeOffset.UtcNow;
         var active = new PoolAccount
         {
-            Id = "account:active", Scopes = [ClaudeCredentials.InferenceScope],
+            Id = "account:active", Scopes = [ClaudeCredentials.InferenceScope, ClaudeCredentials.UsageScope],
             Sealed = PoolAccounts.Seal("active"), Expires = now.AddDays(1),
         };
         PoolAccounts.Save([
             active,
             active with { Id = "account:profile", Scopes = [ClaudeCredentials.UsageScope] },
+            active with { Id = "account:narrow", Scopes = [ClaudeCredentials.InferenceScope] },
             active with { Id = "account:expiring", Expires = now.AddMinutes(2) },
             active with { Id = "account:unreadable", Sealed = "not sealed" },
         ]);
@@ -227,7 +228,7 @@ public sealed class UsagePollTests : IDisposable
         if (!OperatingSystem.IsWindows()) return;
         var account = new PoolAccount
         {
-            Id = "account:active", Scopes = [ClaudeCredentials.InferenceScope],
+            Id = "account:active", Scopes = [ClaudeCredentials.InferenceScope, ClaudeCredentials.UsageScope],
             Sealed = PoolAccounts.Seal("active"), Expires = DateTimeOffset.UtcNow.AddDays(1),
         };
         PoolAccounts.Save([account]);

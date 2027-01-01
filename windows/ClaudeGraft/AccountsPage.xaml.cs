@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace ClaudeGraft;
 
@@ -11,6 +13,11 @@ public sealed partial class AccountsPage : Page
 {
     private bool _drawing;
     private List<string> _order = [];
+    private object? _drag;
+    // A card held still at the edge raises no more drag events, and the page has to keep moving.
+    private readonly DispatcherTimer _edgeTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private double _edgeStep;
+    private readonly Dictionary<string, ListViewItem> _cards = new();
     // A redraw under an open flyout would orphan it, so the redraw waits for it to close.
     private int _flyoutsOpen;
     private bool _stale;
@@ -24,8 +31,25 @@ public sealed partial class AccountsPage : Page
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         OrderNote.Text = AccountsText.OrderExplanation;
-        Loaded += (_, _) => { _flyoutsOpen = 0; App.SharingChanged += Draw; Draw(); };
-        Unloaded += (_, _) => App.SharingChanged -= Draw;
+        OrderList.DragItemsStarting += OrderDragStarting;
+        OrderList.DragItemsCompleted += OrderDragCompleted;
+        // Cards passing under a still pointer raise leave and enter in turn, so entering one resumes the scroll.
+        Scroller.AddHandler(DragEnterEvent, new DragEventHandler(ScrollAtEdge), true);
+        Scroller.AddHandler(DragOverEvent, new DragEventHandler(ScrollAtEdge), true);
+        Scroller.AddHandler(DragLeaveEvent, new DragEventHandler((_, _) => _edgeStep = 0), true);
+        _edgeTimer.Tick += (_, _) =>
+        {
+            if (_drag is null || _edgeStep == 0) _edgeTimer.Stop();
+            else ScrollBy(_edgeStep);
+        };
+        // A list keeps the wheel for itself even with nothing of its own to scroll.
+        OrderList.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            var wheel = e.GetCurrentPoint(OrderList).Properties;
+            if (e.Handled && !wheel.IsHorizontalMouseWheel) ScrollBy(-wheel.MouseWheelDelta);
+        }), true);
+        Loaded += (_, _) => { _drag = null; _flyoutsOpen = 0; App.SharingChanged += Draw; Draw(); };
+        Unloaded += (_, _) => { _drag = null; App.SharingChanged -= Draw; };
     }
 
     private void Mode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -46,6 +70,38 @@ public sealed partial class AccountsPage : Page
 
     private void Save(List<string> order) => SaveSharing(sharing => sharing with { Order = order });
 
+    private void OrderDragStarting(object sender, DragItemsStartingEventArgs e)
+    {
+        _drag = new object();
+        e.Data.RequestedOperation = DataPackageOperation.Move;
+    }
+
+    private void OrderDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs e)
+    {
+        var token = _drag;
+        if (token is null) return;
+        // ListView needs to finish its drop before we read the new order.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(_drag, token)) return;
+            var keys = OrderList.Items.Cast<ListViewItem>().Select(item => (string)item.Tag).ToList();
+            _drag = null;
+            if (!keys.SequenceEqual(_order)) Save(keys);
+            else Draw();
+        });
+    }
+
+    private void ScrollAtEdge(object sender, DragEventArgs e)
+    {
+        if (_drag is null) return;
+        var y = e.GetPosition(Scroller).Y;
+        _edgeStep = y < 48 ? -8 : y > Scroller.ActualHeight - 48 ? 8 : 0;
+        if (_edgeStep != 0) _edgeTimer.Start();
+    }
+
+    private void ScrollBy(double step) =>
+        Scroller.ChangeView(null, Math.Clamp(Scroller.VerticalOffset + step, 0, Scroller.ScrollableHeight), null, true);
+
     private void SaveSharing(Func<UsageSharing, UsageSharing> change)
     {
         try { change(UsageSharing.Read()).Save(); }
@@ -61,7 +117,7 @@ public sealed partial class AccountsPage : Page
 
     private void Draw()
     {
-        if (_flyoutsOpen > 0) { _stale = true; return; }
+        if (_flyoutsOpen > 0 || _drag is not null) { _stale = true; return; }
         _stale = false;
         _drawing = true;
         try
@@ -84,19 +140,69 @@ public sealed partial class AccountsPage : Page
             ReturnCard.Visibility = SettingsCard.Shown(_order.Count > 1 && sharing.Order.Count > 0);
             CompactBox.SelectedIndex = Math.Max(0, Array.IndexOf(PoolCompaction.Writers, sharing.CompactWith));
             CompactCard.Visibility = SettingsCard.Shown(sharing.Lenders.Values.Any(lenders => lenders.Count > 0));
+            ChangingSection.Visibility = SettingsCard.Shown(ReturnCard.Visibility == Visibility.Visible || CompactCard.Visibility == Visibility.Visible);
 
-            // The kept switches leave their old rows first, or adding one to a new row throws.
-            foreach (var old in Rows.Children.OfType<Panel>())
-                foreach (var kept in _toggles.Values) old.Children.Remove(kept);
-            Rows.Children.Clear();
-            foreach (var (key, place) in _order.Select((k, i) => (k, i)))
-                Rows.Children.Add(OrderRow(key, place, accounts, sharing, details[key], now));
-            OrderCard.Visibility = _order.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var canReorder = _order.Count > 1;
+            OrderList.CanDragItems = canReorder;
+            OrderList.CanReorderItems = canReorder;
+            OrderList.AllowDrop = canReorder;
+            var moveHelp = canReorder
+                ? L10n.Text("Drag to change its place in the order, or right-click for more ways to move it.")
+                : "";
+
+            // A kept switch needs to leave its old row before it can join a new one.
+            foreach (var kept in _toggles.Values)
+                if (kept.Parent is Panel old) old.Children.Remove(kept);
+            foreach (var key in _cards.Keys.Where(key => !details.ContainsKey(key)).ToArray())
+            {
+                OrderList.Items.Remove(_cards[key]);
+                _cards.Remove(key);
+            }
+
+            for (var place = 0; place < _order.Count; place++)
+            {
+                var key = _order[place];
+                var name = App.SharingName(key);
+                if (!_cards.TryGetValue(key, out var item))
+                {
+                    item = new ListViewItem { Tag = key };
+                    CardGlide.Attach(item);
+                    _cards.Add(key, item);
+                }
+                item.Content = new Border
+                {
+                    Style = (Style)Resources["Card"],
+                    Child = OrderRow(key, name, place, moveHelp, accounts, sharing, details[key], now),
+                };
+                AutomationProperties.SetName(item, name);
+                AutomationProperties.SetAutomationId(item, Spoken.Id("accounts", key, "card"));
+                AutomationProperties.SetHelpText(item, moveHelp);
+                item.ContextFlyout = canReorder ? MoveMenu(key, place) : null;
+                if (place >= OrderList.Items.Count || !item.Equals(OrderList.Items[place]))
+                {
+                    OrderList.Items.Remove(item);
+                    OrderList.Items.Insert(place, item);
+                }
+            }
+            OrderList.Visibility = _order.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             NoAccounts.Visibility = _order.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            Sections.Children.Clear();
-            foreach (var account in accounts)
-                Sections.Children.Add(AccountSection(account, sharing, accounts, now, details[account.Id].Activity.Current(now)));
+            var accountIds = accounts.Select(a => a.Id).ToHashSet();
+            foreach (var id in _sections.Keys.Where(id => !accountIds.Contains(id)).ToArray())
+            {
+                Sections.Children.Remove(_sections[id].Root);
+                _sections.Remove(id);
+            }
+            for (var index = 0; index < accounts.Count; index++)
+            {
+                var account = accounts[index];
+                var host = UpdateAccountSection(account, sharing, accounts, now, details[account.Id].Activity.Current(now));
+                if (index >= Sections.Children.Count || !ReferenceEquals(host.Root, Sections.Children[index]))
+                {
+                    Sections.Children.Remove(host.Root);
+                    Sections.Children.Insert(index, host.Root);
+                }
+            }
         }
         finally { _drawing = false; }
     }
@@ -147,41 +253,42 @@ public sealed partial class AccountsPage : Page
         };
     }
 
-    private UIElement OrderRow(string key, int place, IReadOnlyList<PoolAccount> accounts,
+    private UIElement OrderRow(string key, string name, int place, string moveHelp, IReadOnlyList<PoolAccount> accounts,
         UsageSharing sharing, SharingDetails details, DateTimeOffset now)
     {
-        var name = App.SharingName(key);
-        var row = Columns(-1, -1, 1, -1, -1, -1, -1, -1);
+        var row = Columns(-1, -1, -1, 1, -1, -1, -1, -1);
         row.Padding = new Thickness(0, 10, 0, 10);
-        if (place > 0)
-        {
-            row.BorderThickness = new Thickness(0, 1, 0, 0);
-            row.BorderBrush = Themed.Brush("DividerStrokeColorDefaultBrush");
-        }
         if (_order.Count > 1)
         {
-            var number = Secondary((place + 1).ToString(), caption: false);
+            var grip = new FontIcon
+            {
+                Glyph = "\uE76F", FontSize = 14, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = Themed.Brush("TextFillColorSecondaryBrush"),
+            };
+            AutomationProperties.SetAccessibilityView(grip, AccessibilityView.Raw);
+            ToolTipService.SetToolTip(grip, moveHelp);
+            row.Children.Add(grip);
+
+            var number = At(Secondary((place + 1).ToString(), caption: false), 1);
             // Centred by its ink rather than its line box, which leaves room
             // below for descenders that digits do not have.
             number.TextLineBounds = TextLineBounds.Tight;
-            number = At(number, 0);
             number.Width = 18;
             number.TextAlignment = TextAlignment.Right;
             AutomationProperties.SetAccessibilityView(number, AccessibilityView.Raw);
             row.Children.Add(number);
         }
-        row.Children.Add(At(Icon(MainPage.PresetOf(key, accounts), 16), 1));
-        var title = At(new TextBlock { Text = name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }, 2);
+        row.Children.Add(At(Icon(MainPage.PresetOf(key, accounts), 16), 2));
+        var title = At(new TextBlock { Text = name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }, 3);
         AutomationProperties.SetAutomationId(title, Spoken.Id("accounts", key, "name"));
         row.Children.Add(title);
 
         var usage = details.Activity.Current(now);
         var week = At(Secondary(usage == null ? L10n.Text("No usage reported yet")
-            : AccountOrder.WeekLine(usage.Week, usage.WeekReset, now)), 3);
+            : AccountOrder.WeekLine(usage.Week, usage.WeekReset, now)), 4);
         AutomationProperties.SetAutomationId(week, Spoken.Id("accounts", key, "state"));
         row.Children.Add(week);
 
-        if (_order.Count > 1) row.Children.Add(At(MoveButton(key, name, place), 4));
         var account = accounts.FirstOrDefault(a => a.Id == key);
         if (!UsageSharing.IsExternal(key))
             AddAutoStart(row, key, name, _profiles.GetValueOrDefault(key) ?? key, account);
@@ -227,13 +334,24 @@ public sealed partial class AccountsPage : Page
             SaveSharing(sharing => sharing.WithWeeklyTarget(accountKey, value));
         };
         content.Children.Add(save);
-        var button = new Button { Content = Label(target), Flyout = flyout, FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+        var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        face.Children.Add(new TextBlock { Text = Label(target), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        face.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 8, VerticalAlignment = VerticalAlignment.Center });
+        var button = new Button
+        {
+            Content = face,
+            Flyout = flyout,
+            Style = Resource("SubtleButtonStyle"),
+            // The switch above stops 12 short of the card's edge, and this lines up with it.
+            Padding = new Thickness(8, 3, 12, 3),
+            Foreground = Themed.Brush(target == PoolPolicy.DefaultWeeklyTarget ? "TextFillColorSecondaryBrush" : "AccentTextFillColorPrimaryBrush"),
+        };
         AutomationProperties.SetName(button, name + ", " + Label(target));
         AutomationProperties.SetAutomationId(button, Spoken.Id("accounts", key, "weeklyTarget"));
         return button;
     }
 
-    private Button MoveButton(string key, string name, int place)
+    private MenuFlyout MoveMenu(string key, int place)
     {
         var menu = new MenuFlyout();
         void Item(string text, int to, bool enabled)
@@ -246,17 +364,7 @@ public sealed partial class AccountsPage : Page
         Item(L10n.Text("Move Up"), place - 1, place > 0);
         Item(L10n.Text("Move Down"), place + 1, place < _order.Count - 1);
         Track(menu);
-        var button = new Button
-        {
-            Content = new FontIcon { Glyph = "", FontSize = 14 },
-            Padding = new Thickness(6),
-            Style = Resource("SubtleButtonStyle"),
-            Flyout = menu,
-        };
-        ToolTipService.SetToolTip(button, L10n.Text("Change its place in the order"));
-        AutomationProperties.SetName(button, L10n.Format("Move {0}", name));
-        AutomationProperties.SetAutomationId(button, Spoken.Id("accounts", key, "move"));
-        return button;
+        return menu;
     }
 
     private readonly Dictionary<string, ToggleSwitch> _toggles = new();
@@ -374,10 +482,32 @@ public sealed partial class AccountsPage : Page
         return button;
     }
 
-    private UIElement AccountSection(PoolAccount account, UsageSharing sharing, IReadOnlyList<PoolAccount> accounts,
+    private sealed record AccountSectionHost(StackPanel Root, ContentPresenter Header, Border Card,
+        StackPanel Above, UsageMeters Meters, ContentPresenter Below);
+
+    private readonly Dictionary<string, AccountSectionHost> _sections = new();
+
+    private AccountSectionHost UpdateAccountSection(PoolAccount account, UsageSharing sharing, IReadOnlyList<PoolAccount> accounts,
         DateTimeOffset now, Usage? figures)
     {
-        var section = new StackPanel { Spacing = 8 };
+        if (!_sections.TryGetValue(account.Id, out var host))
+        {
+            var root = new StackPanel { Spacing = 8 };
+            var headerHost = new ContentPresenter { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            var card = new Border { Style = (Style)Resources["Card"], Padding = new Thickness(16, 12, 16, 12) };
+            var body = new StackPanel { Spacing = 10 };
+            var above = new StackPanel { Spacing = 10 };
+            var meters = new UsageMeters("accounts." + account.Id);
+            var below = new ContentPresenter { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            body.Children.Add(above);
+            body.Children.Add(meters);
+            body.Children.Add(below);
+            card.Child = body;
+            root.Children.Add(headerHost);
+            root.Children.Add(card);
+            host = new(root, headerHost, card, above, meters, below);
+            _sections[account.Id] = host;
+        }
 
         var title = account.Title(accounts);
         var header = Columns(-1, -1, 1, -1);
@@ -398,11 +528,7 @@ public sealed partial class AccountsPage : Page
             AutomationProperties.SetAutomationId(updated, Spoken.Id("accounts", account.Id, "updated"));
             header.Children.Add(updated);
         }
-        section.Children.Add(header);
-
-        var card = new Border { Style = (Style)Resources["Card"], Padding = new Thickness(16, 12, 16, 12) };
-        var body = new StackPanel { Spacing = 10 };
-        card.Child = body;
+        host.Header.Content = header;
 
         var sameAs = account.AccountUuid is null ? null
             : _profiles.Where(p => Graft.Account(p.Value) == account.AccountUuid).Select(p => p.Key).FirstOrDefault();
@@ -417,15 +543,17 @@ public sealed partial class AccountsPage : Page
         if (SharingText.Troubled(account.Id, result, false, DateTimeOffset.UtcNow)) stateText.Foreground = Themed.Brush("SystemFillColorCautionBrush");
         AutomationProperties.SetAutomationId(stateText, Spoken.Id("accounts", account.Id, "state"));
         titleRow.Children.Add(stateText);
-        body.Children.Add(titleRow);
+        host.Above.Children.Clear();
+        host.Above.Children.Add(titleRow);
         if (account.KeepWarm && AutoStarter.Problem(account.Id) is { } problem)
         {
             var issue = new TextBlock { Text = problem, TextWrapping = TextWrapping.Wrap, Foreground = Themed.Brush("SystemFillColorCautionBrush") };
             AutomationProperties.SetAutomationId(issue, Spoken.Id("accounts", account.Id, "autoStartProblem"));
-            body.Children.Add(issue);
+            host.Above.Children.Add(issue);
         }
 
-        if (figures != null) body.Children.Add(SharingDetails.Meters(figures, now, "accounts." + account.Id));
+        host.Meters.Visibility = figures is null ? Visibility.Collapsed : Visibility.Visible;
+        if (figures != null) host.Meters.Show(figures, now);
 
         var borrowers = sharing.Lenders.Where(kv => kv.Value.Contains(account.Id)).Select(kv => App.SharingName(kv.Key)).ToList();
         var footer = Columns(1, -1, -1, -1);
@@ -449,10 +577,9 @@ public sealed partial class AccountsPage : Page
         footer.Children.Add(again);
         footer.Children.Add(rename);
         footer.Children.Add(remove);
-        body.Children.Add(footer);
+        host.Below.Content = footer;
 
-        section.Children.Add(card);
-        return section;
+        return host;
     }
 
     private async Task Warn(string title, string message)
